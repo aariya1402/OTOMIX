@@ -60,3 +60,10 @@ export class WorkerRegistry {
 
 // Export a ready-to-use singleton instance.
 export const workerRegistry = WorkerRegistry.getInstance();
+// Registered by P12-T01-S01-M01 (real Essentia integration, replaces mock).
+workerRegistry.register({
+  id: 'essentia-primary',
+  type: 'wasm',
+  capabilities: ['bpm', 'beats_position', 'onset_rate', 'danceability', 'key_temperley', 'key_krumhansl', 'key_edma'],
+  version: '0.1.3',
+});

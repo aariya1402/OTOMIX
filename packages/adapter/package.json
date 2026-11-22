@@ -19,7 +19,8 @@
   "license": "MIT",
   "dependencies": {
     "@otomix/contracts": "workspace:*",
-    "@otomix/core": "workspace:*"
+    "@otomix/core": "workspace:*",
+    "essentia.js": "0.1.3"
   },
   "devDependencies": {
     "@pact-foundation/pact": "^13.2.0",
