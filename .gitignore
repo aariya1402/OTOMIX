@@ -21,3 +21,9 @@ features/authz.feature
 # Fuzz corpus (generated, not committed)
 fuzz/corpus/
 fuzz/manifest.json
+
+# Local debug artifacts (do not commit)
+*.bak
+fix*-output.txt
+test-out.txt
+otomix-*.ps1
