@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { OtomixWorkletProcessor } from '../src/dsp/worklet-skeleton';
+import { OtomixWorkletProcessor } from '../src/dsp/worklet-processor';
 import { AdminTuningConfig } from '../src/config/transition-config';
 
 describe('OtomixWorkletProcessor', () => {
-  const mockAdminConfig: AdminTuningConfig = {
+  const testAdminConfig: AdminTuningConfig = {
+    enableLiveEffects: false,
     chopGrid: 16,
     crossfadeBeats: 0.015625,
     rateMin: 0.98,
@@ -12,18 +13,17 @@ describe('OtomixWorkletProcessor', () => {
   };
 
   it('initializes with admin config', () => {
-    const processor = new OtomixWorkletProcessor(mockAdminConfig, 128);
+    const processor = new OtomixWorkletProcessor(testAdminConfig);
     expect(processor).toBeDefined();
   });
 
-  it('passes audio through when outside transition window', () => {
-    const processor = new OtomixWorkletProcessor(mockAdminConfig, 128);
+  it('passes audio through before a transition schedule starts', () => {
+    const processor = new OtomixWorkletProcessor(testAdminConfig);
     const input = [new Float32Array(128).fill(0.5)];
     const output = [new Float32Array(128).fill(0)];
-    
-    // transitionEndBeat = 64, so transition should be near 64.
-    const keepAlive = processor.process([input], [output], 10, 64);
-    
+
+    const keepAlive = processor.process([input], [output], 0);
+
     expect(keepAlive).toBe(true);
     expect(output[0][0]).toBe(0.5);
   });

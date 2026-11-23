@@ -3,9 +3,13 @@
 // Runs runEnrichment() and updates feature row to 'complete' on success.
 
 import type { Pool, PoolClient } from 'pg';
-import { runEnrichment, EngineRunner } from '@otomix/core/pipeline/enrichment';
+import { runEnrichment } from '@otomix/core/pipeline/enrichment';
+import type { EngineRunner } from '@otomix/core/pipeline/enrichment';
 import { FeaturesExtractionRepository, GlobalFeaturesRepository } from '@otomix/db';
 import { createLogger, Logger, LogRecord } from '@otomix/core';
+import type { TenantId } from '@otomix/db';
+
+const ANALYSIS_FIELD_MISSING = 'ANALYSIS_FIELD_MISSING';
 
 export interface EnrichmentRequest {
   readonly track_id: string;
@@ -100,42 +104,35 @@ export async function processEnrichmentQueue(
             },
           },
           tenantStore: {
-            write: async (_tenantId: string, trackId: string, rawFeatures: Record<string, unknown>, schemaVersion: string) => {
-              const bpm = typeof rawFeatures.bpm === 'number' ? rawFeatures.bpm : 120;
-              const camelotKey = typeof rawFeatures.camelot_key === 'string' ? rawFeatures.camelot_key : '1A';
-              const energyScalar = typeof rawFeatures.energy === 'number'
-                ? rawFeatures.energy
-                : typeof rawFeatures.energy_scalar === 'number'
-                  ? rawFeatures.energy_scalar
-                  : 0;
-              const mixability = typeof rawFeatures.mixability === 'number' ? rawFeatures.mixability : 0;
-              const grooveMode = rawFeatures.groove_mode === 'triplet' || rawFeatures.groove_mode === 'swing'
-                ? rawFeatures.groove_mode
-                : 'straight';
-              await repo.persist({
-                tenantId: _tenantId as import('@otomix/db').TenantId,
-                trackId,
-                contentSha256: '', // Not used in persist
-                schemaVersion,
-                features: {
-                  bpm,
-                  camelotKey,
-                  energyScalar,
-                  energyStars: typeof rawFeatures.energy_stars === 'number' ? rawFeatures.energy_stars : 0,
-                  mixability,
-                  grooveMode,
-                  registryJson: rawFeatures,
-                },
-              });
+            write: async (tenantId, trackId, rawFeatures, schemaVersion) => {
+              await persistRawFeatures(repo, tenantId, trackId, rawFeatures, schemaVersion);
             },
           },
-          engine: deps.engine,
+          engine: validatedEngine(deps.engine),
           workerRegistry: {
             get: (id) => deps.workerRegistry.get(id),
           },
         } as import('@otomix/core/pipeline/enrichment').PipelineDeps);
 
         if (!result.ok) {
+          const field = missingAnalysisField(result.message);
+          if (field) {
+            await markAnalysisError(client, request.track_id, request.tenant_id);
+            logger.log({
+              level: 'error',
+              event: 'enrichment.analysis_field_missing',
+              outcome: 'failure',
+              track_id: request.track_id,
+              field,
+              error_code: ANALYSIS_FIELD_MISSING,
+              trace_id: request.track_id,
+              span_id: 'enrichment',
+              durationMs: 0,
+            } satisfies LogRecord);
+            await markDelivered(client, msg.message_id, ANALYSIS_FIELD_MISSING);
+            failed++;
+            continue;
+          }
           logger.log({
             level: 'warn',
             event: 'enrichment.worker_error',
@@ -149,6 +146,35 @@ export async function processEnrichmentQueue(
           await markDelivered(client, msg.message_id, 'WORKER_ERROR');
           failed++;
           continue;
+        }
+
+        const missingField = invalidAnalysisField(result.result.features);
+        if (missingField) {
+          await markAnalysisError(client, request.track_id, request.tenant_id);
+          logger.log({
+            level: 'error',
+            event: 'enrichment.analysis_field_missing',
+            outcome: 'failure',
+            track_id: request.track_id,
+            field: missingField,
+            error_code: ANALYSIS_FIELD_MISSING,
+            trace_id: request.track_id,
+            span_id: 'enrichment',
+            durationMs: 0,
+          } satisfies LogRecord);
+          await markDelivered(client, msg.message_id, ANALYSIS_FIELD_MISSING);
+          failed++;
+          continue;
+        }
+
+        if (result.result.cacheHit) {
+          await persistRawFeatures(
+            repo,
+            request.tenant_id,
+            request.track_id,
+            result.result.features,
+            request.analysis_version,
+          );
         }
 
         // Update global cache
@@ -205,6 +231,136 @@ async function markComplete(
      WHERE track_id = $1 AND tenant_id = $2`,
     [trackId, tenantId],
   );
+}
+
+async function markAnalysisError(
+  client: PoolClient,
+  trackId: string,
+  tenantId: string,
+): Promise<void> {
+  await client.query(
+    `UPDATE features
+     SET bpm = NULL,
+         camelot_key = NULL,
+         energy_scalar = NULL,
+         energy_stars = NULL,
+         mixability = NULL,
+         groove_mode = NULL,
+         registry_json = '{}'::jsonb,
+         analysis_status = 'error',
+         error_code = $3
+     WHERE track_id = $1 AND tenant_id = $2`,
+    [trackId, tenantId, ANALYSIS_FIELD_MISSING],
+  );
+}
+
+function validatedEngine(engine: EngineRunner): EngineRunner {
+  return {
+    async runAnalysis(request) {
+      const response = await engine.runAnalysis(request);
+      if (response.status === 'error') return response;
+      const field = invalidAnalysisField(response.features);
+      return field
+        ? { status: 'error', message: `${ANALYSIS_FIELD_MISSING}:${field}` }
+        : response;
+    },
+  };
+}
+
+function missingAnalysisField(message: string): string | null {
+  const prefix = `${ANALYSIS_FIELD_MISSING}:`;
+  return message.startsWith(prefix) ? message.slice(prefix.length) : null;
+}
+
+function invalidAnalysisField(features: Record<string, unknown>): string | null {
+  const bpm = features.bpm;
+  if (typeof bpm !== 'number' || !Number.isFinite(bpm) || bpm < 60 || bpm > 200) {
+    return 'bpm';
+  }
+  if (
+    features.camelot_key !== undefined
+    && (typeof features.camelot_key !== 'string' || !/^(1[0-2]|[1-9])[AB]$/.test(features.camelot_key))
+  ) {
+    return 'camelot_key';
+  }
+  for (const field of ['energy', 'energy_scalar', 'mixability', 'onset_rate', 'key_temperley']) {
+    const value = features[field];
+    if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value))) {
+      return field;
+    }
+  }
+  const keyTemperley = features.key_temperley;
+  if (
+    typeof keyTemperley === 'number'
+    && (!Number.isInteger(keyTemperley) || keyTemperley < 0 || keyTemperley > 11)
+  ) {
+    return 'key_temperley';
+  }
+  if (typeof features.onset_rate === 'number' && features.onset_rate < 0) {
+    return 'onset_rate';
+  }
+  const energy = features.energy ?? features.energy_scalar;
+  if (energy !== undefined && (typeof energy !== 'number' || energy < 0 || energy > 1)) {
+    return 'energy';
+  }
+  if (
+    features.energy_stars !== undefined
+    && (typeof features.energy_stars !== 'number'
+      || !Number.isInteger(features.energy_stars)
+      || features.energy_stars < 0
+      || features.energy_stars > 5)
+  ) {
+    return 'energy_stars';
+  }
+  if (
+    features.mixability !== undefined
+    && (typeof features.mixability !== 'number'
+      || features.mixability < 0
+      || features.mixability > 1)
+  ) {
+    return 'mixability';
+  }
+  if (
+    features.groove_mode !== undefined
+    && features.groove_mode !== 'straight'
+    && features.groove_mode !== 'triplet'
+    && features.groove_mode !== 'swing'
+  ) {
+    return 'groove_mode';
+  }
+  return null;
+}
+
+async function persistRawFeatures(
+  repo: FeaturesExtractionRepository,
+  tenantId: string,
+  trackId: string,
+  rawFeatures: Record<string, unknown>,
+  schemaVersion: string,
+): Promise<void> {
+  const bpm = rawFeatures.bpm;
+  if (typeof bpm !== 'number' || !Number.isFinite(bpm)) {
+    throw new Error(`${ANALYSIS_FIELD_MISSING}:bpm`);
+  }
+  const energy = rawFeatures.energy ?? rawFeatures.energy_scalar;
+  const grooveMode = rawFeatures.groove_mode;
+  await repo.persist({
+    tenantId: tenantId as TenantId,
+    trackId,
+    contentSha256: '',
+    schemaVersion,
+    features: {
+      bpm,
+      camelotKey: typeof rawFeatures.camelot_key === 'string' ? rawFeatures.camelot_key : null,
+      energyScalar: typeof energy === 'number' ? energy : null,
+      energyStars: typeof rawFeatures.energy_stars === 'number' ? rawFeatures.energy_stars : null,
+      mixability: typeof rawFeatures.mixability === 'number' ? rawFeatures.mixability : null,
+      grooveMode: grooveMode === 'straight' || grooveMode === 'triplet' || grooveMode === 'swing'
+        ? grooveMode
+        : null,
+      registryJson: rawFeatures,
+    },
+  });
 }
 
 async function markDelivered(

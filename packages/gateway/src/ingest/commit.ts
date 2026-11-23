@@ -46,8 +46,8 @@ export async function commitIngestTransaction(
          energy_scalar, energy_stars, mixability, groove_mode, registry_json,
          analysis_status
        ) VALUES (
-         gen_random_uuid(), $1, $2, '1.2.0', 120, '1A',
-         0, 0, 0, 'straight', '{}'::jsonb, 'placeholder'
+         gen_random_uuid(), $1, $2, '1.2.0', NULL, NULL,
+         NULL, NULL, NULL, NULL, '{}'::jsonb, 'pending'
        )`,
       [data.tenantId, trackId],
     );

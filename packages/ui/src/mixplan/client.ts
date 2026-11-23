@@ -14,6 +14,8 @@ export interface TransitionPlanResponse {
   alignToSeconds: number;
   mappedBpm: number;
   windowBeats: number;
+  degraded: boolean;
+  syncQuality: 'measured' | 'fallback';
   paddingBeats?: number;
 }
 

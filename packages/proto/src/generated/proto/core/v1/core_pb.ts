@@ -309,6 +309,16 @@ export class TransitionPlanResponse extends Message<TransitionPlanResponse> {
    */
   fallback?: ExecutionFallback;
 
+  /**
+   * @generated from field: bool degraded = 3;
+   */
+  degraded = false;
+
+  /**
+   * @generated from field: string sync_quality = 4;
+   */
+  syncQuality = "";
+
   constructor(data?: PartialMessage<TransitionPlanResponse>) {
     super();
     proto3.util.initPartial(data, this);
@@ -319,6 +329,8 @@ export class TransitionPlanResponse extends Message<TransitionPlanResponse> {
   static readonly fields: FieldList = proto3.util.newFieldList(() => [
     { no: 1, name: "anchors", kind: "message", T: GridAnchor, repeated: true },
     { no: 2, name: "fallback", kind: "message", T: ExecutionFallback },
+    { no: 3, name: "degraded", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 4, name: "sync_quality", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): TransitionPlanResponse {

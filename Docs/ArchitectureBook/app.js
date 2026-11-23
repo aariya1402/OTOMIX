@@ -494,6 +494,27 @@
     return root;
   }
 
+  function p12AudioTestView() {
+    const root = h('div', { class: 'view' });
+    root.appendChild(h('a', { href: '#/', class: 'back', text: 'Dashboard' }));
+    root.appendChild(h('h1', { text: 'P12 - Auditory Transition Test' }));
+    root.appendChild(h('p', { class: 'objective', text: 'Web-only real-audio test for listening to transitions and recording an independent phase/cancellation observation. Start the ArchitectureBook server on port 3000.' }));
+    root.appendChild(h('div', { class: 'badges' },
+      badge('local MP3 fixtures', 'yellow'),
+      badge('Web Audio', 'plain'),
+      badge('subjective evidence', 'blue')));
+    root.appendChild(h('div', { class: 'toolbar' },
+      h('a', { class: 'btn btn-primary', href: '/p12-audio-test.html', text: 'Open Audible Test', target: '_blank' })));
+    root.appendChild(h('section', {}, h('h2', { text: 'Scope' }),
+      h('ul', { class: 'plain-list' },
+        h('li', { text: 'Load two real audit MP3 files from the local server.' }),
+        h('li', { text: 'Listen to separate tracks and an equal-power crossfade.' }),
+        h('li', { text: 'Run a synthetic 440 Hz phase-cancellation reference.' }),
+        h('li', { text: 'Record the subjective and automated evidence for P12-GATE-M01.' }))));
+    root.appendChild(h('p', { class: 'muted-text', text: 'No claim of BPM/key or beat-grid accuracy is made by this page. It provides reproducible listening and phase evidence only.' }));
+    return root;
+  }
+
   function defectsView() {
     const root = h('div', { class: 'view' });
     root.appendChild(h('a', { href: '#/', class: 'back', text: 'Dashboard' }));
@@ -584,6 +605,7 @@
     nav.appendChild(h('a', { class: 'nav-link', href: '#/', 'data-route': '#/' }, 'Dashboard'));
     const defects = aggregate(D.order).defects;
     nav.appendChild(h('a', { class: 'nav-link', href: '#/defects', 'data-route': '#/defects' }, 'Defect list ', h('span', { class: 'count-pill', text: String(defects) })));
+    nav.appendChild(h('a', { class: 'nav-link', href: '#/p12-audio-test', 'data-route': '#/p12-audio-test' }, 'P12 Audio Test'));
     for (const phase of D.phases) {
       const ids = phaseTasks(phase.id);
       if (!ids.length) continue;
@@ -602,13 +624,14 @@
     if (parts[0] === 'phase') view = phaseView(parts[1]);
     else if (parts[0] === 'task') view = taskView(parts[1]);
     else if (parts[0] === 'defects') view = defectsView();
+    else if (parts[0] === 'p12-audio-test') view = p12AudioTestView();
     else view = dashboardView();
     main.appendChild(view);
     window.scrollTo(0, 0);
     const route = '#/' + parts.slice(0, parts[0] === 'task' ? 0 : 2).join('/');
     for (const link of document.querySelectorAll('#nav a')) {
       const target = link.getAttribute('data-route');
-      link.classList.toggle('active', target === (parts[0] === 'phase' ? route : parts[0] === 'defects' ? '#/defects' : parts[0] === 'task' ? '#/phase/' + (D.tasks[parts[1]] || {}).phase : '#/'));
+      link.classList.toggle('active', target === (parts[0] === 'phase' ? route : parts[0] === 'defects' ? '#/defects' : parts[0] === 'p12-audio-test' ? '#/p12-audio-test' : parts[0] === 'task' ? '#/phase/' + (D.tasks[parts[1]] || {}).phase : '#/'));
     }
     document.getElementById('sidebar').classList.remove('open');
   }

@@ -61,6 +61,8 @@ describe('P08-T04-S02-M04: Dynamic transition nodes', () => {
           alignToSeconds: 200,
           mappedBpm: 120,
           windowBeats: 64,
+          degraded: false,
+          syncQuality: 'measured',
         }),
       });
       builder.addTrack('track-a');
@@ -125,6 +127,8 @@ describe('P08-T04-S02-M04: Dynamic transition nodes', () => {
           alignToSeconds: 200,
           mappedBpm: 120,
           windowBeats: 64,
+          degraded: false,
+          syncQuality: 'measured',
         }),
       });
       builder.addTrack('track-a');

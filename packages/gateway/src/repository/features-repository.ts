@@ -7,14 +7,14 @@ export interface FeatureRow {
   tenant_id: string;
   track_id: string;
   schema_version: string;
-  bpm: number;
-  camelot_key: string;
-  energy_scalar: number;
-  energy_stars: number;
-  mixability: number;
-  groove_mode: string;
+  bpm: number | null;
+  camelot_key: string | null;
+  energy_scalar: number | null;
+  energy_stars: number | null;
+  mixability: number | null;
+  groove_mode: string | null;
   registry_json: object;
-  analysis_status: 'placeholder' | 'pending' | 'complete';
+  analysis_status: 'placeholder' | 'pending' | 'complete' | 'error';
 }
 
 export class FeaturesRepository extends BaseRepository {

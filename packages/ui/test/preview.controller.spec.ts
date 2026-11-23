@@ -19,6 +19,8 @@ describe('P08-T06-S01-M01 preview controller', () => {
         alignToSeconds: 2,
         mappedBpm: 120,
         windowBeats: 64,
+        degraded: false,
+        syncQuality: 'measured',
       },
       slices: [{ trackId: 'a', startBeat: 0, endBeat: 32 }, { trackId: 'b', startBeat: 32, endBeat: 64 }],
     };

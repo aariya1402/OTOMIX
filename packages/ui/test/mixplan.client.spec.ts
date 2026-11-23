@@ -30,6 +30,8 @@ describe('mixplan.client', () => {
       alignToSeconds: 200,
       mappedBpm: 120,
       windowBeats: 64,
+      degraded: false,
+      syncQuality: 'measured',
     };
     const client = createTransitionPlanClient({
       submit: async () => mockResponse,
@@ -56,6 +58,8 @@ describe('mixplan.client', () => {
       alignToSeconds: 200,
       mappedBpm: 120,
       windowBeats: 64,
+      degraded: true,
+      syncQuality: 'fallback',
     };
 
     const client = createTransitionPlanClient({
@@ -80,8 +84,8 @@ describe('mixplan.client', () => {
 
   it('continues to next rung when fallback rung is returned', async () => {
     const responses: TransitionPlanResponse[] = [
-      { rung: 'RUNG_FOUR_BAR_CROSSFADE', reason: 'fallback 1', tInSeconds: 100, tOutSeconds: 200, inBeatIndex: 1, outBeatIndex: 1, alignToSeconds: 200, mappedBpm: 120, windowBeats: 64 },
-      { rung: 'RUNG_NONE', reason: '', tInSeconds: 100, tOutSeconds: 200, inBeatIndex: 1, outBeatIndex: 1, alignToSeconds: 200, mappedBpm: 120, windowBeats: 64 },
+      { rung: 'RUNG_FOUR_BAR_CROSSFADE', reason: 'fallback 1', tInSeconds: 100, tOutSeconds: 200, inBeatIndex: 1, outBeatIndex: 1, alignToSeconds: 200, mappedBpm: 120, windowBeats: 64, degraded: true, syncQuality: 'fallback' },
+      { rung: 'RUNG_NONE', reason: '', tInSeconds: 100, tOutSeconds: 200, inBeatIndex: 1, outBeatIndex: 1, alignToSeconds: 200, mappedBpm: 120, windowBeats: 64, degraded: false, syncQuality: 'measured' },
     ];
     let callCount = 0;
 
@@ -108,6 +112,8 @@ describe('mixplan.client', () => {
       alignToSeconds: 200,
       mappedBpm: 120,
       windowBeats: 64,
+      degraded: true,
+      syncQuality: 'fallback',
     };
 
     const client = createTransitionPlanClient({

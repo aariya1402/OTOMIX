@@ -32,6 +32,8 @@ describe('FeaturesExtractionRepository', () => {
                  120, '1A', 0.5, 3, 0.5, 'straight', '{"looks_real":true}')`,
     );
     await admin.query(loadUp('009_features_analysis_status.sql'));
+    await admin.query(loadUp('011_pending_analysis_support.sql'));
+    await admin.query(loadUp('012_analysis_error_status.sql'));
     pool = new Pool({ connectionString: container.getConnectionUri() });
     repository = new FeaturesExtractionRepository(pool);
   }, TEST_TIMEOUT);

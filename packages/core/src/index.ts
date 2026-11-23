@@ -41,7 +41,7 @@ export * from './chop/passthrough.js';
 export * from './chop/groove-shift.js';
 export * from './chop/crossfade-bound.js';
 export * from './chop/widen-grid.js';
-export * from './dsp/worklet-skeleton.js';
+export * from './dsp/worklet-processor.js';
 export * from './config/transition-config.js';
 export * from './dsp/spsc-ring-buffer.js';
 export * from './dsp/smoother.js';

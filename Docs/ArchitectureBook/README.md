@@ -20,6 +20,16 @@ A live status book for the OTOMIX task plan. Every number comes from physical ev
    node .\Docs\ArchitectureBook\task-check.cjs all
    ```
 
+## P12 local auditory test
+
+Start the ArchitectureBook HTTP server so the browser can load the real MP3 fixtures:
+
+```powershell
+node .\Docs\ArchitectureBook\server.js
+```
+
+Open `http://localhost:3010/#/p12-audio-test`, then select **Open Audible Test**. The page provides separate playback, equal-power crossfade, a 440 Hz phase reference, residual-offset scan, and downloadable JSON evidence.
+
 ## Views
 
 | Route | Content |
@@ -28,6 +38,7 @@ A live status book for the OTOMIX task plan. Every number comes from physical ev
 | `#/phase/P01` | Phase tasks, filters, compiler/test findings and plan gaps (Supplement) |
 | `#/task/<ID>` | Files with path:line, symbols, tests, tsc, dependencies, commits, issues |
 | `#/defects` | Every defect, grouped by phase, with Report and Verify buttons |
+| `#/p12-audio-test` | Local web-only P12 audible transition and phase-reference test |
 
 Colours: green = verified 100 percent, yellow = in progress or unproven, red = failing or disproved,
 grey = not started, blue = blocked, striped = cancelled or superseded (excluded from totals).

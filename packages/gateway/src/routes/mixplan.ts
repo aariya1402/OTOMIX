@@ -88,6 +88,9 @@ export function createMixPlanHandler(
           if (fromFeatures.analysis_status !== 'complete' || toFeatures.analysis_status !== 'complete') {
             return { statusCode: 400, body: { error: 'INVALID_ARGUMENT', message: 'Both tracks must have complete analysis' } };
           }
+          if (fromFeatures.bpm === null || toFeatures.bpm === null) {
+            return { statusCode: 400, body: { error: 'INVALID_ARGUMENT', message: 'Both tracks must have measured BPM' } };
+          }
 
           const incomingRegistry = toFeatures.registry_json as Record<string, unknown>;
           const outgoingRegistry = fromFeatures.registry_json as Record<string, unknown>;

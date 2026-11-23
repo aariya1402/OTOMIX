@@ -21,6 +21,8 @@ export interface TransitionPlan {
   /** BPM to use for scheduling the incoming track's grid. */
   mappedBpm: number;
   windowBeats: number;
+  degraded: boolean;
+  syncQuality: 'measured' | 'fallback';
   /** For RUNG_SILENT_LOOP: beats of silence padding needed (render-time). */
   paddingBeats?: number;
 }

@@ -59,6 +59,22 @@ function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
+async function insertPendingFeature(
+  client: PoolClient,
+  tenantId: string,
+  trackId: string,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO features (
+       feature_id, tenant_id, track_id, schema_version, bpm, camelot_key,
+       energy_scalar, energy_stars, mixability, groove_mode, registry_json,
+       analysis_status
+     ) VALUES (gen_random_uuid(), $1, $2, '1.2.0', NULL, NULL, NULL, NULL, NULL, NULL, '{}'::jsonb, 'pending')
+     ON CONFLICT (tenant_id, track_id, schema_version) DO NOTHING`,
+    [tenantId, trackId],
+  );
+}
+
 type LimitedBodyResult = { ok: true; body: Buffer } | { ok: false };
 
 function readLimitedBody(req: IncomingMessage, maxBytes: number): Promise<LimitedBodyResult> {
@@ -215,6 +231,10 @@ export function createIngestLocalRoute(deps: IngestLocalDeps) {
     try {
       await client.query('BEGIN');
       await setTenantId(client, claims.tenant_id);
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`${claims.tenant_id}:${claims.sub}:${decoded.value.sha256}`],
+      );
 
       const dedupResult = await checkDedup(
         client,
@@ -237,6 +257,23 @@ export function createIngestLocalRoute(deps: IngestLocalDeps) {
           [claims.tenant_id, trackId],
         );
         isNew = featureStatus.rows[0]?.analysis_status !== 'complete';
+        if (!featureStatus.rows[0]) {
+          await insertPendingFeature(client, claims.tenant_id, trackId);
+        } else if (featureStatus.rows[0].analysis_status === 'placeholder') {
+          await client.query(
+            `UPDATE features
+             SET bpm = NULL,
+                 camelot_key = NULL,
+                 energy_scalar = NULL,
+                 energy_stars = NULL,
+                 mixability = NULL,
+                 groove_mode = NULL,
+                 registry_json = '{}'::jsonb,
+                 analysis_status = 'pending'
+             WHERE tenant_id = $1 AND track_id = $2`,
+            [claims.tenant_id, trackId],
+          );
+        }
       } else {
         // Insert new track
         const durationMs = Math.round((decoded.value.pcm.length / decoded.value.sampleRate) * 1000);
@@ -248,18 +285,7 @@ export function createIngestLocalRoute(deps: IngestLocalDeps) {
           [claims.tenant_id, claims.sub, hexToBytes(decoded.value.sha256), sniffed.format, durationMs, storageKey],
         );
         trackId = insertResult.rows[0].track_id;
-
-        await client.query(
-          `INSERT INTO features (
-             feature_id, tenant_id, track_id, schema_version, bpm, camelot_key,
-             energy_scalar, energy_stars, mixability, groove_mode, registry_json,
-             analysis_status
-           ) VALUES (
-             gen_random_uuid(), $1, $2, '1.2.0', 120, '1A',
-             0, 0, 0, 'straight', '{}'::jsonb, 'placeholder'
-           )`,
-          [claims.tenant_id, trackId],
-        );
+        await insertPendingFeature(client, claims.tenant_id, trackId);
       }
 
       await recordDeclaration(client, {
@@ -271,25 +297,59 @@ export function createIngestLocalRoute(deps: IngestLocalDeps) {
       });
 
       // Emit outbox event for async enrichment (GATE0-P05-M07 / GAP-023 / GAP-030)
-      const enrichmentMessageId = randomUUID();
-      const enrichmentPayload = JSON.stringify({
-        track_id: trackId,
-        tenant_id: claims.tenant_id,
-        content_sha256: decoded.value.sha256,
-        format: sniffed.format,
-        pcm_buffer_base64: Buffer.from(decoded.value.pcm).toString('base64'),
-        sample_rate: decoded.value.sampleRate,
-        channels: decoded.value.pcm.length > 0 ? 1 : 1, // mono for analysis
-        length: decoded.value.pcm.length,
-        worker_id: 'default', // TODO: resolve from worker registry
-        analysis_version: '1.2.0',
-      });
       if (isNew) {
-        await client.query(
-          `INSERT INTO outbox (message_id, tenant_id, topic, payload)
-           VALUES ($1, $2, $3, $4)`,
-          [enrichmentMessageId, claims.tenant_id, 'otomix.enrichment.request', enrichmentPayload],
+        const pendingJob = await client.query(
+          `SELECT 1 FROM outbox
+           WHERE tenant_id = $1
+             AND topic = 'otomix.enrichment.request'
+             AND payload->>'track_id' = $2
+             AND delivered_at IS NULL
+           LIMIT 1`,
+          [claims.tenant_id, trackId],
         );
+        if (pendingJob.rows.length === 0) {
+          const enrichmentMessageId = randomUUID();
+          const enrichmentPayload = JSON.stringify({
+            track_id: trackId,
+            tenant_id: claims.tenant_id,
+            content_sha256: decoded.value.sha256,
+            format: sniffed.format,
+            pcm_buffer_base64: Buffer.from(
+              decoded.value.pcm.buffer,
+              decoded.value.pcm.byteOffset,
+              decoded.value.pcm.byteLength,
+            ).toString('base64'),
+            sample_rate: decoded.value.sampleRate,
+            channels: 1,
+            length: decoded.value.pcm.length,
+            worker_id: 'essentia-primary',
+            analysis_version: '1.2.0',
+          });
+          await client.query(
+            `INSERT INTO outbox (message_id, tenant_id, topic, payload)
+             VALUES ($1, $2, $3, $4)`,
+            [enrichmentMessageId, claims.tenant_id, 'otomix.enrichment.request', enrichmentPayload],
+          );
+          logger.log({
+            level: 'info',
+            trace_id: traceId,
+            span_id: spanId,
+            event: 'ingest.enrichment_enqueued',
+            outcome: 'success',
+            durationMs: 0,
+            track_id: trackId,
+          });
+        } else {
+          logger.log({
+            level: 'debug',
+            trace_id: traceId,
+            span_id: spanId,
+            event: 'ingest.enrichment_single_flight',
+            outcome: 'success',
+            durationMs: 0,
+            track_id: trackId,
+          });
+        }
       }
 
       await client.query('COMMIT');

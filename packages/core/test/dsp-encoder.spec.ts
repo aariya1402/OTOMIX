@@ -22,15 +22,14 @@ describe('ExportEncoder', () => {
     expect(view.getUint32(24, true)).toBe(sampleRate);
   });
 
-  it('encodes to MP3 (stub)', async () => {
-    const result = await encoder.encode(buffer, 'mp3', sampleRate);
+  it('encodes to MP3', async () => {
+    const result = await encoder.encode(buffer, 'mp3', sampleRate, 192);
     expect(result.length).toBeGreaterThan(0);
-    expect(result[0]).toBe(0xFF); // Fake sync word from stub
   });
 
-  it('encodes to FLAC (stub)', async () => {
+  it('encodes to FLAC with a valid stream marker', async () => {
     const result = await encoder.encode(buffer, 'flac', sampleRate);
-    expect(result.length).toBeGreaterThan(0);
+    expect(String.fromCharCode(...result.subarray(0, 4))).toBe('fLaC');
   });
 
   it('rejects empty buffer', async () => {

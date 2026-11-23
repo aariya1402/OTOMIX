@@ -1,5 +1,6 @@
 // OTOMIX §5.2 · Mother §1 · GAP-014 · GAP-017 · GATE0-DEC-M03
-import { normalizeChannels, TARGET_SAMPLE_RATE } from '@otomix/core';
+import { createLogger, normalizeChannels, TARGET_SAMPLE_RATE } from '@otomix/core';
+import type { Logger } from '@otomix/core';
 
 export type DecodeFormat = 'mp3' | 'wav' | 'flac' | 'unknown';
 
@@ -17,6 +18,7 @@ export type DecodeResult =
   | { ok: false; error: 'INVALID_ARGUMENT' | 'DECODE_FAILED' | 'TIMEOUT' | 'OOM'; message: string };
 
 const MAX_FLAC_BLOCK_SIZE = 0xffff;
+const decodeLogger = createLogger({ service: 'audio-decoder' });
 
 interface RawDecoded {
   channelData: Float32Array[];
@@ -216,8 +218,9 @@ async function sha256Hex(data: Uint8Array): Promise<string> {
 export async function decodeAll(
   bytes: Uint8Array,
   format: DecodeFormat,
-  _trace_id: string,
-  _span_id: string,
+  traceId: string,
+  spanId: string,
+  logger: Logger = decodeLogger,
 ): Promise<DecodeResult> {
   if (!bytes || bytes.length === 0) return { ok: false, error: 'INVALID_ARGUMENT', message: 'empty input' };
 
@@ -240,7 +243,17 @@ export async function decodeAll(
     return { ok: false, error: 'INVALID_ARGUMENT', message: `invalid ${format} data` };
   }
 
-  const normalized = normalizeChannels(raw.channelData, raw.sampleRate);
+  const normalized = normalizeChannels(raw.channelData, raw.sampleRate, (measuredPeak) => {
+    logger.log({
+      level: 'warn',
+      trace_id: traceId,
+      span_id: spanId,
+      event: 'PCM_OVER_UNITY',
+      outcome: 'partial',
+      durationMs: 0,
+      measured_peak: measuredPeak,
+    });
+  });
   // Use mono for SHA256 (consistent deduplication) and Essentia analysis
   const monoView = new Uint8Array(normalized.mono.buffer, normalized.mono.byteOffset, normalized.mono.byteLength);
   const sha256 = await sha256Hex(monoView);

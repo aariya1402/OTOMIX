@@ -20,6 +20,8 @@ export interface TransitionPlanResponse {
   alignToSeconds: number;
   mappedBpm: number;
   windowBeats: number;
+  degraded: boolean;
+  syncQuality: 'measured' | 'fallback';
   paddingBeats?: number;
 }
 
@@ -92,6 +94,8 @@ export function createTransitionNodeBuilder(opts: TransitionNodeOptions) {
       alignToSeconds: response.alignToSeconds,
       mappedBpm: response.mappedBpm,
       windowBeats: response.windowBeats,
+      degraded: response.degraded,
+      syncQuality: response.syncQuality,
       ...(response.paddingBeats !== undefined ? { paddingBeats: response.paddingBeats } : {}),
     };
   }

@@ -28,7 +28,8 @@ describe('MockDspDriver', () => {
 
   const mockPlan: TransitionPlan = {
     rung: 'RUNG_STANDARD_CROSSFADE', reason: 'test', tInSeconds: 0, tOutSeconds: 10,
-    inBeatIndex: 0, outBeatIndex: 64, alignToSeconds: 0, mappedBpm: 120
+    inBeatIndex: 0, outBeatIndex: 64, alignToSeconds: 0, mappedBpm: 120,
+    windowBeats: 64, degraded: false, syncQuality: 'measured',
   };
 
   const mockAutomations: AudioParamAutomation[] = [

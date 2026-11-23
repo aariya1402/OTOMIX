@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>P12 Audible Transition Test</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .audio-test { max-width: 980px; margin: 24px auto; padding: 0 18px 48px; }
+    .audio-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+    .audio-panel { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--panel); }
+    .audio-panel select, .audio-panel input[type="range"] { width: 100%; }
+    .meter { height: 10px; border-radius: 99px; background: var(--line); overflow: hidden; }
+    .meter > span { display:block; height:100%; background: var(--green); width:0; transition:width 150ms; }
+    .check-grid { display:grid; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); gap:8px; }
+    .check-grid label { display:flex; gap:8px; align-items:flex-start; }
+  </style>
+</head>
+<body>
+  <main class="audio-test">
+    <a class="back" href="/">Architecture Book</a>
+    <h1>P12 Audible Transition Test</h1>
+    <p class="objective">Load real MP3 fixtures, listen to both tracks and an equal-power crossfade, run a synthetic phase-reference, and export a JSON evidence record.</p>
+
+    <section class="audio-grid">
+      <div class="audio-panel">
+        <h2>Outgoing track</h2>
+        <select id="outgoing"></select>
+        <button id="play-outgoing" class="btn">Play 8 seconds</button>
+      </div>
+      <div class="audio-panel">
+        <h2>Incoming track</h2>
+        <select id="incoming"></select>
+        <button id="play-incoming" class="btn">Play 8 seconds</button>
+      </div>
+      <div class="audio-panel">
+        <h2>Crossfade</h2>
+        <label>Length: <strong id="crossfade-label">8 s</strong></label>
+        <input id="crossfade-length" type="range" min="2" max="16" value="8">
+        <button id="play-crossfade" class="btn btn-primary">Play equal-power crossfade</button>
+      </div>
+      <div class="audio-panel">
+        <h2>Phase reference</h2>
+        <p>440 Hz tone with + and - polarity mixed into the same output path.</p>
+        <button id="play-reference" class="btn">Play 440 Hz reference</button>
+        <button id="play-cancel" class="btn">Play phase-cancelled reference</button>
+      </div>
+    </section>
+
+    <section class="audio-panel" style="margin-top:12px">
+      <h2>Track residual / phase offset</h2>
+      <p>This is an offline PCM comparison, not a loudspeaker phase-certification. It reports RMS residual at offsets around the selected slice.</p>
+      <button id="scan-residual" class="btn">Scan residual over +/- 250 ms</button>
+      <div id="residual-result" class="mono muted-text">Not scanned.</div>
+    </section>
+
+    <section class="audio-panel" style="margin-top:12px">
+      <h2>Independent listening checklist</h2>
+      <div class="check-grid">
+        <label><input id="check-continuity" type="checkbox"> Transition remains continuous</label>
+        <label><input id="check-clipping" type="checkbox"> No clipping or audible dropouts</label>
+        <label><input id="check-pitch" type="checkbox"> No obvious pitch shift</label>
+        <label><input id="check-sync" type="checkbox"> Beat/grid feels synchronized</label>
+        <label><input id="check-tone" type="checkbox"> Phase/reference cancellation is audible</label>
+      </div>
+      <label>Observer notes<textarea id="notes" rows="4" style="width:100%"></textarea></label>
+      <div style="margin-top:10px">
+        <button id="save-evidence" class="btn btn-primary">Download JSON evidence</button>
+      </div>
+    </section>
+
+    <p class="muted-text">If the browser does not allow playback, click one of the play buttons after loading the page. Decoding a large MP3 can take a few seconds.</p>
+  </main>
+
+  <script>
+    const names = [
+      'Agustin Pietrocola - Another Galaxy.mp3',
+      'Alex Swank - Hope.mp3',
+      'Cook   Stans - World Switch.mp3',
+      'Dj Meoz - Midnight Musing.mp3',
+      'Haft - Magenta (Kebin Van Reeken   Integral Bread Remix).mp3',
+      'Juan Deminicis - Oscillations.mp3'
+    ];
+    const outgoing = document.getElementById('outgoing');
+    const incoming = document.getElementById('incoming');
+    const bufferCache = new Map();
+    let audioContext = null;
+    let activeNodes = [];
+    for (const name of names) {
+      outgoing.add(new Option(name, name));
+      incoming.add(new Option(name, name));
+    }
+    incoming.selectedIndex = 1;
+
+    function ensureContext() {
+      if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioContext.state === 'suspended') audioContext.resume();
+      return audioContext;
+    }
+
+    function stopActive() {
+      for (const node of activeNodes) {
+        try { node.stop(); } catch (_) {}
+        try { node.disconnect(); } catch (_) {}
+      }
+      activeNodes = [];
+    }
+
+    async function loadTrack(name) {
+      if (bufferCache.has(name)) return bufferCache.get(name);
+      const response = await fetch('/MP3/' + encodeURIComponent(name));
+      if (!response.ok) throw new Error('Could not load ' + name + ': HTTP ' + response.status);
+      const encoded = await response.arrayBuffer();
+      const context = ensureContext();
+      const buffer = await context.decodeAudioData(encoded.slice(0));
+      bufferCache.set(name, buffer);
+      return buffer;
+    }
+
+    function firstChannel(buffer) {
+      return buffer.numberOfChannels > 0 ? buffer.getChannelData(0) : null;
+    }
+
+    function playBuffer(buffer, durationSeconds) {
+      const context = ensureContext();
+      stopActive();
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(context.destination);
+      source.start(0, 0, durationSeconds);
+      activeNodes = [source];
+      source.onended = () => { activeNodes = activeNodes.filter(node => node !== source); };
+    }
+
+    async function playNamed(selectId, durationSeconds) {
+      const name = document.getElementById(selectId).value;
+      const buffer = await loadTrack(name);
+      playBuffer(buffer, durationSeconds);
+    }
+
+    document.getElementById('play-outgoing').addEventListener('click', () => playNamed('outgoing', 8));
+    document.getElementById('play-incoming').addEventListener('click', () => playNamed('incoming', 8));
+
+    document.getElementById('crossfade-length').addEventListener('input', event => {
+      document.getElementById('crossfade-label').textContent = event.target.value + ' s';
+    });
+
+    document.getElementById('play-crossfade').addEventListener('click', async () => {
+      const context = ensureContext();
+      stopActive();
+      const [outBuffer, inBuffer] = await Promise.all([loadTrack(outgoing.value), loadTrack(incoming.value)]);
+      const length = Number(document.getElementById('crossfade-length').value);
+      const outSource = context.createBufferSource();
+      const inSource = context.createBufferSource();
+      const outGain = context.createGain();
+      const inGain = context.createGain();
+      outSource.buffer = outBuffer;
+      inSource.buffer = inBuffer;
+      outSource.connect(outGain).connect(context.destination);
+      inSource.connect(inGain).connect(context.destination);
+      const now = context.currentTime;
+      outGain.gain.setValueAtTime(1, now);
+      outGain.gain.setValueAtTime(0, now + length);
+      inGain.gain.setValueAtTime(0, now);
+      inGain.gain.setValueAtTime(1, now + length);
+      for (let i = 0; i <= 64; i++) {
+        const position = i / 64;
+        const angle = position * Math.PI / 2;
+        outGain.gain.setValueAtTime(Math.cos(angle), now + length * position);
+        inGain.gain.setValueAtTime(Math.sin(angle), now + length * position);
+      }
+      outSource.start(now, 0, length);
+      inSource.start(now, 0, length);
+      activeNodes = [outSource, inSource];
+      outSource.onended = () => { activeNodes = activeNodes.filter(node => node !== outSource && node !== inSource); };
+    });
+
+    function playTone(cancelled) {
+      const context = ensureContext();
+      stopActive();
+      const frameCount = context.sampleRate;
+      const left = context.createBuffer(1, frameCount, context.sampleRate);
+      const right = context.createBuffer(1, frameCount, context.sampleRate);
+      const leftData = left.getChannelData(0);
+      const rightData = right.getChannelData(0);
+      for (let i = 0; i < frameCount; i++) {
+        const sample = Math.sin(2 * Math.PI * 440 * i / context.sampleRate);
+        leftData[i] = sample;
+        rightData[i] = cancelled ? -sample : sample;
+      }
+      const leftSource = context.createBufferSource();
+      const rightSource = context.createBufferSource();
+      const merger = context.createChannelMerger(2);
+      leftSource.buffer = left;
+      rightSource.buffer = right;
+      leftSource.connect(merger, 0, 0);
+      rightSource.connect(merger, 0, 1);
+      merger.connect(context.destination);
+      leftSource.start();
+      rightSource.start();
+      activeNodes = [leftSource, rightSource];
+    }
+
+    document.getElementById('play-reference').addEventListener('click', () => playTone(false));
+    document.getElementById('play-cancel').addEventListener('click', () => playTone(true));
+
+    document.getElementById('scan-residual').addEventListener('click', async () => {
+      const result = document.getElementById('residual-result');
+      result.textContent = 'Loading and scanning...';
+      const [outBuffer, inBuffer] = await Promise.all([loadTrack(outgoing.value), loadTrack(incoming.value)]);
+      const outData = firstChannel(outBuffer);
+      const inData = firstChannel(inBuffer);
+      if (!outData || !inData) throw new Error('Decoded channels unavailable');
+      const sampleRate = Math.min(outBuffer.sampleRate, inBuffer.sampleRate);
+      const windowSeconds = 2;
+      const windowFrames = Math.floor(windowSeconds * sampleRate);
+      const outOffset = Math.floor(outData.length / 2);
+      const inOffset = Math.floor(inData.length / 2);
+      let best = null;
+      for (let milliseconds = -250; milliseconds <= 250; milliseconds += 10) {
+        const shift = Math.round(milliseconds * sampleRate / 1000);
+        let sumSquares = 0;
+        let count = 0;
+        for (let i = 0; i < windowFrames; i++) {
+          const a = outData[outOffset + i];
+          const b = inData[inOffset + i + shift];
+          if (a !== undefined && b !== undefined) {
+            const difference = a - b;
+            sumSquares += difference * difference;
+            count++;
+          }
+        }
+        const rms = count ? Math.sqrt(sumSquares / count) : Number.POSITIVE_INFINITY;
+        if (!best || rms < best.rms) best = { milliseconds, rms };
+      }
+      result.textContent = 'Lowest residual RMS: ' + best.rms.toFixed(6) + ' at ' + best.milliseconds + ' ms offset. This is content similarity, not ground-truth grid accuracy.';
+      result.dataset.evidence = JSON.stringify(best);
+    });
+
+    document.getElementById('save-evidence').addEventListener('click', () => {
+      const residualText = document.getElementById('residual-result').textContent;
+      const evidence = {
+        audit: 'P12-GATE-M01 audible/phase observation',
+        createdAt: new Date().toISOString(),
+        outgoing: outgoing.value,
+        incoming: incoming.value,
+        crossfadeSeconds: Number(document.getElementById('crossfade-length').value),
+        residual: document.getElementById('residual-result').dataset.evidence
+          ? JSON.parse(document.getElementById('residual-result').dataset.evidence)
+          : null,
+        checklist: {
+          continuity: document.getElementById('check-continuity').checked,
+          clipping: document.getElementById('check-clipping').checked,
+          pitch: document.getElementById('check-pitch').checked,
+          sync: document.getElementById('check-sync').checked,
+          phaseReference: document.getElementById('check-tone').checked
+        },
+        notes: document.getElementById('notes').value,
+        limitations: 'Subjective listening evidence only; no authoritative BPM/key/downbeat labels; no final gate claim.'
+      };
+      const blob = new Blob([JSON.stringify(evidence, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'P12-audible-evidence-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
+      anchor.click();
+      URL.revokeObjectURL(url);
+    });
+  </script>
+</body>
+</html>

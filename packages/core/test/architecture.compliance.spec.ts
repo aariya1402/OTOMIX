@@ -57,6 +57,8 @@ const RULE_26_ALLOWLIST: ReadonlySet<string> = new Set([
   'barBoundarySeconds',
   'contextTimeSeconds',
   'dtSeconds',
+  // Public structure input is in seconds and is converted to sample offsets at the audio boundary.
+  'beatOffsetSeconds',
 ]);
 
 // ---------------------------------------------------------------------------

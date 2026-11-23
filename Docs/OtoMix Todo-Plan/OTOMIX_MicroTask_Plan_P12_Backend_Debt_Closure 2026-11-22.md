@@ -26,7 +26,7 @@ Per `choose-audio-dsp-architecture`, traversing the tree for OTOMIX's actual con
 
 ### P12-T01-S00 Essentia Node Compatibility Spike (must pass before S01)
 
-###### P12-T01-S00-M01 — [ ]
+###### P12-T01-S00-M01 — [x]
 
 | Field | Value |
 |---|---|
@@ -40,7 +40,7 @@ Per `choose-audio-dsp-architecture`, traversing the tree for OTOMIX's actual con
 
 ### P12-T01-S01 Engine integration
 
-###### P12-T01-S01-M01 — [ ]
+###### P12-T01-S01-M01 — [x]
 
 | Field | Value |
 |---|---|
@@ -54,13 +54,13 @@ Per `choose-audio-dsp-architecture`, traversing the tree for OTOMIX's actual con
 
 ### P12-T01-S02 Ingest + persistence (removes placeholder writes)
 
-###### P12-T01-S02-M01 — [ ]
+###### P12-T01-S02-M01 — [x]
 
 | Field | Value |
 |---|---|
 | ID | `P12-T01-S02-M01` |
 | Description | Remove the hardcoded SQL insert values in `ingest-local.ts:250-261` and `commit.ts:47-58`. A track row is written with `analysis_status='pending'` immediately (per the existing `GATE0-P05-M06` status column), and only transitions to `complete` once `P12-T01-S01-M01`'s real engine result lands. Apply `caching-and-data-access`: the enrichment job is a cache-aside write — single-flight on `(track_hash)` so a duplicate upload within the pending window does not enqueue a second analysis job. |
-| Expected Outcome | `packages/gateway/src/routes/ingest-local.ts`, `packages/gateway/src/ingest/commit.ts`. |
+| Expected Outcome | `packages/gateway/src/routes/ingest-local.ts`, `packages/gateway/src/ingest/commit.ts`, `packages/db/migrations/011_pending_analysis_support.sql`. |
 | Prerequisites | `P12-T01-S01-M01` |
 | Independent Test(s) | **integration** · Vitest + Testcontainers PostgreSQL · `packages/gateway/test/ingest-no-placeholder.spec.ts` — Input: ingest one real file, read the row immediately (expect `pending`, no fixed BPM), then after the job runs (expect `complete` with the *measured* BPM/key matching a known-good reference ±tolerance). Input: ingest the same file twice inside 2s. Expected: exactly one analysis job enqueued (single-flight). Pass: all. |
 | Spec Reference | AUDIO-002 |
@@ -68,13 +68,13 @@ Per `choose-audio-dsp-architecture`, traversing the tree for OTOMIX's actual con
 
 ### P12-T01-S03 Enrichment fallback semantics
 
-###### P12-T01-S03-M01 — [ ]
+###### P12-T01-S03-M01 — [x]
 
 | Field | Value |
 |---|---|
 | ID | `P12-T01-S03-M01` |
 | Description | Apply `error-handling-as-design`: classify a missing/invalid engine field as the **system's fault** (engine failure), not a silent default. Replace the `?? 120` / `?? '1A'` / `?? 0` fallbacks in `enrichment-consumer.ts:102-111` with a stable error code (e.g. `ANALYSIS_FIELD_MISSING`) attached to the row, `analysis_status='error'`, a logged ERROR with the field name and track id, and exclusion from catalog/recommender (already true for non-`complete` rows per `GATE0-P05-M06`). No musical value may ever be fabricated silently again. |
-| Expected Outcome | `packages/gateway/src/enrichment-consumer.ts`. |
+| Expected Outcome | `packages/gateway/src/enrichment-consumer.ts`, `packages/db/migrations/012_analysis_error_status.sql`, `packages/db/src/features-extraction-repository.ts`, `packages/gateway/src/repository/features-repository.ts`, `packages/gateway/src/routes/mixplan.ts`. |
 | Prerequisites | `P12-T01-S01-M01` |
 | Independent Test(s) | **unit** · Vitest · `packages/gateway/test/enrichment-fallback.spec.ts` — Input: raw feature object missing `bpm`. Expected: row gets `analysis_status='error'`, `error_code='ANALYSIS_FIELD_MISSING'`, no `bpm` value persisted (not `120`, not `null` silently treated as `0`). Pass: exact. |
 | Spec Reference | AUDIO-003 |
@@ -83,13 +83,13 @@ Per `choose-audio-dsp-architecture`, traversing the tree for OTOMIX's actual con
 
 ## P12-T02 PCM Normalization Safety (closes AUDIO-009)
 
-###### P12-T02-S01-M01 — [ ]
+###### P12-T02-S01-M01 — [x]
 
 | Field | Value |
 |---|---|
 | ID | `P12-T02-S01-M01` |
 | Description | Add an explicit clamp/normalize policy in `normalize.ts:55-63` / `decode.ts:216-244`: after downmix, if peak `> 1.0`, scale the whole buffer down to peak `=1.0` and log a `PCM_OVER_UNITY` warning with the measured peak; never hard-clip sample-by-sample (that adds distortion the audit didn't ask for). Document the policy (scale-to-peak, not per-sample clip) since it affects RMS used elsewhere. |
-| Expected Outcome | `packages/core/src/audio/normalize.ts`, `packages/workers/src/decode.ts`. |
+| Expected Outcome | `packages/core/src/audio/normalize.ts`, `packages/workers/src/decode.ts`, `packages/core/test/normalize.over-unity.spec.ts`. |
 | Prerequisites | None |
 | Independent Test(s) | **unit** · Vitest · `packages/core/test/normalize.over-unity.spec.ts` — Input: the two real files from the audit (`Dj Meoz - Midnight Musing.mp3`, `Juan Deminicis - Oscillations.mp3`) re-decoded. Expected: output peak ≤ 1.0 for both, and a `PCM_OVER_UNITY` log/metric event fired exactly once per file. Pass: both. |
 | Spec Reference | AUDIO-009 |
@@ -100,26 +100,26 @@ Per `choose-audio-dsp-architecture`, traversing the tree for OTOMIX's actual con
 
 Applying `design-signal-processing-chain` for the export stage (offline, no RT constraints): chain is `PCM → (optional dither) → format encoder → container/frame writer`. No oversampling needed (no nonlinearity introduced by a format encoder); latency budget is irrelevant (offline); the only design decisions are bit depth/dither and encoder library choice.
 
-###### P12-T03-S01-M01 — [ ]
+###### P12-T03-S01-M01 — [x]
 
 | Field | Value |
 |---|---|
 | ID | `P12-T03-S01-M01` |
 | Description | Replace the 100-byte stub in `packages/core/src/dsp/encoder.ts:21-27` for MP3 with a real encoder (e.g. `lame`/`@breezystack/lamejs` or a native binding consistent with the existing Node toolchain) producing valid MP3 frames at the requested bitrate/sample rate from real PCM. |
-| Expected Outcome | `packages/core/src/dsp/encoder.ts` (MP3 branch), encoder dependency pinned in `package.json`. |
+| Expected Outcome | `packages/core/src/dsp/encoder.ts` (MP3 branch), `packages/core/package.json`, `pnpm-lock.yaml`, `packages/core/test/dsp-encoder.mp3.spec.ts`. |
 | Prerequisites | None |
 | Independent Test(s) | **unit** · Vitest + FFmpeg (already used as the audit's independent decoder) · `packages/core/test/dsp-encoder.mp3.spec.ts` — Input: the same 10-second real PCM slice from the audit. Expected: FFmpeg independently decodes the output with duration within ±30ms of input and exit code 0; file size scales with bitrate. Pass: all (this mirrors the original P04-T04-S02-M05 test the audit found was never actually satisfied). |
 | Spec Reference | AUDIO-004 · (re-closes `P04-T04-S02-M05`) |
 
-###### P12-T03-S01-M02 — [ ]
+###### P12-T03-S01-M02 — [x]
 
 | Field | Value |
 |---|---|
 | ID | `P12-T03-S01-M02` |
-| Description | Replace the 100-byte stub for FLAC in the same file with a real encoder (e.g. `flac` CLI wrapper already available via `ffmpeg-static`, or a native FLAC binding) producing a bit-exact-decodable FLAC stream from real PCM. |
-| Expected Outcome | `packages/core/src/dsp/encoder.ts` (FLAC branch). |
+| Description | Replace the 100-byte stub for FLAC in the same file with the existing pinned FFmpeg encoder. Convert Float32 PCM to signed 24-bit samples using round-to-nearest-even and saturation, then encode a FLAC stream that independently decodes exactly to those samples. |
+| Expected Outcome | `packages/core/src/dsp/encoder.ts` (FLAC branch), `packages/core/test/dsp-encoder.flac.spec.ts`. |
 | Prerequisites | None |
-| Independent Test(s) | **unit** · Vitest + FFmpeg · `packages/core/test/dsp-encoder.flac.spec.ts` — Input: same PCM slice. Expected: FFmpeg-decoded FLAC output is **bit-exact** (sample-for-sample) to the source PCM. Pass: exact. |
+| Independent Test(s) | **unit** · Vitest + FFmpeg · `packages/core/test/dsp-encoder.flac.spec.ts` — Input: same real PCM slice. Expected: independent FFmpeg `s32le` decode exactly matches each Float32 input after explicit s24 quantization/alignment. Pass: exact integer samples. |
 | Spec Reference | AUDIO-005 · (re-closes `P04-T04-S02-M05`) |
 
 ---
@@ -128,13 +128,13 @@ Applying `design-signal-processing-chain` for the export stage (offline, no RT c
 
 Governed in full by `implement-and-optimize-realtime-audio`. This is the one task in this phase with hard RT-safety requirements.
 
-###### P12-T04-S01-M01 — [ ]
+###### P12-T04-S01-M01 — [x]
 
 | Field | Value |
 |---|---|
 | ID | `P12-T04-S01-M01` |
 | Description | Replace the pass-through placeholder branches in `OtomixWorkletProcessor.process` (`worklet-skeleton.ts:23-49`) with real beat-synchronized crossfade/chop DSP, following the RT-safety invariants: no allocation/lock/syscall inside `process()`; all crossfade curves, slice indices and smoothing state pre-allocated when the transition plan is loaded (not inside the callback); denormal flush-to-zero set once per callback entry on any decaying tail; transition parameters (from `planTransition`) delivered via a pre-built, pre-allocated schedule array indexed by sample position — never polled or locked. |
-| Expected Outcome | `packages/core/src/dsp/worklet-skeleton.ts` → renamed/promoted to `worklet-processor.ts` with real logic. |
+| Expected Outcome | `packages/core/src/dsp/worklet-processor.ts` with real logic, exported from `packages/core/src/index.ts`; `packages/workers/test/worklet.transition.spec.ts`. |
 | Prerequisites | `P12-T01-S01-M01` (needs real BPM/grid to schedule against) |
 | Independent Test(s) | **unit** · Vitest + AudioWorklet harness · `packages/workers/test/worklet.transition.spec.ts` — Input: two real decoded tracks and a `planTransition` output. Expected: (a) output differs from a straight pass-through during the transition window — i.e., real crossfade/chop occurs; (b) a 1000-call `process()` identity check shows no new typed-array allocations (RT-safety audit per the skill's template); (c) a null test of the **non**-transition region against direct pass-through shows no unintended coloration. Pass: all three. |
 | Spec Reference | AUDIO-008 |
@@ -144,7 +144,7 @@ Governed in full by `implement-and-optimize-realtime-audio`. This is the one tas
 
 ## P12-T05 Structure Detection — Real Implementation (closes AUDIO-006)
 
-###### P12-T05-S01-M01 — [ ]
+###### P12-T05-S01-M01 — [x]
 
 | Field | Value |
 |---|---|
@@ -159,7 +159,7 @@ Governed in full by `implement-and-optimize-realtime-audio`. This is the one tas
 
 ## P12-T06 Grid Realignment Measurement + Fallback Labeling (closes AUDIO-007, AUDIO-010)
 
-###### P12-T06-S01-M01 — [ ]
+###### P12-T06-S01-M01 — [x]
 
 | Field | Value |
 |---|---|
@@ -170,7 +170,7 @@ Governed in full by `implement-and-optimize-realtime-audio`. This is the one tas
 | Independent Test(s) | **unit** · Vitest · `packages/core/test/grid.realign-strategy.real.spec.ts` — Input: three different `_deltaQuanta` values. Expected: at least two produce different `windowBars`/`windowBeats` outputs (not constant). Pass: outputs vary with input (this test must fail against the current stub). |
 | Spec Reference | AUDIO-007 |
 
-###### P12-T06-S02-M01 — [ ]
+###### P12-T06-S02-M01 — [x]
 
 | Field | Value |
 |---|---|
@@ -196,6 +196,8 @@ Governed in full by `implement-and-optimize-realtime-audio`. This is the one tas
 | Independent Test(s) | **integration/e2e** · `tools/test/gate-p12-check.spec.ts` — Asserts all prerequisite task IDs are `[x]`, re-decodes the six audit fixture files, asserts BPM/key values differ across files (no constants), asserts MP3/FLAC exports independently decode, asserts no `analysis_status='placeholder'` rows exist in a fresh ingest. Pass: 100%. |
 | Spec Reference | Owner decision — this phase's purpose |
 | Review Checkpoint | Only after this task is `[x]` should `P08-T06-S01-M01`/`M02` (preview/DSP wiring) and `P09-T02-S02-M02` (export bundles) be unblocked for real (non-mock-driver) execution. |
+
+> Execution note (2026-11-23): `tools/test/gate-p12-check.spec.ts` passed against a fresh PostgreSQL ingest of all six audit MP3s. The gate remains open because the exit-audit criteria still require BPM/key accuracy, grid-alignment accuracy, and transition-quality evidence; see `Docs/OtoMix Todo-Plan/OTOMIX_P12_Exit_Audit.md`.
 
 ---
 

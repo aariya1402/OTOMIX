@@ -1,7 +1,9 @@
 // OTOMIX §3.9 — Realignment strategy resolution.
-// Stub for P05 build unblock; uses AdminConfig-derived defaults.
-// TODO(P11): replace with real grid-realignment logic.
-
+import {
+  BEATS_PER_BAR,
+  DRIFT_MAX_QUANTA,
+  REALIGN_BARS,
+} from '../constants/grid.js';
 import { getAnalysisConfig } from '../config/analysis.js';
 
 export interface RealignmentStrategyResult {
@@ -11,9 +13,24 @@ export interface RealignmentStrategyResult {
 
 export function resolveRealignmentStrategy(
   windowBarsOverride?: number,
-  _deltaQuanta?: number,
+  deltaQuanta?: number,
 ): RealignmentStrategyResult {
-  const cfg = getAnalysisConfig();
-  const windowBars = windowBarsOverride ?? cfg.transition.defaultWindowBars;
-  return { windowBars, windowBeats: windowBars * 4 };
+  let windowBars: number;
+
+  if (windowBarsOverride !== undefined) {
+    if (!Number.isSafeInteger(windowBarsOverride) || windowBarsOverride <= 0) {
+      throw new RangeError('windowBarsOverride must be a positive integer');
+    }
+    windowBars = windowBarsOverride;
+  } else if (deltaQuanta !== undefined) {
+    if (!Number.isFinite(deltaQuanta)) {
+      throw new RangeError('deltaQuanta must be finite when provided');
+    }
+    const boundedDrift = Math.min(Math.abs(deltaQuanta), DRIFT_MAX_QUANTA);
+    windowBars = Math.max(1, Math.ceil((boundedDrift / DRIFT_MAX_QUANTA) * REALIGN_BARS));
+  } else {
+    windowBars = getAnalysisConfig().transition.defaultWindowBars;
+  }
+
+  return { windowBars, windowBeats: windowBars * BEATS_PER_BAR };
 }

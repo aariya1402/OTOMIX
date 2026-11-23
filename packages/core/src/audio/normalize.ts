@@ -11,6 +11,18 @@ export interface NormalizeResult {
   mono: Float32Array;
 }
 
+function peakAmplitude(samples: Float32Array): number {
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const sample = samples[i]!;
+    if (!Number.isFinite(sample)) {
+      throw new RangeError(`PCM sample ${i} is not finite`);
+    }
+    peak = Math.max(peak, Math.abs(sample));
+  }
+  return peak;
+}
+
 function downmixToMono(channelData: Float32Array[]): Float32Array {
   if (channelData.length === 0) return new Float32Array(0);
   if (channelData.length === 1) return channelData[0];
@@ -52,14 +64,28 @@ function resampleChannels(channels: Float32Array[], fromRate: number, toRate: nu
  * @param sampleRate - Source sample rate
  * @returns { stereo: resampled channels[], mono: downmixed & resampled }
  */
+/**
+ * Resample and downmix PCM, scaling every output channel uniformly when its
+ * peak exceeds unity. This is scale-to-peak normalization, never hard clipping.
+ */
 export function normalizeChannels(
   channelData: Float32Array[],
   sampleRate: number,
+  onOverUnity?: (measuredPeak: number) => void,
 ): NormalizeResult {
   // Resample all channels to target rate (preserve stereo for storage)
   const stereo = resampleChannels(channelData, sampleRate, TARGET_SAMPLE_RATE);
   // Downmix to mono for Essentia analysis
   const mono = resampleLinear(downmixToMono(channelData), sampleRate, TARGET_SAMPLE_RATE);
+  const peak = Math.max(peakAmplitude(mono), ...stereo.map(peakAmplitude));
+  if (peak > 1) {
+    const scale = 1 / peak;
+    for (let i = 0; i < mono.length; i++) mono[i] = mono[i]! * scale;
+    for (const channel of stereo) {
+      for (let i = 0; i < channel.length; i++) channel[i] = channel[i]! * scale;
+    }
+    onOverUnity?.(peak);
+  }
   return { stereo, mono };
 }
 

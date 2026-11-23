@@ -4,11 +4,11 @@ import { withTenant, type TenantId } from './with-tenant.js';
 
 interface ExtractedFeatures {
   bpm: number;
-  camelotKey: string;
-  energyScalar: number;
-  energyStars: number;
-  mixability: number;
-  grooveMode: 'straight' | 'triplet' | 'swing';
+  camelotKey: string | null;
+  energyScalar: number | null;
+  energyStars: number | null;
+  mixability: number | null;
+  grooveMode: 'straight' | 'triplet' | 'swing' | null;
   registryJson: Record<string, unknown>;
 }
 
@@ -59,8 +59,9 @@ export class FeaturesExtractionRepository {
       const featureResult = await client.query<{ feature_id: string }>(
         `INSERT INTO features (
            feature_id, tenant_id, track_id, schema_version, bpm, camelot_key,
-           energy_scalar, energy_stars, mixability, groove_mode, registry_json, analysis_status
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'complete')
+           energy_scalar, energy_stars, mixability, groove_mode, registry_json, analysis_status,
+           error_code
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'complete', NULL)
          ON CONFLICT (tenant_id, track_id, schema_version) DO UPDATE SET
            bpm = EXCLUDED.bpm,
            camelot_key = EXCLUDED.camelot_key,
@@ -70,6 +71,7 @@ export class FeaturesExtractionRepository {
            groove_mode = EXCLUDED.groove_mode,
            registry_json = EXCLUDED.registry_json,
            analysis_status = 'complete',
+           error_code = NULL,
            analyzed_at = now()
          RETURNING feature_id`,
         [

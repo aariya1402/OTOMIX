@@ -28,6 +28,8 @@ function planSilentLoop(
     alignToSeconds: outgoing.T0,
     mappedBpm: incoming.bpmSeed,
     windowBeats: resolveTransitionWindow(),
+    degraded: true,
+    syncQuality: 'fallback',
     paddingBeats,
   };
 }
@@ -54,6 +56,8 @@ export function planSafetyNetCrossfade(
     alignToSeconds: 0,
     mappedBpm: STATIC_GRID_BPM,
     windowBeats: resolveTransitionWindow(),
+    degraded: true,
+    syncQuality: 'fallback',
   };
 }
 
@@ -82,6 +86,8 @@ export function planTransition(
         alignToSeconds,
         mappedBpm,
         windowBeats: resolveTransitionWindow(),
+        degraded: isKickLess,
+        syncQuality: isKickLess ? 'fallback' : 'measured',
       };
     }
   } catch {

@@ -21,6 +21,19 @@ message TransitionPlanRequest {
   int32 window_beats = 3;
 }
 
+message TransitionPlanResponse {
+  repeated GridAnchor anchors = 1;
+  ExecutionFallback fallback = 2;
+  bool degraded = 3;
+  string sync_quality = 4;
+}
+
+message GridAnchor {
+  int32 beat_index = 1;
+  double t0_seconds = 2;
+  double drift_seconds = 3;
+}
+
 message ExecutionFallback {
   enum Rung {
     RUNG_NONE = 0;

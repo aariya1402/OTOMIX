@@ -18,7 +18,8 @@ const FILES = {
   master: 'OTOMIX_MicroTask_Plan.md',
   addendum: 'OTOMIX_MicroTask_Plan_Addendum.md',
   supplement: 'OTOMIX_MicroTask_Plan_Supplement.md',
-  registry: 'OTOMIX_MicroTask_Plan.tasks.json'
+  registry: 'OTOMIX_MicroTask_Plan.tasks.json',
+  p12: 'OTOMIX_MicroTask_Plan_P12_Backend_Debt_Closure 2026-11-22.md'
 };
 const OUTPUT = path.join(BOOK, 'book-data.js');
 const EVIDENCE = path.join(BOOK, 'evidence.json');
@@ -54,7 +55,8 @@ const PHASES = [
   { id: 'P08', name: 'MixPlan, UI & Redux Architecture', order: 8 },
   { id: 'P09', name: 'XML Export & Set Shop', order: 9 },
   { id: 'P10', name: 'Observability, Deployment & DR', order: 10 },
-  { id: 'P11', name: 'Hardening, Determinism Proof & Acceptance', order: 11 }
+  { id: 'P11', name: 'Hardening, Determinism Proof & Acceptance', order: 11 },
+  { id: 'P12', name: 'Backend Debt Closure & Exit Gate', objective: 'Close real-audio backend defects and verify the P12 backend-complete gate.', upstream: 'P11 hardening', downstream: 'P08 DSP wiring and P09 real export', order: 12 }
 ];
 
 const rel = full => path.relative(ROOT, full).split(path.sep).join('/');
@@ -378,6 +380,7 @@ function build() {
   const masterText = readText(path.join(PLAN_DIR, FILES.master));
   const addendumText = readText(path.join(PLAN_DIR, FILES.addendum));
   const supplementText = readText(path.join(PLAN_DIR, FILES.supplement));
+  const p12Text = readText(path.join(PLAN_DIR, FILES.p12));
   const registryText = readText(path.join(PLAN_DIR, FILES.registry));
   const registry = JSON.parse(registryText);
   const registryLines = {};
@@ -388,7 +391,7 @@ function build() {
   const supplementLines = supplementText.split(/\r?\n/);
 
   const definitions = new Map();
-  for (const [name, text] of [[FILES.master, masterText], [FILES.addendum, addendumText]]) {
+  for (const [name, text] of [[FILES.master, masterText], [FILES.addendum, addendumText], [FILES.p12, p12Text]]) {
     for (const item of parseHeadings(text, name)) {
       const list = definitions.get(item.id) || [];
       list.push(item);

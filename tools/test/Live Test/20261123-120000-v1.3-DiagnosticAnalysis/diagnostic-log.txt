@@ -1,0 +1,14 @@
+{"timestamp":"2026-11-23T08:32:52.005Z","level":"INFO","component":"DIAGNOSTIC","message":"Starting diagnostic analysis of transition regions","data":{}}
+{"timestamp":"2026-11-23T08:32:52.005Z","level":"INFO","component":"DIAGNOSTIC","message":"Analyzing v1.0","data":{"path":"C:\\Oto Dj - Oto Mix\\Oto Mix\\tools\\test\\Live Test\\20261123-093851-v1.0-FullMixTest\\final-mix-output.mp3"}}
+{"timestamp":"2026-11-23T08:33:00.272Z","level":"ERROR","component":"DIAGNOSTIC","message":"Error analyzing v1.0","data":{"error":"RangeError: Maximum call stack size exceeded"}}
+{"timestamp":"2026-11-23T08:33:00.275Z","level":"INFO","component":"DIAGNOSTIC","message":"Analyzing v1.1","data":{"path":"C:\\Oto Dj - Oto Mix\\Oto Mix\\tools\\test\\Live Test\\20261123-104012-v1.1-ChopBasedMix\\final-mix-output.mp3"}}
+{"timestamp":"2026-11-23T08:33:07.566Z","level":"ERROR","component":"DIAGNOSTIC","message":"Error analyzing v1.1","data":{"error":"RangeError: Maximum call stack size exceeded"}}
+{"timestamp":"2026-11-23T08:33:07.566Z","level":"INFO","component":"DIAGNOSTIC","message":"Analyzing v1.2","data":{"path":"C:\\Oto Dj - Oto Mix\\Oto Mix\\tools\\test\\Live Test\\20261123-114500-v1.2-ChopBasedMixFixed\\final-mix-output.mp3"}}
+{"timestamp":"2026-11-23T08:33:14.828Z","level":"ERROR","component":"DIAGNOSTIC","message":"Error analyzing v1.2","data":{"error":"RangeError: Maximum call stack size exceeded"}}
+{"timestamp":"2026-11-23T08:33:14.828Z","level":"INFO","component":"DIAGNOSTIC","message":"=== COMPARATIVE ANALYSIS ===","data":{}}
+{"timestamp":"2026-11-23T08:33:14.828Z","level":"INFO","component":"DIAGNOSTIC","message":"--- Transition 1 Comparison ---","data":{}}
+{"timestamp":"2026-11-23T08:33:14.829Z","level":"INFO","component":"DIAGNOSTIC","message":"--- Transition 2 Comparison ---","data":{}}
+{"timestamp":"2026-11-23T08:33:14.829Z","level":"INFO","component":"DIAGNOSTIC","message":"--- Transition 3 Comparison ---","data":{}}
+{"timestamp":"2026-11-23T08:33:14.829Z","level":"INFO","component":"DIAGNOSTIC","message":"--- Transition 4 Comparison ---","data":{}}
+{"timestamp":"2026-11-23T08:33:14.829Z","level":"INFO","component":"DIAGNOSTIC","message":"--- Stable Region Comparison ---","data":{}}
+{"timestamp":"2026-11-23T08:33:14.829Z","level":"INFO","component":"DIAGNOSTIC","message":"=== KEY FINDINGS ===","data":{}}

@@ -61,6 +61,8 @@ describe('commitIngestTransaction (P07-T03-S02-M03)', () => {
 
     await client.query(loadUp('007_tracks_source_declarations.sql'));
     await client.query(loadUp('009_features_analysis_status.sql'));
+    await client.query(loadUp('011_pending_analysis_support.sql'));
+    await client.query(loadUp('012_analysis_error_status.sql'));
   }, TEST_TIMEOUT);
 
   afterAll(async () => {
@@ -102,7 +104,7 @@ describe('commitIngestTransaction (P07-T03-S02-M03)', () => {
 
   }, TEST_TIMEOUT);
 
-  it('success: inserts 1 track, 1 feature, 1 outbox row with correct placeholder values', async () => {
+  it('success: inserts 1 track, 1 pending feature, 1 outbox row without fabricated analysis', async () => {
     try {
       await client.query('BEGIN');
       await setTenantId(client, TENANT_ID);
@@ -123,11 +125,11 @@ describe('commitIngestTransaction (P07-T03-S02-M03)', () => {
       'SELECT bpm, camelot_key, energy_scalar, energy_stars, mixability, groove_mode, schema_version, analysis_status FROM features LIMIT 1',
     );
     expect(feat.rows.length).toBe(1);
-    expect(Number(feat.rows[0].bpm)).toBe(120);
-    expect(feat.rows[0].camelot_key).toBe('1A');
-    expect(feat.rows[0].groove_mode).toBe('straight');
+    expect(feat.rows[0].bpm).toBeNull();
+    expect(feat.rows[0].camelot_key).toBeNull();
+    expect(feat.rows[0].groove_mode).toBeNull();
     expect(feat.rows[0].schema_version).toBe('1.2.0');
-    expect(feat.rows[0].analysis_status).toBe('placeholder');
+    expect(feat.rows[0].analysis_status).toBe('pending');
 
     const ob = await client.query('SELECT topic, payload FROM outbox LIMIT 1');
     expect(ob.rows[0].topic).toBe('otomix.track.ingested');

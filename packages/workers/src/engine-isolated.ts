@@ -21,22 +21,44 @@ parentPort.on('message', async (message: unknown) => {
 
   try {
     const buffer = Buffer.from(req.pcm_buffer, 'base64');
-    const pcm = new Float32Array(
-      buffer.buffer, buffer.byteOffset, buffer.length / Float32Array.BYTES_PER_ELEMENT,
-    );
+    if (buffer.length === 0 || buffer.length % Float32Array.BYTES_PER_ELEMENT !== 0) {
+      throw new Error('PCM byte length must contain complete Float32 samples.');
+    }
+    const sampleCount = buffer.length / Float32Array.BYTES_PER_ELEMENT;
+    if (sampleCount !== req.length) {
+      throw new Error('PCM sample count does not match request length.');
+    }
+    const interleaved = new Float32Array(sampleCount);
+    for (let i = 0; i < sampleCount; i++) {
+      const sample = buffer.readFloatLE(i * Float32Array.BYTES_PER_ELEMENT);
+      if (!Number.isFinite(sample)) {
+        throw new Error(`PCM sample ${i} is not finite.`);
+      }
+      interleaved[i] = sample;
+    }
+    const pcm = toMono(interleaved, req.channels);
     const essentia = await essentiaReady;
-    const features = analyzeWithEssentia(essentia, pcm);
+    const features = analyzeWithEssentia(essentia, { pcm, sampleRate: req.sample_rate });
 
     parentPort!.postMessage({
       status: 'success',
-      features: {
-        ...features,
-        received_length: req.length,
-        received_channels: req.channels,
-        received_bytes: buffer.length,
-      },
+      features,
     });
   } catch (e) {
-    parentPort!.postMessage({ status: 'error', message: `Essentia extraction failed: ${(e as Error).message}` });
+    const message = e instanceof Error ? e.message : String(e);
+    parentPort!.postMessage({ status: 'error', message: `Essentia extraction failed: ${message}` });
   }
 });
+
+function toMono(interleaved: Float32Array, channels: number): Float32Array {
+  if (channels === 1) return interleaved;
+  const mono = new Float32Array(interleaved.length / channels);
+  for (let frame = 0; frame < mono.length; frame++) {
+    let sum = 0;
+    for (let channel = 0; channel < channels; channel++) {
+      sum += interleaved[frame * channels + channel] ?? 0;
+    }
+    mono[frame] = sum / channels;
+  }
+  return mono;
+}

@@ -55,6 +55,8 @@ enum ChopGrid {
 message TransitionPlanResponse {
   repeated GridAnchor anchors  = 1;
   ExecutionFallback   fallback = 2;
+  bool                degraded = 3;
+  string              sync_quality = 4;
 }
 
 message GridAnchor {
