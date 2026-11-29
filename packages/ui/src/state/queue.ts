@@ -74,7 +74,7 @@ export function reorderQueue(state: QueueState, fromIndex: number, toIndex: numb
   }
 
   const newQueueIds = [...state.queueIds];
-  const [removed] = newQueueIds.splice(fromIndex, 1);
+  const removed = newQueueIds.splice(fromIndex, 1)[0]!;
   newQueueIds.splice(toIndex, 0, removed);
 
   return {
@@ -113,5 +113,5 @@ export function selectTrackAtSlot(state: QueueState, slot: number): string | nul
   if (slot < 1 || slot > state.queueIds.length) {
     return null;
   }
-  return state.queueIds[slot - 1];
+  return state.queueIds[slot - 1] ?? null;
 }

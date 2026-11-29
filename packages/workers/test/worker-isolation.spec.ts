@@ -37,7 +37,10 @@ function runProbe(): Promise<ProbeResult> {
     };
     (async () => {
       try {
-        await fetch('https://example.invalid');
+          const __ctrl = new AbortController();
+          const __t = setTimeout(() => __ctrl.abort(), 1000);
+          await fetch('https://example.invalid', { signal: __ctrl.signal });
+          clearTimeout(__t);
       } catch (e) {
         result.fetchError = String(e && e.message ? e.message : e);
       }
@@ -49,7 +52,7 @@ function runProbe(): Promise<ProbeResult> {
     const timer = setTimeout(() => {
       w.terminate();
       reject(new Error('probe worker did not respond'));
-    }, 5000);
+    }, 15000);
     w.once('message', (msg: ProbeResult) => {
       clearTimeout(timer);
       w.terminate();

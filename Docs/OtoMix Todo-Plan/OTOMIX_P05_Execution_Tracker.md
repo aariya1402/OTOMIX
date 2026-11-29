@@ -13,10 +13,10 @@
 
 | Item | Value |
 |---|---|
-| Working branch | `P07` |
+| Working branch | `P09-live-ui` |
 | Base branch (task list) | `P05` at `716419c` (clean, no arch changes) |
-| Architecture commits (on feature branch) | `15fe180`, `d196a44`, `95e289f` |
-| HEAD | `95e289f` |
+| Architecture commits (on feature branch) | `15fe180`, `d196a44`, `95e289f`, `09153ad` |
+| HEAD | `09153ad` |
 | Dist state | `packages/core/dist` is manually patched; full `tsc --build` fails with ~100 errors |
 | Blocked tests (aggregate) | `npx tsc -p packages/core/tsconfig.json` returns non-zero |
 
@@ -41,8 +41,6 @@
 | `P05-ADD-T03-S03-M01` | Essentia 31 Features (26 non-TF) | normalizeInput, Essentia | DONE (4862b16+) |
 | `P05-ADD-T04-S01-M01` | Starter Track (Redux) | Compatibility | DONE (`f0bd96f`) |
 | `P05-ADD-T04-S02-M01` | Live Re-eval (drag-reorder) | Starter Track | DONE (`6ab705c`) |
-| `P05-ADD-T05-S01-M01` | Engine API Contract | contracts pkg | DONE (db7035f+) |
-| `P05-ADD-T05-S02-M01` | Isolated Worker | Engine API + extract | DONE |
 | `P05-ADD-T06-S01-M01` | Worker Registry | AdminConfig | DONE (a17b1b8+) |
 | `P05-ADD-T06-S02-M01` | Heterogeneous Storage | Worker Registry | DONE (faebae0+) |
 | `P05-ADD-T06-S03-M01` | Enrichment Pipeline | Heterogeneous Storage | DONE (6497756+) |
@@ -66,10 +64,13 @@
 | `P05-T02-S02-M06` | Normalize mix factors | DONE |
 | `P05-T02-S03-M01` | Interpolation | DONE |
 | `P05-T02-S03-M02` | Cache invalidation | DONE |
-| `P05-T03-S01-M01..M04` | Vocal map | DONE |
+| `P05-T03-S01-M01` | Vocal map (binarize) | DONE |
+| `P05-T03-S01-M02` | Vocal map (median) | DONE |
+| `P05-T03-S01-M03` | Vocal map (fallback) | DONE |
+| `P05-T03-S01-M04` | Vocal map (nearest) | DONE |
 | `P05-T04-S01-M01` | extract() orchestrator | DONE |
 | `P05-T04-S01-M02` | Metric 2500ms | DONE |
-| `P05-T04-S01-M03` | Benchmark 1.5x | OBSOLETE (Moved to Worker background) |
+| `P05-T04-S01-M03` | Benchmark 1.5x | DEFERRED:GAP-029 |
 
 ---
 
@@ -88,13 +89,11 @@ The user selected "skeleton first; algorithms later". Sequence below respects th
 | 7 | `P05-ADD-T02-S04-M01` (Compatibility Score) | Depends on Mixability + Camelot. |
 | 8 | `P05-ADD-T03-S01-M01` (Grid Locking) | Locks in the analysis-only drift rule. |
 | 9 | `P05-ADD-T03-S02-M01` (Transition Window) | Variable window from AdminConfig. |
-| 10 | `P05-ADD-T05-S01-M01` (Engine API Contract) | Contracts only; no `core` import. |
-| 11 | `P05-ADD-T05-S02-M01` (Isolated Worker) | Builds on Engine API + existing extract. |
-| 12 | `P05-ADD-T06-S01-M01` (Worker Registry) | Builds on AdminConfig + isolated worker. |
-| 13 | `P05-ADD-T06-S02-M01` (Heterogeneous Storage) | Builds on Worker Registry. |
-| 14 | `P05-ADD-T06-S03-M01` (Enrichment Pipeline) | Builds on Heterogeneous Storage. |
-| 15 | `P05-ADD-T04-S01-M01` (Starter Track Redux) | UI; depends on Compatibility. |
-| 16 | `P05-ADD-T04-S02-M01` (Live Re-eval) | Depends on Starter Track. |
+| 10 | `P05-ADD-T06-S01-M01` (Worker Registry) | Builds on AdminConfig + isolated worker. |
+| 11 | `P05-ADD-T06-S02-M01` (Heterogeneous Storage) | Builds on Worker Registry. |
+| 12 | `P05-ADD-T06-S03-M01` (Enrichment Pipeline) | Builds on Heterogeneous Storage. |
+| 13 | `P05-ADD-T04-S01-M01` (Starter Track Redux) | UI; depends on Compatibility. |
+| 14 | `P05-ADD-T04-S02-M01` (Live Re-eval) | Depends on Starter Track. |
 
 Original tasks (`P05-T02-*`, `P05-T03-*`) will be interleaved where the Addendum does not override them.
 

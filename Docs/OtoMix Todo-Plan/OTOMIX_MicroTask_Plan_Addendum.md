@@ -251,21 +251,3 @@
 | Independent Test(s) | **integration** · Vitest + worker_threads · `packages/core/test/pipeline.enrichment.spec.ts`<br>Input: a track hash with no data. Expected: returns fallback, enqueues job, job runs both mock workers, updates DB. Pass: DB contains data after job. |
 | Spec Reference | Owner decision (2026-11-12) |
 | Review Checkpoint | Confirm the API response is instant (does not wait for the analysis to finish). |
-
----
-
-### P05-ADD-T01-S03 TypeScript Build Debt
-
-###### P05-ADD-T01-S03-M01 — [x]
-
-| Field | Value |
-|---|---|
-| ID | `P05-ADD-T01-S03-M01` |
-| Description | Fix ~100 TS errors in `packages/core` so `tsc --build` succeeds (noUncheckedIndexedAccess, resolveJsonModule, missing realign-strategy.ts, missing windowBeats in TransitionPlan, unused imports). |
-| Expected Outcome | `packages/core/package.json` |
-| Prerequisites | None |
-| Independent Test(s) | **build** · tsc · `npx tsc -p packages/core/tsconfig.json` → exit 0. |
-| Spec Reference | Debt discovered 2026-11-12 |
-| Review Checkpoint | `dist/index.js` re-exports `config/analysis`. |
-
-**End of Addendum.**

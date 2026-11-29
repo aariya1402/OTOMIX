@@ -13,7 +13,7 @@ describe('Workspace Structure', () => {
   const packagesDir = path.join(rootDir, 'packages');
 
   const expectedPackages = [
-    'core', 'access', 'adapter', 'gateway', 'workers', 'ui', 'db', 'proto', 'contracts'
+      'core', 'access', 'adapter', 'gateway', 'workers', 'ui', 'db', 'proto', 'contracts', 'testkit'
   ];
 
   function checkStrictMode(tsconfig: any, tsconfigPath: string, rootTsconfig: any): boolean {

@@ -19,6 +19,8 @@ function feature(trackId: string, bpm: number, registryJson: object): FeatureRow
   };
 }
 
+const validClaims = { tenant_id: 'otomix' };
+
 describe('createMixPlanAdapter', () => {
   it('builds beat-grid inputs and the P08 anchor response', async () => {
     const adapter = createMixPlanAdapter({
@@ -47,11 +49,11 @@ describe('createMixPlanAdapter', () => {
       crossfade_ms: 5,
       chop_grid: 1,
       idempotency_key: '123e4567-e89b-42d3-a456-426614174000',
-    });
+    }, validClaims);
 
     expect(response.anchors).toEqual([
-      { beat_index: 337, t0_seconds: 170.5, drift_seconds: 0 },
-      { beat_index: 1, t0_seconds: 1.25, drift_seconds: 0 },
+      { beat_index: 337, t0_seconds: 170.5, drift_seconds: 2 },
+      { beat_index: 1, t0_seconds: 1.25, drift_seconds: 0.7661290322580645 },
     ]);
     expect(response.fallback).toEqual({
       rung: 0,
@@ -86,12 +88,12 @@ describe('createMixPlanAdapter', () => {
       crossfade_ms: 5,
       chop_grid: 1,
       idempotency_key: '123e4567-e89b-42d3-a456-426614174001',
-    });
+    }, validClaims);
 
     expect(response.anchors[0]).toEqual({
       beat_index: 337,
       t0_seconds: 168,
-      drift_seconds: 0,
+      drift_seconds: 0.5,
     });
     expect(response.anchors[1].t0_seconds).toBe(0);
     expect(response.fallback?.reason).toBe('missing_t0');
@@ -119,7 +121,7 @@ describe('createMixPlanAdapter', () => {
         crossfade_ms: 5,
         chop_grid: 1,
         idempotency_key: '123e4567-e89b-42d3-a456-426614174002',
-      }),
+      }, { tenant_id: 'otodj' }),
     ).rejects.toThrow('Track or track feature not found');
   });
 
@@ -150,7 +152,7 @@ describe('createMixPlanAdapter', () => {
       crossfade_ms: 5,
       chop_grid: 1,
       idempotency_key: '123e4567-e89b-42d3-a456-426614174003',
-    });
+    }, validClaims);
 
     expect(response.fallback).toEqual({
       rung: 0,

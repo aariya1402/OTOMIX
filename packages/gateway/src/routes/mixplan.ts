@@ -34,9 +34,13 @@ export class MixPlanTrackNotFoundError extends Error {
   }
 }
 
+export interface TenantClaims {
+  tenant_id?: string;
+}
+
 export interface MixPlanDeps {
   idempotencyStore?: IdempotencyStore;
-  planTransition?: (request: MixPlanRequest) => Promise<MixPlanResponse>;
+  planTransition?: (request: MixPlanRequest, claims?: TenantClaims) => Promise<MixPlanResponse>;
   interceptor?: (req: Request, res: Response, next: NextFunction) => void | Promise<void>;
 }
 
@@ -163,7 +167,8 @@ export function createMixPlanHandler(deps: MixPlanDeps) {
         headerKey,
         fingerprintOf(req.body),
         async () => {
-          const response = await deps.planTransition!(req.body);
+          const claims = (req as Request & { claims?: { tenant_id?: string } }).claims;
+          const response = await deps.planTransition!(req.body, claims);
           if (!validResponse(response)) throw new Error('Invalid PlanTransition response');
           return response;
         }

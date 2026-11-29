@@ -1,4 +1,4 @@
-import { describe, it, expect, afterAll } from 'vitest';
+﻿import { describe, it, expect, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
@@ -130,12 +130,14 @@ function normTracker(s: string): string {
   if (/^TODO/.test(s)) return 'TODO';
   if (/^BLOCKED/.test(s)) return 'BLOCKED';
   if (/^OBSOLETE/.test(s)) return 'OBSOLETE';
+  if (/^DEFERRED/.test(s)) return 'DEFERRED';
   return `OTHER:${s}`;
 }
 function normJson(s: string): string {
   if (s === 'DONE' || s === 'TODO') return s;
   if (s.startsWith('BLOCKED')) return 'BLOCKED';
   if (/^(CANCELLED|SUPERSEDED)/.test(s)) return 'OBSOLETE';
+  if (/^DEFERRED/.test(s)) return 'DEFERRED';
   return s;
 }
 
@@ -336,7 +338,7 @@ describe('Supplement: integrity and cross-references', () => {
     .split(/^### /m)
     .slice(1)
     .map((chunk) => {
-      const id = /^\[([A-Z]+-\d+)\]/.exec(chunk)?.[1] ?? '?';
+      const id = /^\[([^\]]+)\]/.exec(chunk)?.[1] ?? '?';
       return { id, chunk, severity: /\[(BLOCKER|HIGH|MEDIUM|LOW|ADVISORY)\]/.exec(chunk)?.[1] ?? '' };
     });
 

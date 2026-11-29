@@ -90,5 +90,5 @@ export function selectTrackById(
 }
 
 export function selectAllTracks(state: LibraryState): readonly LibraryTrack[] {
-  return state.allIds.map((id) => state.byId[id]);
+  return state.allIds.map((id) => state.byId[id]).filter((track): track is LibraryTrack => track !== undefined);
 }

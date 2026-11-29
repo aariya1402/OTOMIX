@@ -1,4 +1,4 @@
-import express, { type Express } from 'express';
+﻿import express, { type Express } from 'express';
 import { mountCatalogFeaturesRoute } from './routes/catalog-features.js';
 import type { MountCatalogFeaturesRouteDeps } from './routes/catalog-features.js';
 import { mountMixPlanRoute } from './routes/mixplan.js';
@@ -11,6 +11,7 @@ export function createGatewayApp(
 ): Express {
   const app = express();
   app.use(express.json());
+
   mountCatalogFeaturesRoute(app, deps);
   if (deps.mixplan && deps.interceptor) {
     mountMixPlanRoute(app, { ...deps.mixplan, interceptor: deps.interceptor });

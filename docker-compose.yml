@@ -1,0 +1,15 @@
+﻿services:
+  postgres:
+    image: docker.arvancloud.ir/library/postgres:16
+    container_name: otomix-postgres
+    environment:
+      POSTGRES_DB: otomix
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+  redis:
+    image: docker.arvancloud.ir/library/redis:7
+    container_name: otomix-redis
+    ports:
+      - "6379:6379"

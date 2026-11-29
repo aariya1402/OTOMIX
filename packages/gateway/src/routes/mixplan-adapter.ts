@@ -32,6 +32,10 @@ export interface MixPlanAdapterDeps {
   trackRepo: TrackRepository;
 }
 
+export interface TenantClaims {
+  tenant_id?: string;
+}
+
 const RUNG_TO_NUMBER: Record<TransitionRung, number> = {
   RUNG_NONE: 0,
   RUNG_SILENT_LOOP: 1,
@@ -41,6 +45,11 @@ const RUNG_TO_NUMBER: Record<TransitionRung, number> = {
   RUNG_STANDARD_CROSSFADE: -1,
   RUNG_WSOLA_LEGACY: -1,
 };
+
+function computeDriftSeconds(beatIndex: number, actualSeconds: number, bpm: number): number {
+  const idealSeconds = beatIndex * (60 / bpm);
+  return Math.abs(actualSeconds - idealSeconds);
+}
 
 function readT0(registryJson: object): { t0: number; missing: boolean } {
   if (!registryJson || Object.keys(registryJson).length === 0) {
@@ -56,8 +65,17 @@ function readT0(registryJson: object): { t0: number; missing: boolean } {
   return { t0, missing: false };
 }
 
+function validateTenantClaim(request: MixPlanRequest, claims?: TenantClaims): void {
+  if (!claims?.tenant_id || request.tenant_id !== claims.tenant_id) {
+    const error = new Error('Tenant mismatch') as Error & { statusCode: number };
+    error.statusCode = 403;
+    throw error;
+  }
+}
+
 export function createMixPlanAdapter(deps: MixPlanAdapterDeps) {
-  return async (request: MixPlanRequest): Promise<MixPlanResponse> => {
+  return async (request: MixPlanRequest, claims?: TenantClaims): Promise<MixPlanResponse> => {
+    validateTenantClaim(request, claims);
     const features = await deps.featuresRepo.findAll(request.tenant_id);
     const outgoingFeature = features.find(
       (row) => row.track_id === request.outgoing_track_id
@@ -89,6 +107,9 @@ export function createMixPlanAdapter(deps: MixPlanAdapterDeps) {
       T0: incomingT0.t0,
       bpmSeed: incomingFeature.bpm,
       duration: incomingTrack.duration_ms / 1000,
+      ...(incomingFeature.has_kick !== null && incomingFeature.has_kick !== undefined
+        ? { hasKick: incomingFeature.has_kick }
+        : {}),
     };
     const outgoing: TrackGridParams = {
       T0: outgoingT0.t0,
@@ -112,17 +133,28 @@ export function createMixPlanAdapter(deps: MixPlanAdapterDeps) {
       fallbackReason = plan.reason;
     }
 
+    const outDrift = computeDriftSeconds(
+      transAnchors.outBeatIndex,
+      transAnchors.tOutSeconds,
+      outgoing.bpmSeed
+    );
+    const inDrift = computeDriftSeconds(
+      transAnchors.inBeatIndex,
+      transAnchors.tInSeconds,
+      incoming.bpmSeed
+    );
+
     const response: MixPlanResponse = {
       anchors: [
         {
           beat_index: transAnchors.outBeatIndex,
           t0_seconds: transAnchors.tOutSeconds,
-          drift_seconds: 0,
+          drift_seconds: outDrift,
         },
         {
           beat_index: transAnchors.inBeatIndex,
           t0_seconds: transAnchors.tInSeconds,
-          drift_seconds: 0,
+          drift_seconds: inDrift,
         },
       ],
     };

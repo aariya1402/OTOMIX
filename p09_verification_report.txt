@@ -1,0 +1,66 @@
+﻿=====================================================================
+OTOMIX P09 - Disk Verification Report
+Generated : 2026-11-27 21:29:37
+Repo root : C:\Oto Dj - Oto Mix\Oto Mix
+=====================================================================
+Total checks : 57
+PASSED       : 57
+FAILED       : 0
+---------------------------------------------------------------------
+[PASS] UI             packages/ui/vite.config.ts (282 bytes)
+[PASS] UI             packages/ui/index.html (300 bytes)
+[PASS] UI             packages/ui/src/main.tsx (663 bytes)
+[PASS] UI             packages/ui/src/catalog/client.ts (779 bytes)
+[PASS] UI             packages/ui/tsconfig.json (846 bytes)
+[PASS] UI             packages/ui/package.json (1217 bytes)
+[PASS] UI             packages/ui/test/app.smoke.spec.tsx (994 bytes)
+[PASS] UI             packages/ui/test/library.integration.spec.tsx (1342 bytes)
+[PASS] Gateway-New    packages/gateway/src/ingest/build-registry.ts (725 bytes)
+[PASS] Gateway-New    packages/gateway/test/build-registry.spec.ts (1999 bytes)
+[PASS] Gateway-New    packages/db/migrations/008_features_has_kick.sql (272 bytes)
+[PASS] Gateway-Mod    packages/gateway/src/ingest/commit.ts (2971 bytes)
+[PASS] Gateway-Mod    packages/gateway/src/repository/features-repository.ts (2270 bytes)
+[PASS] Gateway-Mod    packages/gateway/src/routes/catalog-features.ts (2910 bytes)
+[PASS] Gateway-Mod    packages/gateway/src/routes/mixplan-adapter.ts (4640 bytes)
+[PASS] Gateway-Mod    packages/gateway/test/mixplan-adapter.spec.ts (4450 bytes)
+[PASS] Gateway-Mod    packages/gateway/test/mixplan.spec.ts (12016 bytes)
+[PASS] Mig-008        packages/db/migrations/008_features_has_kick.sql :: has_kick column found
+[PASS] Mig-008        packages/db/migrations/008_features_has_kick.sql :: BOOLEAN type found
+[PASS] Mig-008        packages/db/migrations/008_features_has_kick.sql :: nullable found
+[PASS] Registry       packages/gateway/src/ingest/build-registry.ts :: buildRegistryJson export found
+[PASS] Registry       packages/gateway/src/ingest/build-registry.ts :: t0_seconds field found
+[PASS] Registry       packages/gateway/src/ingest/build-registry.ts :: bpm_seed field found
+[PASS] Registry       packages/gateway/src/ingest/build-registry.ts :: groove_mode field found
+[PASS] Registry       packages/gateway/src/ingest/build-registry.ts :: pre_kick_beats field found
+[PASS] Registry       packages/gateway/src/ingest/build-registry.ts :: has_kick field found
+[PASS] Registry       packages/gateway/src/ingest/build-registry.ts :: _warnings field found
+[PASS] Commit         packages/gateway/src/ingest/commit.ts :: uses buildRegistryJson found
+[PASS] Commit         commit.ts no longer writes JSON.stringify({}) clean
+[PASS] Repo           packages/gateway/src/repository/features-repository.ts :: has_kick in FeatureRow found
+[PASS] Repo           packages/gateway/src/repository/features-repository.ts :: type boolean | null found
+[PASS] Catalog        packages/gateway/src/routes/catalog-features.ts :: mountCatalogFeaturesRoute export found
+[PASS] Adapter        packages/gateway/src/routes/mixplan-adapter.ts :: computeDriftSeconds found
+[PASS] Adapter        packages/gateway/src/routes/mixplan-adapter.ts :: drift_seconds emitted found
+[PASS] Adapter        packages/gateway/src/routes/mixplan-adapter.ts :: reads has_kick found
+[PASS] Adapter        packages/gateway/src/routes/mixplan-adapter.ts :: ideal = beatIndex * 60/bpm found
+[PASS] Adapter        packages/gateway/src/routes/mixplan-adapter.ts :: absolute value found
+[PASS] UI-Vite        packages/ui/vite.config.ts :: port 5173 found
+[PASS] UI-Vite        packages/ui/vite.config.ts :: proxy block found
+[PASS] UI-Vite        packages/ui/vite.config.ts :: target localhost:3000 found
+[PASS] UI-Vite        packages/ui/vite.config.ts :: react plugin found
+[PASS] UI-Pkg         packages/ui/package.json :: dev script found
+[PASS] UI-Pkg         packages/ui/package.json :: build script found
+[PASS] UI-Pkg         packages/ui/package.json :: preview script found
+[PASS] UI-Pkg         packages/ui/package.json :: vite dependency found
+[PASS] UI-Pkg         packages/ui/package.json :: plugin-react dependency found
+[PASS] UI-Ts          packages/ui/tsconfig.json :: module ESNext found
+[PASS] UI-Ts          packages/ui/tsconfig.json :: moduleResolution bundler found
+[PASS] UI-Ts          packages/ui/tsconfig.json :: noEmit true found
+[PASS] UI-Ts          packages/ui/tsconfig.json :: strict true found
+[PASS] UI-Client      packages/ui/src/catalog/client.ts :: endpoint path found
+[PASS] Test           packages/gateway/test/build-registry.spec.ts :: contains test cases found
+[PASS] Test           packages/gateway/test/mixplan-adapter.spec.ts :: mentions drift found
+[PASS] Test           packages/gateway/test/mixplan.spec.ts :: sets req.claims found
+[PASS] Test           packages/ui/test/app.smoke.spec.tsx :: renders MixPlanApp found
+[PASS] Test           packages/ui/test/library.integration.spec.tsx :: renders LibraryColumn found
+[PASS] Artifact       UI dist build exists present

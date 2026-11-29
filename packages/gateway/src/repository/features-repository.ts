@@ -18,6 +18,7 @@ export interface FeatureRow {
   mixability: number;
   groove_mode: string;
   registry_json: object;
+  has_kick: boolean | null;
   analyzed_at: string;
 }
 

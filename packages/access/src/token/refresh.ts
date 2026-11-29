@@ -6,6 +6,12 @@ import type {
   RefreshTokenClaims,
   RefreshTokenIssueInput,
 } from './types';
+import {
+  RefreshTokenReuseError,
+  RefreshTokenRevokedError,
+  RefreshTokenNotFoundError,
+} from './types';
+import { ReplyError } from 'ioredis';
 
 const KEY_PREFIX = 'otomix:refresh:';
 const JTI_PREFIX = KEY_PREFIX + 'jti:';
@@ -80,7 +86,9 @@ export async function rotateRefreshToken(token: string, redis: Redis): Promise<I
   const oldKey = JTI_PREFIX + token;
   const newKey = JTI_PREFIX + newJti;
 
-  const resultRaw: string = String(
+  let resultRaw: string;
+  try {
+    resultRaw = String(
       await redis.eval(
         ROTATE_SCRIPT,
         2,
@@ -93,7 +101,43 @@ export async function rotateRefreshToken(token: string, redis: Redis): Promise<I
         REVOKED_PREFIX
       )
     );
+  } catch (err) {
+    // ioredis 5.x may throw ReplyError for Lua script error returns like {err='REUSE'}
+    // The message may be "REUSE", "ERR REUSE", or similar - check for substring
+    if (err instanceof ReplyError && err.message.includes('REUSE')) {
+      throw new RefreshTokenReuseError('Refresh token reuse detected');
+    }
+    if (err instanceof ReplyError && err.message.includes('NOT_FOUND')) {
+      throw new RefreshTokenNotFoundError('Refresh token not found');
+    }
+    if (err instanceof ReplyError && err.message.includes('REVOKED')) {
+      throw new RefreshTokenRevokedError('Refresh token has been revoked');
+    }
+    throw err;
+  }
 
-  const newClaims: RefreshTokenClaims = JSON.parse(resultRaw);
+  // Check if the result is an error object from the Lua script (older ioredis behavior)
+  let parsed: { err?: string } | RefreshTokenClaims;
+  try {
+    parsed = JSON.parse(resultRaw);
+  } catch {
+    throw new Error('Invalid response from rotate script');
+  }
+
+  if (parsed && typeof parsed === 'object' && 'err' in parsed) {
+    const err = parsed.err;
+    if (err === 'NOT_FOUND') {
+      throw new RefreshTokenNotFoundError('Refresh token not found');
+    }
+    if (err === 'REVOKED') {
+      throw new RefreshTokenRevokedError('Refresh token has been revoked');
+    }
+    if (err === 'REUSE') {
+      throw new RefreshTokenReuseError('Refresh token reuse detected');
+    }
+    throw new Error(`Unknown error from rotate script: ${err}`);
+  }
+
+  const newClaims: RefreshTokenClaims = parsed as RefreshTokenClaims;
   return { token: newJti, claims: newClaims };
 }

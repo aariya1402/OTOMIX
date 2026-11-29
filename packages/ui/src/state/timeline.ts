@@ -7,7 +7,7 @@
 
 import { tOfI, type BeatIndex, type BPM } from '@otomix/core';
 import type { QueueState } from './queue.js';
-import type { LibraryState, LibraryTrack } from './library.js';
+import type { LibraryState } from './library.js';
 
 /**
  * QueueTrack represents a track in the queue with all timing information
@@ -142,7 +142,7 @@ export function selectTimeline(state: {
 }
 
 // Module-level cache for memoization
-const timelineCache = createCache();
+let timelineCache = createCache();
 
 /**
  * Internal function that uses the provided cache.
@@ -198,9 +198,11 @@ export function selectTimelineWithCache(
   const result = computeTimeline(queueTracks);
 
   // Update cache
-  cache.queueIds = queueIds;
-  cache.trackData = trackData;
-  cache.result = result;
+  timelineCache = {
+    queueIds,
+    trackData,
+    result,
+  };
 
   return result;
 }
@@ -210,9 +212,7 @@ export function selectTimelineWithCache(
  * Exported for testing purposes.
  */
 export function resetTimelineCache(): void {
-  timelineCache.queueIds = [];
-  timelineCache.trackData.clear();
-  timelineCache.result = Object.freeze([]);
+  timelineCache = createCache();
 }
 
 /**

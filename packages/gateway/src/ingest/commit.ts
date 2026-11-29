@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { upsertTrackDedup } from './dedup.js';
+import { buildRegistryJson } from './build-registry.js';
 
 export interface CommitIngestData {
   tenantId: string;
@@ -13,6 +14,16 @@ export interface CommitIngestData {
   format: string;
   durationMs: number;
   storageKey: string;
+  // Optional feature data for registry_json
+  bpm?: number;
+  camelotKey?: string;
+  energyScalar?: number;
+  energyStars?: number;
+  mixability?: number;
+  grooveMode?: string;
+  t0Seconds?: number;
+  preKickBeats?: number;
+  hasKick?: boolean;
 }
 
 export interface CommitIngestDeps {
@@ -42,6 +53,25 @@ export async function commitIngestTransaction(
 
   if (isNew) {
     const featureId = randomUUID();
+    const bpm = data.bpm ?? 120;
+    const camelotKey = data.camelotKey ?? '1A';
+    const energyScalar = data.energyScalar ?? 0.5;
+    const energyStars = data.energyStars ?? 3;
+    const mixability = data.mixability ?? 0.5;
+    const grooveMode = data.grooveMode ?? 'straight';
+    const t0Seconds = data.t0Seconds ?? 0;
+    const preKickBeats = data.preKickBeats ?? 0;
+    const hasKick = data.hasKick;
+
+    const registryJson = buildRegistryJson({
+      t0Seconds,
+      bpmSeed: bpm,
+      grooveMode,
+      preKickBeats,
+      hasKick,
+      warnings: data.bpm === undefined ? ['bpm_missing'] : undefined,
+    });
+
     await client.query(
       `INSERT INTO features (
          feature_id, tenant_id, track_id, schema_version,
@@ -53,13 +83,13 @@ export async function commitIngestTransaction(
         data.tenantId,
         trackId,
         PLACEHOLDER_SCHEMA_VERSION,
-        120,
-        '1A',
-        0.5,
-        3,
-        0.5,
-        'straight',
-        JSON.stringify({}),
+        bpm,
+        camelotKey,
+        energyScalar,
+        energyStars,
+        mixability,
+        grooveMode,
+        JSON.stringify(registryJson),
       ]
     );
   }

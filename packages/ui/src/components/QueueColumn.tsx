@@ -132,7 +132,6 @@ export function QueueColumn({
   onSetStarterTrack
 }: QueueColumnProps): React.ReactElement {
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   const handleDragStart = useCallback((e: React.DragEvent, trackId: string, index: number) => {
     // Don't allow dragging the starter track (index 0)
@@ -163,12 +162,10 @@ export function QueueColumn({
     
     onReorderQueue(draggedIndex, targetIndex);
     setDraggedIndex(null);
-    setDragOverIndex(null);
   }, [draggedIndex, onReorderQueue]);
 
-  const handleDragEnd = useCallback((e: React.DragEvent) => {
+  const handleDragEnd = useCallback(() => {
     setDraggedIndex(null);
-    setDragOverIndex(null);
   }, []);
 
   const handleDropFromLibrary = useCallback((e: React.DragEvent) => {

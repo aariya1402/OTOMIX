@@ -33,11 +33,11 @@ describe('ExportEncoder', () => {
     expect(result.length).toBeGreaterThan(0);
   });
 
-  it('rejects empty buffer', async () => {
-    await expect(encoder.encode(new Float32Array(0), 'wav', sampleRate)).rejects.toThrow();
+  it('rejects empty buffer', () => {
+    expect(() => encoder.encode(new Float32Array(0), 'wav', sampleRate)).toThrow('Buffer is empty');
   });
 
-  it('rejects invalid sample rate', async () => {
-    await expect(encoder.encode(buffer, 'wav', NaN)).rejects.toThrow();
+  it('rejects invalid sample rate', () => {
+    expect(() => encoder.encode(buffer, 'wav', NaN)).toThrow('Invalid sampleRate');
   });
 });

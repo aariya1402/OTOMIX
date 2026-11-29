@@ -15,7 +15,8 @@ export default defineWorkspace([
         '**/rls.spec.ts',
         '**/with-tenant.spec.ts',
         '**/idem-store.spec.ts',
-        '**/global-features.spec.ts'
+        '**/global-features.spec.ts',
+        '**/audit.spec.ts'
       ]
     }
   },
@@ -84,7 +85,8 @@ export default defineWorkspace([
         include: ['packages/ui/test/**/*.spec.tsx'],
         environment: 'jsdom',
         setupFiles: ['packages/ui/test/setup.ts'],
-        testTimeout: 30000
+        testTimeout: 30000,
+        globals: true
       }
     }
 ])
