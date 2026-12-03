@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Essentia.js Browser Worker Evaluation</title>
+  </head>
+  <body>
+    <main>
+      <h1>Essentia.js Browser Worker Evaluation</h1>
+      <p id="status">Loading Essentia.js…</p>
+      <label>
+        Analysis duration
+        <select id="analysis-seconds" disabled>
+          <option value="30">First 30 seconds</option>
+          <option value="300">First 5 minutes</option>
+          <option value="0">Full file</option>
+        </select>
+      </label>
+      <label>
+        Audio file
+        <input id="audio-file" type="file" accept="audio/*" disabled />
+      </label>
+      <pre id="result"></pre>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
