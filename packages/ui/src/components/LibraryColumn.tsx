@@ -154,9 +154,9 @@ export function LibraryColumn({
   };
 
   const handleUpload = async (files: readonly File[]) => {
-    const audioFiles = files.filter((file) => /\.(mp3|wav)$/i.test(file.name));
+    const audioFiles = files.filter((file) => /\.(mp3|wav|flac)$/i.test(file.name));
     if (audioFiles.length === 0) {
-      setUploadError('Choose MP3 or WAV audio files');
+      setUploadError('Choose MP3, WAV, or FLAC audio files');
       return;
     }
     if (!onUploadFiles) return;
@@ -188,12 +188,12 @@ export function LibraryColumn({
           void handleUpload(Array.from(event.dataTransfer.files));
         }}
       >
-        <p>{isUploading ? 'Uploading audio…' : 'Drop your MP3s here'}</p>
+        <p>{isUploading ? 'Uploading audio…' : 'Drop MP3, WAV, or FLAC files here'}</p>
         <label className="upload-browse">
           Browse files
           <input
             type="file"
-            accept=".mp3,.wav,audio/mpeg,audio/wav"
+            accept=".mp3,.wav,.flac,audio/mpeg,audio/wav,audio/flac,audio/x-flac"
             multiple
             disabled={isUploading}
             aria-label="Browse audio files"

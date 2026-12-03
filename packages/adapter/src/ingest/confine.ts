@@ -8,6 +8,7 @@
 export interface HandleLike {
   readonly kind?: string;
   readonly name?: string;
+  readonly getFile?: () => Promise<File>;
 }
 
 export type ConfineWarnSink = (record: {

@@ -184,7 +184,7 @@ describe('LibraryColumn (P08-T02-S01-M01)', () => {
     });
   });
 
-  it('uploads dropped MP3 and WAV files from the Library dropzone', async () => {
+  it('accepts MP3, WAV, and FLAC from the picker and dropzone', async () => {
     const onUploadFiles = vi.fn().mockResolvedValue(undefined);
     render(
       <LibraryColumn
@@ -196,10 +196,16 @@ describe('LibraryColumn (P08-T02-S01-M01)', () => {
       />
     );
 
+    expect(screen.getByLabelText('Browse audio files')).toHaveAttribute(
+      'accept',
+      '.mp3,.wav,.flac,audio/mpeg,audio/wav,audio/flac,audio/x-flac'
+    );
+
     const dataTransfer = new DataTransfer();
     const files = [
       new File([new Uint8Array([0x49, 0x44, 0x33])], 'first.mp3', { type: 'audio/mpeg' }),
       new File([new Uint8Array([0x52, 0x49, 0x46, 0x46])], 'second.wav', { type: 'audio/wav' }),
+      new File([new Uint8Array([0x66, 0x4c, 0x61, 0x43])], 'third.flac', { type: 'audio/flac' }),
     ];
     Object.defineProperty(dataTransfer, 'files', { value: files });
     fireEvent.drop(screen.getByTestId('audio-upload-dropzone'), { dataTransfer });

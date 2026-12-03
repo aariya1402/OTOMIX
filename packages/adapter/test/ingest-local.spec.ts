@@ -40,6 +40,32 @@ describe('ingestLocal (adapter) P07-T03-S02-M02', () => {
     expect(result.displayMetadata).toEqual({ title: 'test' });
   });
 
+  it('passes sniffed FLAC through the injected decoder', async () => {
+    const decodedFormats: string[] = [];
+    const deps = mockDeps({
+      sniff: () => ({ format: 'flac' }),
+      decode: async (_bytes, format) => {
+        decodedFormats.push(format);
+        return {
+          ok: true,
+          value: {
+            pcm: new Float32Array(44100),
+            sampleRate: 44100,
+            sha256: 'abababababababababababababababababababababababababababababababab',
+          },
+        };
+      },
+    });
+
+    const result = await ingestLocal(
+      { bytes: new Uint8Array([0x66, 0x4c, 0x61, 0x43]), filename: 'test.flac' },
+      deps,
+    );
+
+    expect(result.format).toBe('flac');
+    expect(decodedFormats).toEqual(['flac']);
+  });
+
   it('throws INVALID_ARGUMENT for unknown format', async () => {
     const deps = mockDeps({ sniff: () => ({ format: 'unknown' }) });
     await expect(

@@ -103,7 +103,7 @@ describe('MixPlanApp catalog integration', () => {
     mockedFetchTracks.mockResolvedValue({ items: [], next_cursor: null });
     mockedIngestAudioMetadata.mockResolvedValue({
       track_id: 'metadata-track',
-      title: 'new-track.mp3',
+      title: 'new-track.flac',
       bpm: 128,
       camelot_key: '8A',
       energy: 0.6,
@@ -112,15 +112,15 @@ describe('MixPlanApp catalog integration', () => {
     vi.stubGlobal('URL', TestURL);
     renderApp();
 
-    const file = new File([new Uint8Array([0x49, 0x44, 0x33])], 'new-track.mp3', {
-      type: 'audio/mpeg',
+    const file = new File([new Uint8Array([0x66, 0x4c, 0x61, 0x43])], 'new-track.flac', {
+      type: 'audio/flac',
     });
     await screen.findByTestId('audio-upload-dropzone');
     fireEvent.change(screen.getByLabelText('Browse audio files'), {
       target: { files: [file] },
     });
 
-    expect(await screen.findByText('new-track.mp3')).toBeInTheDocument();
+    expect(await screen.findByText('new-track.flac')).toBeInTheDocument();
     await waitFor(() => expect(mockedIngestAudioMetadata).toHaveBeenCalledOnce());
 
     const payload = mockedIngestAudioMetadata.mock.calls[0]?.[0];
