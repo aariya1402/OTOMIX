@@ -6,12 +6,16 @@ import { MixPlanApp } from '../src/components/MixPlanApp';
 import type { LibraryTrack } from '../src/state/library';
 import type { LibraryState } from '../src/state/library';
 import type { QueueState } from '../src/state/queue';
-import { emptyLibraryState, addTracks } from '../src/state/library';
+import { emptyLibraryState, addTracks, selectAllTracks } from '../src/state/library';
 import { emptyQueueState, addToQueue, setStarterTrack } from '../src/state/queue';
+import { fetchTracks } from '../src/api/client';
+import type { CatalogFeature } from '../src/api/client';
 
 vi.mock('../src/api/client', () => ({
-  fetchTracks: () => new Promise<never>(() => {}),
+  fetchTracks: vi.fn(),
 }));
+
+const mockedFetchTracks = vi.mocked(fetchTracks);
 
 const createTrack = (overrides: Partial<LibraryTrack> = {}): LibraryTrack => ({
   trackId: 'track-1',
@@ -23,6 +27,32 @@ const createTrack = (overrides: Partial<LibraryTrack> = {}): LibraryTrack => ({
   isWildcard: false,
   ...overrides
 });
+
+function catalogFeature(track: LibraryTrack): CatalogFeature {
+  return {
+    feature_id: `feature-${track.trackId}`,
+    tenant_id: 'tenant-test',
+    track_id: track.trackId,
+    title: track.title,
+    url: null,
+    schema_version: '1.0',
+    bpm: track.bpm,
+    camelot_key: track.camelotKey,
+    energy_scalar: track.energyStars / 5,
+    energy_stars: track.energyStars,
+    mixability: track.mixability,
+    groove_mode: 'straight',
+    registry_json: {},
+    analyzed_at: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+function mockCatalogTracks(tracks: readonly LibraryTrack[]): void {
+  mockedFetchTracks.mockResolvedValue({
+    items: tracks.map(catalogFeature),
+    next_cursor: null,
+  });
+}
 
 describe('MixPlanApp (P08-T02-S02-M01)', () => {
   const mockOnAddToQueue = vi.fn();
@@ -53,6 +83,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     queueState = setStarterTrack(emptyQueueState(), 'track-a');
     queueState = addToQueue(queueState, 'track-b');
     queueState = addToQueue(queueState, 'track-c');
+    mockCatalogTracks(libraryTracks);
   });
 
   afterEach(() => {
@@ -90,7 +121,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     expect(screen.getByTestId('starter-indicator')).toHaveTextContent('Starter: track-a');
   });
 
-  it('renders LibraryColumn with all tracks', () => {
+  it('renders LibraryColumn with all tracks', async () => {
     render(<MixPlanApp
       libraryState={libraryState}
       queueState={queueState}
@@ -101,6 +132,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
       onTrackSelect={mockOnTrackSelect}
     />);
 
+    await screen.findByTestId('track-row-track-a');
     // Library should show all 6 tracks
     expect(screen.getByTestId('library-count')).toHaveTextContent('6 tracks');
     expect(screen.getByTestId('track-row-track-a')).toBeInTheDocument();
@@ -111,7 +143,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     expect(screen.getByTestId('track-row-track-wildcard')).toBeInTheDocument();
   });
 
-  it('renders QueueColumn with queue tracks', () => {
+  it('renders QueueColumn with queue tracks', async () => {
     render(<MixPlanApp
       libraryState={libraryState}
       queueState={queueState}
@@ -122,6 +154,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
       onTrackSelect={mockOnTrackSelect}
     />);
 
+    await screen.findByTestId('queue-row-track-a');
     // Queue should show 3 tracks
     expect(screen.getByTestId('queue-count')).toHaveTextContent('3 tracks');
     expect(screen.getByTestId('queue-row-track-a')).toBeInTheDocument();
@@ -129,11 +162,12 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     expect(screen.getByTestId('queue-row-track-c')).toBeInTheDocument();
   });
 
-  it('adds the closest available BPM and Camelot match with Generate MixPlan', () => {
+  it('adds the closest available BPM and Camelot match with Generate MixPlan', async () => {
     libraryState = addTracks(libraryState, [
       createTrack({ trackId: 'tempo-match', bpm: 130, camelotKey: '1A', mixability: 0.9 }),
       createTrack({ trackId: 'key-match', bpm: 125, camelotKey: '7B', mixability: 0.7 }),
     ]);
+    mockCatalogTracks(selectAllTracks(libraryState));
 
     render(<MixPlanApp
       libraryState={libraryState}
@@ -145,12 +179,13 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
       onTrackSelect={mockOnTrackSelect}
     />);
 
+    await screen.findByTestId('track-row-tempo-match');
     fireEvent.click(screen.getByRole('button', { name: 'Generate MixPlan' }));
 
     expect(mockOnAddToQueue).toHaveBeenCalledWith('key-match');
   });
 
-  it('marks selectable tracks correctly (excludes low mixability and wildcards)', () => {
+  it('marks selectable tracks correctly (excludes low mixability and wildcards)', async () => {
     render(<MixPlanApp
       libraryState={libraryState}
       queueState={queueState}
@@ -161,6 +196,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
       onTrackSelect={mockOnTrackSelect}
     />);
 
+    await screen.findByTestId('track-row-track-a');
     // Selectable tracks (mixability >= 0.4 and not wildcard)
     expect(screen.getByTestId('track-row-track-a')).toHaveStyle({ opacity: 1 });
     expect(screen.getByTestId('track-row-track-b')).toHaveStyle({ opacity: 1 });
@@ -175,7 +211,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     expect(screen.getByTestId('wildcard-badge-track-wildcard')).toBeInTheDocument();
   });
 
-  it('calls onTrackSelect when library track is clicked', () => {
+  it('calls onTrackSelect when library track is clicked', async () => {
     render(<MixPlanApp
       libraryState={libraryState}
       queueState={queueState}
@@ -186,12 +222,13 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
       onTrackSelect={mockOnTrackSelect}
     />);
 
+    await screen.findByTestId('track-row-track-d');
     fireEvent.click(screen.getByTestId('track-row-track-d'));
 
     expect(mockOnTrackSelect).toHaveBeenCalledWith('track-d');
   });
 
-  it('does not call onTrackSelect for unmixable tracks', () => {
+  it('does not call onTrackSelect for unmixable tracks', async () => {
     render(<MixPlanApp
       libraryState={libraryState}
       queueState={queueState}
@@ -202,6 +239,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
       onTrackSelect={mockOnTrackSelect}
     />);
 
+    await screen.findByTestId('track-row-track-low');
     fireEvent.click(screen.getByTestId('track-row-track-low'));
 
     expect(mockOnTrackSelect).not.toHaveBeenCalled();
@@ -224,7 +262,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     expect(skeletons).toHaveLength(5);
   });
 
-  it('passes correct queue IDs to QueueColumn', () => {
+  it('passes correct queue IDs to QueueColumn', async () => {
     // Create queue with different order
     let customQueueState = setStarterTrack(emptyQueueState(), 'track-c');
     customQueueState = addToQueue(customQueueState, 'track-a');
@@ -240,6 +278,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
       onTrackSelect={mockOnTrackSelect}
     />);
 
+    await screen.findByTestId('queue-row-track-c');
     // Queue should show track-c as starter (slot 1)
     expect(screen.getByTestId('slot-1')).toHaveTextContent('1★');
     expect(screen.getByTestId('starter-badge-track-c')).toBeInTheDocument();

@@ -3,7 +3,7 @@
 // Main two-column layout combining LibraryColumn and QueueColumn.
 // Connects to Redux-style state slices for library and queue.
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LibraryColumn } from './LibraryColumn';
 import { QueueColumn } from './QueueColumn';
 import type { LibraryTrack } from '../state/library';
@@ -11,8 +11,7 @@ import type { QueueState } from '../state/queue';
 import type { LibraryState } from '../state/library';
 import { addTracks, emptyLibraryState, selectAllTracks, selectSelectableIds } from '../state/library';
 import { selectQueueIds, selectStarterTrack } from '../state/queue';
-import { fetchTracks } from '../api/client';
-import { uploadAudioFile } from '../api/client';
+import { fetchTracks, ingestAudioMetadata } from '../api/client';
 import { AudioPlayerProvider, useAudioPlayer } from '../audio/AudioPlayerContext';
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
 
@@ -45,6 +44,45 @@ function camelotDistance(firstKey: string, secondKey: string): number {
   return Math.min(6, wheelDistance + 1.5);
 }
 
+function getAudioDuration(localUrl: string): Promise<number> {
+  return new Promise((resolve) => {
+    let audio: HTMLAudioElement;
+    try {
+      audio = new Audio();
+    } catch {
+      resolve(1);
+      return;
+    }
+
+    let finished = false;
+    const timeout = window.setTimeout(() => finish(1), 3000);
+    const finish = (duration: number) => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timeout);
+      audio.removeEventListener('loadedmetadata', onLoadedMetadata);
+      audio.removeEventListener('error', onError);
+      audio.removeAttribute('src');
+      audio.load();
+      resolve(Number.isFinite(duration) && duration > 0 ? duration : 1);
+    };
+    const onLoadedMetadata = () => finish(audio.duration);
+    const onError = () => finish(1);
+
+    audio.preload = 'metadata';
+    audio.addEventListener('loadedmetadata', onLoadedMetadata);
+    audio.addEventListener('error', onError);
+    audio.src = localUrl;
+    audio.load();
+  });
+}
+
+function createLocalTrackId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? `local-${crypto.randomUUID()}`
+    : `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 export function MixPlanApp({
   ...props
 }: MixPlanAppProps): React.ReactElement {
@@ -56,6 +94,7 @@ export function MixPlanApp({
 }
 
 function MixPlanAppContent({
+  libraryState,
   queueState,
   onAddToQueue,
   onRemoveFromQueue,
@@ -66,9 +105,11 @@ function MixPlanAppContent({
 }: MixPlanAppProps): React.ReactElement {
   const audioPlayer = useAudioPlayer();
   const [apiTracks, setApiTracks] = useState<readonly LibraryTrack[]>([]);
+  const [localTracks, setLocalTracks] = useState<readonly LibraryTrack[]>([]);
   const [apiLoading, setApiLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
-  const [libraryRefresh, setLibraryRefresh] = useState(0);
+  const [metadataError, setMetadataError] = useState<string | null>(null);
+  const localUrls = useRef(new Set<string>());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -105,11 +146,25 @@ function MixPlanAppContent({
       active = false;
       controller.abort();
     };
-  }, [libraryRefresh]);
+  }, []);
 
+  useEffect(() => () => {
+    for (const localUrl of localUrls.current) {
+      URL.revokeObjectURL(localUrl);
+    }
+    localUrls.current.clear();
+  }, []);
+
+  const displayedApiTracks = useMemo(
+    () => apiTracks.map((track) => ({
+      ...track,
+      isWildcard: libraryState.byId[track.trackId]?.isWildcard ?? track.isWildcard,
+    })),
+    [apiTracks, libraryState]
+  );
   const displayedLibraryState = useMemo(
-    () => addTracks(emptyLibraryState(), apiTracks),
-    [apiTracks]
+    () => addTracks(emptyLibraryState(), [...displayedApiTracks, ...localTracks]),
+    [displayedApiTracks, localTracks]
   );
   const selectableIds = useMemo(
     () => selectSelectableIds(displayedLibraryState),
@@ -134,6 +189,7 @@ function MixPlanAppContent({
         trackId: track.trackId,
         title: track.title,
         ...(track.url !== undefined ? { url: track.url } : {}),
+        ...(track.localUrl ? { localUrl: track.localUrl } : {}),
       })),
     [libraryTracksRecord, queueIds]
   );
@@ -182,14 +238,40 @@ function MixPlanAppContent({
   }, [selectableIds, queueIds, onAddToQueue]);
 
   const handleUploadFiles = useCallback(async (files: readonly File[]) => {
-    let uploadedFile = false;
-    try {
-      for (const file of files) {
-        await uploadAudioFile(file);
-        uploadedFile = true;
-      }
-    } finally {
-      if (uploadedFile) setLibraryRefresh((current) => current + 1);
+    setMetadataError(null);
+    for (const file of files) {
+      const localUrl = URL.createObjectURL(file);
+      localUrls.current.add(localUrl);
+      const trackId = createLocalTrackId();
+      const localTrack: LibraryTrack = {
+        trackId,
+        title: file.name,
+        localUrl,
+        bpm: 100 + Math.floor(Math.random() * 51),
+        camelotKey: `${1 + Math.floor(Math.random() * 12)}${Math.random() < 0.5 ? 'A' : 'B'}`,
+        energyStars: 3,
+        mixability: 0.75,
+        isWildcard: false,
+      };
+      setLocalTracks((current) => [...current, localTrack]);
+
+      void getAudioDuration(localUrl)
+        .then((duration) => ingestAudioMetadata({
+          filename: file.name,
+          duration,
+          size: file.size,
+          title: file.name,
+        }))
+        .then(({ bpm, camelot_key: camelotKey }) => {
+          setLocalTracks((current) => current.map((track) =>
+            track.trackId === trackId ? { ...track, bpm, camelotKey } : track
+          ));
+        })
+        .catch((error: unknown) => {
+          setMetadataError(
+            error instanceof Error ? error.message : 'Unable to save audio metadata'
+          );
+        });
     }
   }, []);
 
@@ -219,9 +301,14 @@ function MixPlanAppContent({
               Unable to load tracks: {apiError}
             </p>
           )}
+          {metadataError && (
+            <p className="api-error" role="alert">
+              Unable to save audio metadata: {metadataError}
+            </p>
+          )}
           <LibraryColumn
             tracks={libraryTracks}
-            loading={loading || apiLoading}
+            loading={loading || (apiLoading && localTracks.length === 0)}
             selectableIds={selectableIds}
             onTrackClick={handleTrackClick}
             onPlayTrack={audioPlayer.playTrack}
