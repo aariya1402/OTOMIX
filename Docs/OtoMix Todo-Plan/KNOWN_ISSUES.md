@@ -223,15 +223,15 @@ Do not pop without explicit owner instruction.
 
 **Options (defer to next session):** move the affected test into the stash, rewrite it with a local mock, fix the component, or document only (current choice).
 
-### KI-A7 — Gateway build fails on `cors` types
+### KI-A7 — Gateway build fails on `cors` types (RESOLVED in `4a68fdb9`)
 
 **Error:** `TS7016: Could not find a declaration file for module 'cors'`.
 
 **Cause:** `@types/cors` is missing from `packages/gateway/package.json` devDependencies.
 
-**Impact:** `pnpm --filter @otomix/gateway build` exits 1.
+**Resolution:** Added `@types/cors` to `packages/gateway/package.json` devDependencies.
 
-**Options (defer):** install `@types/cors`, set `skipLibCheck` (masks the issue), or fix in a dependency session. Do not install it in this session.
+**Verification:** `pnpm --filter @otomix/gateway build` exits 0.
 
 ## Appendix — Session commits
 
@@ -241,6 +241,7 @@ Do not pop without explicit owner instruction.
 | `a05ee49a` | Persist real analysis in ingest-metadata, expose workers/browser |
 | `2b25f43c` | Add Core typecheck script |
 | `48f4cddd` | Defer P08 UI analysis |
+| `4a68fdb9` | Add `@types/cors` for Gateway build |
 
 ## Appendix — Verification commands
 
@@ -249,4 +250,4 @@ Do not pop without explicit owner instruction.
 - `pnpm --filter @otomix/core build` — exit 0
 - `pnpm vitest run --project ui-components` — baseline 63/1 without WIP
 - `pnpm vitest run` — baseline 1,758/21
-- `pnpm --filter @otomix/gateway build` — fails with TS7016; see KI-A7
+- `pnpm --filter @otomix/gateway build` — exit 0 after KI-A7 resolution
