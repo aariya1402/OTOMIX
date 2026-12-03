@@ -1,20 +1,49 @@
-﻿import express, { type Express } from 'express';
+import express from 'express';
+import cors from 'cors';
 import { mountCatalogFeaturesRoute } from './routes/catalog-features.js';
 import type { MountCatalogFeaturesRouteDeps } from './routes/catalog-features.js';
 import { mountMixPlanRoute } from './routes/mixplan.js';
 import type { MixPlanDeps } from './routes/mixplan.js';
+import { mountSetsRoute } from './routes/sets.js';
+import type { SetsDeps } from './routes/sets.js';
+import { mountAudioRoutes } from './routes/audio.js';
+import type { AudioRoutesDeps } from './routes/audio.js';
 
 export const gateway = { name: '@otomix/gateway' };
 
+export { mountAudioRoutes } from './routes/audio.js';
+export type { AudioRoutesDeps } from './routes/audio.js';
+
 export function createGatewayApp(
-  deps: MountCatalogFeaturesRouteDeps & { mixplan?: MixPlanDeps }
-): Express {
+  deps: MountCatalogFeaturesRouteDeps & {
+    mixplan?: MixPlanDeps;
+    sets?: SetsDeps;
+    audio?: AudioRoutesDeps;
+  }
+): any {
   const app = express();
+  app.use(cors({
+    origin: ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175'],
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  }));
   app.use(express.json());
 
+  // Apply interceptor as middleware for all routes if provided
+  if (deps.interceptor) {
+    app.use(deps.interceptor);
+  }
+
   mountCatalogFeaturesRoute(app, deps);
-  if (deps.mixplan && deps.interceptor) {
-    mountMixPlanRoute(app, { ...deps.mixplan, interceptor: deps.interceptor });
+  if (deps.mixplan) {
+    mountMixPlanRoute(app, deps.mixplan);
+  }
+  if (deps.sets) {
+    mountSetsRoute(app, deps.sets);
+  }
+  if (deps.audio) {
+    mountAudioRoutes(app, deps.audio);
   }
   return app;
 }
@@ -32,8 +61,7 @@ export {
   DSP_PARAMS_CONFIG,
   isChopGrid,
   isValidCrossfadeBeats,
-  maxCrossfadeBeats,
-} from './config/dsp-params.js';
+  maxCrossfadeBeats} from './config/dsp-params.js';
 export type { DspParameters, ChopGrid } from './config/dsp-params.js';
 
 export { createInterceptor, matchRoutePath } from './interceptor.js';
@@ -41,8 +69,7 @@ export type {
   InterceptorDeps,
   TokenClaims,
   TokenVerifier,
-  InterceptResult,
-} from './interceptor.js';
+  InterceptResult} from './interceptor.js';
 
 export { sniffForGateway } from './ingest/sniff.js';
 export type { SniffResult, SniffDeps } from './ingest/sniff.js';
@@ -61,8 +88,7 @@ export type { TagsDeps, TagsResult } from './ingest/tags.js';
 
 export {
   createCatalogFeaturesHandler,
-  mountCatalogFeaturesRoute,
-} from './routes/catalog-features.js';
+  mountCatalogFeaturesRoute} from './routes/catalog-features.js';
 export type { CatalogFeaturesDeps, MountCatalogFeaturesRouteDeps } from './routes/catalog-features.js';
 export { createMixPlanHandler, mountMixPlanRoute } from './routes/mixplan.js';
 export type { MixPlanDeps, MixPlanRequest, MixPlanResponse } from './routes/mixplan.js';

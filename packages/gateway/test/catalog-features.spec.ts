@@ -24,7 +24,7 @@ describe('GET /api/v1/catalog/features (P08-T01-S01-M01)', () => {
   beforeAll(async () => {
     ctr = await new PostgreSqlContainer('postgres:16-alpine').start();
     pool = new Pool({ connectionString: ctr.getConnectionUri() });
-    for (const f of ['001_core.sql', '002_rls.sql']) {
+    for (const f of ['001_core.sql', '002_rls.sql', '012_features_title.sql', '013_features_audio_url.sql']) {
       await pool.query(loadUp(f));
     }
 
@@ -36,8 +36,8 @@ describe('GET /api/v1/catalog/features (P08-T01-S01-M01)', () => {
       for (let i = 1; i <= 250; i++) {
         const id = `00000000-0000-0000-0000-${i.toString().padStart(12, '0')}`;
         await client.query(
-          `INSERT INTO features (feature_id, tenant_id, track_id, schema_version, bpm, camelot_key, energy_scalar, energy_stars, mixability, groove_mode, registry_json, analyzed_at)
-           VALUES ($1, 'otomix', $2, '1.0', 120, '8A', 0.5, 3, 0.5, 'straight', '{}', now() + ($3 || ' seconds')::interval)`,
+          `INSERT INTO features (feature_id, tenant_id, track_id, schema_version, bpm, camelot_key, energy_scalar, energy_stars, mixability, groove_mode, registry_json, analyzed_at, title)
+           VALUES ($1, 'otomix', $2, '1.0', 120, '8A', 0.5, 3, 0.5, 'straight', '{}', now() + ($3 || ' seconds')::interval, CASE WHEN $3::integer = 1 THEN 'Catalog Song.mp3' ELSE NULL END)`,
           [id, id, i]
         );
       }
@@ -93,6 +93,7 @@ describe('GET /api/v1/catalog/features (P08-T01-S01-M01)', () => {
     const r1 = await request(app).get('/api/v1/catalog/features?limit=100');
     expect(r1.status).toBe(200);
     expect(r1.body.items.length).toBe(100);
+    expect(r1.body.items[0].title).toBe('Catalog Song.mp3');
     expect(r1.body.next_cursor).not.toBeNull();
 
     // Page 2

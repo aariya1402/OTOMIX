@@ -1,8 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MixPlanApp } from '../src/components/MixPlanApp';
 import { emptyLibraryState } from '../src/state/library';
 import { emptyQueueState } from '../src/state/queue';
+
+vi.mock('../src/api/client', () => ({
+  fetchTracks: () => new Promise<never>(() => {}),
+}));
 
 describe('App smoke test', () => {
   it('renders MixPlanApp without crashing', () => {

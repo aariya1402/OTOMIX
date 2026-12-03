@@ -12,6 +12,8 @@ export interface TokenClaims {
   exp: number;
 }
 
+type ClaimsRequest = IncomingMessage & { claims?: TokenClaims };
+
 export interface TokenVerifier {
   verify(token: string): Promise<TokenClaims>;
 }
@@ -79,6 +81,7 @@ export function createInterceptor(deps: InterceptorDeps) {
   ): Promise<void> {
     const result = await verifyRequest(req, deps);
     if (result.ok) {
+      (req as ClaimsRequest).claims = result.claims;
       next();
       return;
     }

@@ -5,6 +5,7 @@
 
 import React, { useState, useCallback } from 'react';
 import type { LibraryTrack } from '../state/library';
+import type { AudioTrackSource } from '../audio/AudioPlayerContext';
 
 export interface QueueColumnProps {
   readonly queueIds: readonly string[];
@@ -13,6 +14,14 @@ export interface QueueColumnProps {
   readonly onRemoveFromQueue: (trackId: string) => void;
   readonly onReorderQueue: (fromIndex: number, toIndex: number) => void;
   readonly onSetStarterTrack: (trackId: string) => void;
+  readonly onGenerateMixPlan?: () => void;
+  readonly onPlayTrack?: (track: AudioTrackSource) => Promise<void>;
+  readonly onStopAudio?: () => void;
+  readonly onPlayMix?: () => Promise<void>;
+  readonly onExportMix?: () => Promise<void>;
+  readonly currentTrackId?: string | null;
+  readonly isPlayingMix?: boolean;
+  readonly isExporting?: boolean;
 }
 
 function EmptyState({ onDrop, onDragOver }: { readonly onDrop: (e: React.DragEvent) => void; readonly onDragOver: (e: React.DragEvent) => void }): React.ReactElement {
@@ -39,7 +48,10 @@ function QueueRow({
   onDrop,
   onDragEnd,
   onRemove,
-  onSetAsStarter
+  onSetAsStarter,
+  onPlayTrack,
+  onStopAudio,
+  currentTrackId,
 }: {
   readonly track: LibraryTrack;
   readonly index: number;
@@ -50,6 +62,9 @@ function QueueRow({
   readonly onDragEnd: (e: React.DragEvent) => void;
   readonly onRemove: (trackId: string) => void;
   readonly onSetAsStarter: (trackId: string) => void;
+  readonly onPlayTrack?: (track: AudioTrackSource) => Promise<void>;
+  readonly onStopAudio?: () => void;
+  readonly currentTrackId?: string | null;
 }): React.ReactElement {
   const energyStars = '★'.repeat(track.energyStars) + '☆'.repeat(5 - track.energyStars);
   const mixabilityPercent = Math.round(track.mixability * 100);
@@ -88,6 +103,23 @@ function QueueRow({
         </div>
       </div>
       <div className="track-actions">
+        <button
+          className="action-btn play-track"
+          type="button"
+          aria-label={`${currentTrackId === track.trackId ? 'Pause' : 'Play'} ${track.title}`}
+          aria-pressed={currentTrackId === track.trackId}
+          disabled={!track.url || !onPlayTrack}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (currentTrackId === track.trackId && onStopAudio) {
+              onStopAudio();
+            } else if (track.url && onPlayTrack) {
+              void onPlayTrack(track);
+            }
+          }}
+        >
+          {currentTrackId === track.trackId ? 'Pause' : 'Play'}
+        </button>
         {isStarter ? (
           <span className="starter-locked" data-testid={`starter-locked-${track.trackId}`} title="Starter track (Slot 1)">
             🔒
@@ -129,9 +161,51 @@ export function QueueColumn({
   onAddToQueue,
   onRemoveFromQueue,
   onReorderQueue,
-  onSetStarterTrack
+  onSetStarterTrack,
+  onGenerateMixPlan,
+  onPlayTrack,
+  onStopAudio,
+  onPlayMix,
+  onExportMix,
+  currentTrackId,
+  isPlayingMix = false,
+  isExporting = false,
 }: QueueColumnProps): React.ReactElement {
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const canPlayMix = queueIds.length > 0 && queueIds.every((trackId) => Boolean(libraryTracks[trackId]?.url));
+
+  const playbackControls = (
+    <div className="queue-playback-controls">
+      <button
+        className="play-mix"
+        type="button"
+        disabled={!canPlayMix || !onPlayMix}
+        onClick={() => {
+          if (onPlayMix) void onPlayMix();
+        }}
+      >
+        {isPlayingMix ? 'Playing Mix…' : 'Play Mix'}
+      </button>
+      <button
+        className="export-mix"
+        type="button"
+        disabled={!canPlayMix || !onExportMix || isExporting}
+        onClick={() => {
+          if (onExportMix) void onExportMix();
+        }}
+      >
+        {isExporting ? 'Exporting…' : 'Export Mix'}
+      </button>
+      <button
+        className="stop-audio"
+        type="button"
+        disabled={!currentTrackId}
+        onClick={onStopAudio}
+      >
+        Stop
+      </button>
+    </div>
+  );
 
   const handleDragStart = useCallback((e: React.DragEvent, trackId: string, index: number) => {
     // Don't allow dragging the starter track (index 0)
@@ -151,6 +225,7 @@ export function QueueColumn({
 
   const handleDrop = useCallback((e: React.DragEvent, targetIndex: number) => {
     e.preventDefault();
+    e.stopPropagation();
     
     if (draggedIndex === null) return;
     
@@ -170,11 +245,20 @@ export function QueueColumn({
 
   const handleDropFromLibrary = useCallback((e: React.DragEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     const trackId = e.dataTransfer.getData('text/plain');
     if (trackId && !queueIds.includes(trackId)) {
       onAddToQueue(trackId);
     }
   }, [queueIds, onAddToQueue]);
+
+  const handleDropOnQueueRow = useCallback((e: React.DragEvent, targetIndex: number) => {
+    if (draggedIndex === null) {
+      handleDropFromLibrary(e);
+      return;
+    }
+    handleDrop(e, targetIndex);
+  }, [draggedIndex, handleDrop, handleDropFromLibrary]);
 
   const handleDragOverFromLibrary = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -184,6 +268,15 @@ export function QueueColumn({
   if (queueIds.length === 0) {
     return (
       <div className="queue-column" data-testid="queue-column">
+        <button
+          className="generate-mixplan"
+          type="button"
+          onClick={onGenerateMixPlan}
+          disabled={!onGenerateMixPlan}
+        >
+          Generate MixPlan
+        </button>
+        {playbackControls}
         <div className="queue-header">
           <h2 data-testid="queue-title">Queue</h2>
           <span className="track-count" data-testid="queue-count">0 tracks</span>
@@ -200,6 +293,15 @@ export function QueueColumn({
 
   return (
     <div className="queue-column" data-testid="queue-column">
+      <button
+        className="generate-mixplan"
+        type="button"
+        onClick={onGenerateMixPlan}
+        disabled={!onGenerateMixPlan}
+      >
+        Generate MixPlan
+      </button>
+      {playbackControls}
       <div className="queue-header">
         <h2 data-testid="queue-title">Queue</h2>
         <span className="track-count" data-testid="queue-count">
@@ -224,10 +326,13 @@ export function QueueColumn({
               isStarter={index === 0}
               onDragStart={handleDragStart}
               onDragOver={handleDragOver}
-              onDrop={handleDrop}
+              onDrop={handleDropOnQueueRow}
               onDragEnd={handleDragEnd}
               onRemove={onRemoveFromQueue}
               onSetAsStarter={onSetStarterTrack}
+              {...(onPlayTrack ? { onPlayTrack } : {})}
+              {...(onStopAudio ? { onStopAudio } : {})}
+              {...(currentTrackId !== undefined ? { currentTrackId } : {})}
             />
           );
         })}

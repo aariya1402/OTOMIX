@@ -20,6 +20,7 @@ describe('Timeline Selector (P08-T01-S02-M02)', () => {
   // Helper to create a test LibraryTrack
   const createLibraryTrack = (overrides: Partial<LibraryTrack> = {}): LibraryTrack => ({
     trackId: 'test-track',
+    title: 'Test Track',
     bpm: 120,
     camelotKey: '8A',
     energyStars: 3,

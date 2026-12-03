@@ -1,21 +1,27 @@
 // OTOMIX §4.9 · Library Column Component (P08-T02-S01-M01)
 //
-// Renders the left column library with BPM, Key, Energy Stars and Mixability,
+// Renders the left column library with track titles, BPM, Key, Energy Stars and Mixability,
 // showing skeleton placeholders during WASM extraction.
 
-import React from 'react';
+import React, { useState } from 'react';
 import type { LibraryTrack } from '../state/library';
+import type { AudioTrackSource } from '../audio/AudioPlayerContext';
 
 export interface LibraryColumnProps {
   readonly tracks: readonly LibraryTrack[];
   readonly loading: boolean;
   readonly selectableIds: readonly string[];
   readonly onTrackClick: (trackId: string) => void;
+  readonly onPlayTrack?: (track: AudioTrackSource) => Promise<void>;
+  readonly onStopAudio?: () => void;
+  readonly currentTrackId?: string | null;
+  readonly onUploadFiles?: (files: readonly File[]) => Promise<void>;
 }
 
 function SkeletonRow(): React.ReactElement {
   return (
     <div className="library-row skeleton" data-testid="skeleton-row">
+      <div className="skeleton-cell skeleton-title" />
       <div className="skeleton-cell skeleton-bpm" />
       <div className="skeleton-cell skeleton-key" />
       <div className="skeleton-cell skeleton-energy" />
@@ -27,11 +33,23 @@ function SkeletonRow(): React.ReactElement {
 function TrackRow({
   track,
   isSelectable,
-  onClick
+  isPlaying,
+  isExternallyControlled,
+  onClick,
+  onPlay,
+  onDragStart,
+  onPlayTrack,
+  onStopAudio,
 }: {
   readonly track: LibraryTrack;
   readonly isSelectable: boolean;
+  readonly isPlaying: boolean;
+  readonly isExternallyControlled: boolean;
   readonly onClick: () => void;
+  readonly onPlay: () => void;
+  readonly onDragStart: (event: React.DragEvent, trackId: string) => void;
+  readonly onPlayTrack?: (track: AudioTrackSource) => Promise<void>;
+  readonly onStopAudio?: () => void;
 }): React.ReactElement {
   const energyStars = '★'.repeat(track.energyStars) + '☆'.repeat(5 - track.energyStars);
   const mixabilityPercent = Math.round(track.mixability * 100);
@@ -46,9 +64,14 @@ function TrackRow({
     <div
       className={`library-row ${isSelectable ? 'selectable' : 'unmixable'} ${track.isWildcard ? 'wildcard' : ''}`}
       data-testid={`track-row-${track.trackId}`}
+      draggable={isSelectable}
       onClick={handleClick}
+      onDragStart={(event) => onDragStart(event, track.trackId)}
       style={{ opacity: isSelectable ? 1 : 0.5, cursor: isSelectable ? 'pointer' : 'not-allowed' }}
     >
+      <div className="cell title" data-testid={`title-${track.trackId}`} title={track.title}>
+        {track.title}
+      </div>
       <div className="cell bpm" data-testid={`bpm-${track.trackId}`}>
         {track.bpm.toFixed(1)} BPM
       </div>
@@ -69,6 +92,26 @@ function TrackRow({
         </span>
         <span className="mixability-value">{mixabilityPercent}%</span>
       </div>
+      <button
+        className="library-play"
+        type="button"
+        data-testid={`play-${track.trackId}`}
+        aria-label={`${isPlaying ? 'Pause' : 'Play'} ${track.title}`}
+        aria-pressed={isPlaying}
+        disabled={!track.url || !onPlayTrack}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (isPlaying && onStopAudio) {
+            onStopAudio();
+          } else if (track.url && onPlayTrack) {
+            void onPlayTrack(track).then(() => {
+              if (!isExternallyControlled) onPlay();
+            }, () => undefined);
+          }
+        }}
+      >
+        {isPlaying ? 'Pause' : 'Play'}
+      </button>
       {track.isWildcard && (
         <span className="wildcard-badge" data-testid={`wildcard-badge-${track.trackId}`}>
           Wildcard
@@ -82,9 +125,89 @@ export function LibraryColumn({
   tracks,
   loading,
   selectableIds,
-  onTrackClick
+  onTrackClick,
+  onPlayTrack,
+  onStopAudio,
+  currentTrackId,
+  onUploadFiles,
 }: LibraryColumnProps): React.ReactElement {
+  const [sortBy, setSortBy] = useState<'default' | 'bpm' | 'key'>('default');
+  const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const selectableSet = new Set(selectableIds);
+  const sortedTracks = tracks.slice().sort((first, second) => {
+    if (sortBy === 'bpm') return first.bpm - second.bpm;
+    if (sortBy === 'key') {
+      return first.camelotKey.localeCompare(second.camelotKey, undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
+    }
+    return 0;
+  });
+
+  const handleDragStart = (event: React.DragEvent, trackId: string) => {
+    event.dataTransfer.setData('text/plain', trackId);
+    event.dataTransfer.effectAllowed = 'copy';
+  };
+
+  const handleUpload = async (files: readonly File[]) => {
+    const audioFiles = files.filter((file) => /\.(mp3|wav)$/i.test(file.name));
+    if (audioFiles.length === 0) {
+      setUploadError('Choose MP3 or WAV audio files');
+      return;
+    }
+    if (!onUploadFiles) return;
+
+    setUploadError(null);
+    setIsUploading(true);
+    try {
+      await onUploadFiles(audioFiles);
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : 'Audio upload failed');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const uploadDropzone = onUploadFiles ? (
+    <>
+      <div
+        className={`upload-dropzone ${isDragOver ? 'drag-over' : ''}`}
+        data-testid="audio-upload-dropzone"
+        onDragOver={(event) => {
+          event.preventDefault();
+          setIsDragOver(true);
+        }}
+        onDragLeave={() => setIsDragOver(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setIsDragOver(false);
+          void handleUpload(Array.from(event.dataTransfer.files));
+        }}
+      >
+        <p>{isUploading ? 'Uploading audio…' : 'Drop your MP3s here'}</p>
+        <label className="upload-browse">
+          Browse files
+          <input
+            type="file"
+            accept=".mp3,.wav,audio/mpeg,audio/wav"
+            multiple
+            disabled={isUploading}
+            aria-label="Browse audio files"
+            onChange={(event) => {
+              const files = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = '';
+              void handleUpload(files);
+            }}
+          />
+        </label>
+      </div>
+      {uploadError && <p className="upload-error" role="alert">{uploadError}</p>}
+    </>
+  ) : null;
 
   if (loading) {
     return (
@@ -93,8 +216,9 @@ export function LibraryColumn({
           <h2 data-testid="library-title">Library</h2>
           <span className="track-count" data-testid="library-count">Loading...</span>
         </div>
+        {uploadDropzone}
         <div className="library-rows" data-testid="library-rows">
-          {[...Array(5)].map((_, i) => (
+          {Array.from({ length: 5 }, (_, i) => (
             <SkeletonRow key={`skeleton-${i}`} />
           ))}
         </div>
@@ -110,18 +234,42 @@ export function LibraryColumn({
           {tracks.length} track{tracks.length !== 1 ? 's' : ''}
         </span>
       </div>
+      <label className="library-sort">
+        Sort by
+        <select
+          aria-label="Sort tracks"
+          value={sortBy}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (value === 'default' || value === 'bpm' || value === 'key') {
+              setSortBy(value);
+            }
+          }}
+        >
+          <option value="default">Default order</option>
+          <option value="bpm">BPM</option>
+          <option value="key">Key</option>
+        </select>
+      </label>
+      {uploadDropzone}
       <div className="library-rows" data-testid="library-rows">
         {tracks.length === 0 ? (
           <div className="empty-state" data-testid="library-empty">
             No tracks in library
           </div>
         ) : (
-          tracks.map(track => (
+          sortedTracks.map(track => (
             <TrackRow
               key={track.trackId}
               track={track}
               isSelectable={selectableSet.has(track.trackId)}
+              isPlaying={currentTrackId !== undefined ? currentTrackId === track.trackId : playingTrackId === track.trackId}
+              isExternallyControlled={currentTrackId !== undefined}
               onClick={() => onTrackClick(track.trackId)}
+              onPlay={() => setPlayingTrackId(playingTrackId === track.trackId ? null : track.trackId)}
+              onDragStart={handleDragStart}
+              {...(onPlayTrack ? { onPlayTrack } : {})}
+              {...(onStopAudio ? { onStopAudio } : {})}
             />
           ))
         )}

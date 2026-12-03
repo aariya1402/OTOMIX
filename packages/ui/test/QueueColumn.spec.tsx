@@ -7,6 +7,7 @@ import type { LibraryTrack } from '../src/state/library';
 
 const createTrack = (overrides: Partial<LibraryTrack> = {}): LibraryTrack => ({
   trackId: 'track-1',
+  title: 'Track 1',
   bpm: 128.0,
   camelotKey: '8A',
   energyStars: 3,
@@ -179,6 +180,24 @@ describe('QueueColumn (P08-T02-S01-M02)', () => {
     fireEvent.drop(screen.getByTestId('queue-rows'), dropEvent);
 
     expect(mockOnAddToQueue).toHaveBeenCalledWith('track-b');
+  });
+
+  it('accepts a Library track dropped directly onto a queued row', () => {
+    render(<QueueColumn
+      queueIds={['track-a']}
+      libraryTracks={libraryTracks}
+      onAddToQueue={mockOnAddToQueue}
+      onRemoveFromQueue={mockOnRemoveFromQueue}
+      onReorderQueue={mockOnReorderQueue}
+      onSetStarterTrack={mockOnSetStarterTrack}
+    />);
+
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData('text/plain', 'track-b');
+    fireEvent.drop(screen.getByTestId('queue-row-track-a'), { dataTransfer });
+
+    expect(mockOnAddToQueue).toHaveBeenCalledWith('track-b');
+    expect(mockOnReorderQueue).not.toHaveBeenCalled();
   });
 
   it('does not add duplicate tracks when dropped', () => {

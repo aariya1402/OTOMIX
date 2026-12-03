@@ -72,14 +72,15 @@ export async function upsertTrackDedup(
   contentSha256: Uint8Array,
   format: string,
   durationMs: number,
-  storageKey: string
+  storageKey: string,
+  title = ''
 ): Promise<{ trackId: string; isNew: boolean }> {
   const res = await client.query(
-    `INSERT INTO tracks (track_id, tenant_id, owner_id, content_sha256, format, duration_ms, storage_key)
-     VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6)
+    `INSERT INTO tracks (track_id, tenant_id, owner_id, content_sha256, format, duration_ms, storage_key, title)
+     VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7)
      ON CONFLICT (tenant_id, owner_id, content_sha256) DO NOTHING
      RETURNING track_id`,
-    [tenantId, ownerId, contentSha256, format, durationMs, storageKey]
+    [tenantId, ownerId, contentSha256, format, durationMs, storageKey, title]
   );
   if (res.rowCount && res.rowCount > 0) {
     return { trackId: res.rows[0].track_id, isNew: true };

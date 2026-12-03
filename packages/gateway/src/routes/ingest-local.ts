@@ -118,6 +118,7 @@ export function createIngestLocalRoute(deps: IngestLocalDeps) {
             format: sniffed.format,
             durationMs,
             storageKey,
+            title: filename,
           });
           await recordDeclaration(client, {
             tenantId: claims.tenant_id,

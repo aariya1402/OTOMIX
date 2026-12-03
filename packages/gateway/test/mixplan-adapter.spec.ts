@@ -7,6 +7,8 @@ function feature(trackId: string, bpm: number, registryJson: object): FeatureRow
     feature_id: `${trackId}-feature`,
     tenant_id: 'otomix',
     track_id: trackId,
+    title: null,
+    url: null,
     schema_version: '1.2.0',
     bpm,
     camelot_key: '1A',

@@ -3,14 +3,18 @@
 // Main two-column layout combining LibraryColumn and QueueColumn.
 // Connects to Redux-style state slices for library and queue.
 
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { LibraryColumn } from './LibraryColumn';
 import { QueueColumn } from './QueueColumn';
 import type { LibraryTrack } from '../state/library';
 import type { QueueState } from '../state/queue';
 import type { LibraryState } from '../state/library';
-import { selectSelectableIds } from '../state/library';
+import { addTracks, emptyLibraryState, selectAllTracks, selectSelectableIds } from '../state/library';
 import { selectQueueIds, selectStarterTrack } from '../state/queue';
+import { fetchTracks } from '../api/client';
+import { uploadAudioFile } from '../api/client';
+import { AudioPlayerProvider, useAudioPlayer } from '../audio/AudioPlayerContext';
+import type { AudioTrackSource } from '../audio/AudioPlayerContext';
 
 export interface MixPlanAppProps {
   readonly libraryState: LibraryState;
@@ -23,8 +27,35 @@ export interface MixPlanAppProps {
   readonly loading?: boolean;
 }
 
+function camelotDistance(firstKey: string, secondKey: string): number {
+  const first = /^([1-9]|1[0-2])([AB])$/i.exec(firstKey);
+  const second = /^([1-9]|1[0-2])([AB])$/i.exec(secondKey);
+  if (!first || !second) return 6;
+
+  const firstNumber = Number(first[1]);
+  const secondNumber = Number(second[1]);
+  const wheelDistance = Math.min(
+    Math.abs(firstNumber - secondNumber),
+    12 - Math.abs(firstNumber - secondNumber)
+  );
+  const sameMode = first[2]?.toUpperCase() === second[2]?.toUpperCase();
+
+  if (sameMode) return wheelDistance;
+  if (firstNumber === secondNumber) return 0.5;
+  return Math.min(6, wheelDistance + 1.5);
+}
+
 export function MixPlanApp({
-  libraryState,
+  ...props
+}: MixPlanAppProps): React.ReactElement {
+  return (
+    <AudioPlayerProvider>
+      <MixPlanAppContent {...props} />
+    </AudioPlayerProvider>
+  );
+}
+
+function MixPlanAppContent({
   queueState,
   onAddToQueue,
   onRemoveFromQueue,
@@ -33,8 +64,57 @@ export function MixPlanApp({
   onTrackSelect,
   loading = false
 }: MixPlanAppProps): React.ReactElement {
-  // Derive selectable IDs from library state
-  const selectableIds = useMemo(() => selectSelectableIds(libraryState), [libraryState]);
+  const audioPlayer = useAudioPlayer();
+  const [apiTracks, setApiTracks] = useState<readonly LibraryTrack[]>([]);
+  const [apiLoading, setApiLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [libraryRefresh, setLibraryRefresh] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    void fetchTracks(200, undefined, controller.signal)
+      .then(({ items }) => {
+        if (!active) return;
+        const tracksById = new Map<string, LibraryTrack>();
+        for (const track of items) {
+          tracksById.set(track.track_id, {
+            trackId: track.track_id,
+            title: track.title,
+            url: track.url,
+            bpm: track.bpm,
+            camelotKey: track.camelot_key,
+            energyStars: track.energy_stars,
+            mixability: track.mixability,
+            isWildcard: false,
+          });
+        }
+        setApiTracks([...tracksById.values()]);
+        setApiError(null);
+      })
+      .catch((error: unknown) => {
+        if (!active || controller.signal.aborted) return;
+        setApiError(error instanceof Error ? error.message : 'Unable to load tracks');
+      })
+      .finally(() => {
+        if (active) setApiLoading(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [libraryRefresh]);
+
+  const displayedLibraryState = useMemo(
+    () => addTracks(emptyLibraryState(), apiTracks),
+    [apiTracks]
+  );
+  const selectableIds = useMemo(
+    () => selectSelectableIds(displayedLibraryState),
+    [displayedLibraryState]
+  );
   
   // Derive queue IDs from queue state
   const queueIds = useMemo(() => selectQueueIds(queueState), [queueState]);
@@ -42,18 +122,85 @@ export function MixPlanApp({
   // Derive starter track
   const starterTrack = useMemo(() => selectStarterTrack(queueState), [queueState]);
 
-  // Convert library byId to array for LibraryColumn
-  const libraryTracks = useMemo(() => 
-    libraryState.allIds.map(id => libraryState.byId[id]).filter(Boolean) as LibraryTrack[],
-    [libraryState]
-  );
+  const libraryTracks = useMemo(() => selectAllTracks(displayedLibraryState), [displayedLibraryState]);
 
   // Convert library byId to record for QueueColumn
-  const libraryTracksRecord = useMemo(() => libraryState.byId, [libraryState]);
+  const libraryTracksRecord = useMemo(() => displayedLibraryState.byId, [displayedLibraryState]);
+  const queuedTracks = useMemo(
+    () => queueIds
+      .map((trackId) => libraryTracksRecord[trackId])
+      .filter((track): track is LibraryTrack => track !== undefined)
+      .map((track): AudioTrackSource => ({
+        trackId: track.trackId,
+        title: track.title,
+        ...(track.url !== undefined ? { url: track.url } : {}),
+      })),
+    [libraryTracksRecord, queueIds]
+  );
+
+  const bestMixPlanTrackId = useMemo(() => {
+    const candidates = selectableIds
+      .filter(trackId => !queueIds.includes(trackId))
+      .map(trackId => libraryTracksRecord[trackId])
+      .filter((track): track is LibraryTrack => track !== undefined);
+    if (candidates.length === 0) return undefined;
+
+    const referenceTrackId = queueIds[queueIds.length - 1];
+    const referenceTrack = referenceTrackId ? libraryTracksRecord[referenceTrackId] : undefined;
+    if (!referenceTrack) {
+      return [...candidates].sort((first, second) => second.mixability - first.mixability)[0]?.trackId;
+    }
+
+    return candidates.reduce<LibraryTrack | undefined>((best, candidate) => {
+      const candidateDistance =
+        (Math.abs(candidate.bpm - referenceTrack.bpm) / Math.max(referenceTrack.bpm, 1)) * 0.7 +
+        (camelotDistance(candidate.camelotKey, referenceTrack.camelotKey) / 6) * 0.3;
+      if (!best) return candidate;
+
+      const bestDistance =
+        (Math.abs(best.bpm - referenceTrack.bpm) / Math.max(referenceTrack.bpm, 1)) * 0.7 +
+        (camelotDistance(best.camelotKey, referenceTrack.camelotKey) / 6) * 0.3;
+      if (candidateDistance < bestDistance) return candidate;
+      if (candidateDistance === bestDistance && candidate.mixability > best.mixability) return candidate;
+      return best;
+    }, undefined)?.trackId;
+  }, [libraryTracksRecord, queueIds, selectableIds]);
 
   const handleTrackClick = useCallback((trackId: string) => {
     onTrackSelect(trackId);
   }, [onTrackSelect]);
+
+  const handleGenerateMixPlan = useCallback(() => {
+    // MIXPLAN_AUTOFILL: add up to 10 compatible tracks to the queue
+    const MIXPLAN_MAX = 10;
+    const candidates = selectableIds
+      .filter((trackId) => !queueIds.includes(trackId))
+      .slice(0, MIXPLAN_MAX);
+    for (const trackId of candidates) {
+      onAddToQueue(trackId);
+    }
+  }, [selectableIds, queueIds, onAddToQueue]);
+
+  const handleUploadFiles = useCallback(async (files: readonly File[]) => {
+    let uploadedFile = false;
+    try {
+      for (const file of files) {
+        await uploadAudioFile(file);
+        uploadedFile = true;
+      }
+    } finally {
+      if (uploadedFile) setLibraryRefresh((current) => current + 1);
+    }
+  }, []);
+
+  const handlePlayMix = useCallback(
+    () => audioPlayer.playMix(queuedTracks),
+    [audioPlayer, queuedTracks]
+  );
+  const handleExportMix = useCallback(
+    () => audioPlayer.exportMix(queuedTracks),
+    [audioPlayer, queuedTracks]
+  );
 
   return (
     <div className="mixplan-app" data-testid="mixplan-app">
@@ -67,11 +214,20 @@ export function MixPlanApp({
       </header>
       <div className="mixplan-columns" data-testid="mixplan-columns">
         <div className="column-wrapper library-wrapper" data-testid="library-wrapper">
+          {apiError && (
+            <p className="api-error" role="alert">
+              Unable to load tracks: {apiError}
+            </p>
+          )}
           <LibraryColumn
             tracks={libraryTracks}
-            loading={loading}
+            loading={loading || apiLoading}
             selectableIds={selectableIds}
             onTrackClick={handleTrackClick}
+            onPlayTrack={audioPlayer.playTrack}
+            onStopAudio={audioPlayer.stop}
+            currentTrackId={audioPlayer.currentTrackId}
+            onUploadFiles={handleUploadFiles}
           />
         </div>
         <div className="column-wrapper queue-wrapper" data-testid="queue-wrapper">
@@ -82,9 +238,18 @@ export function MixPlanApp({
             onRemoveFromQueue={onRemoveFromQueue}
             onReorderQueue={onReorderQueue}
             onSetStarterTrack={onSetStarterTrack}
+            {...(bestMixPlanTrackId ? { onGenerateMixPlan: handleGenerateMixPlan } : {})}
+            onPlayTrack={audioPlayer.playTrack}
+            onStopAudio={audioPlayer.stop}
+            onPlayMix={handlePlayMix}
+            onExportMix={handleExportMix}
+            currentTrackId={audioPlayer.currentTrackId}
+            isPlayingMix={audioPlayer.isPlayingMix}
+            isExporting={audioPlayer.isExporting}
           />
         </div>
       </div>
+      {audioPlayer.error && <p className="audio-error" role="alert">{audioPlayer.error}</p>}
     </div>
   );
 }

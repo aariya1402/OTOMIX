@@ -16,6 +16,7 @@ import {
 describe('LibrarySlice - Normalized Library (P08-T01-S01-M02)', () => {
   const createTrack = (overrides: Partial<LibraryTrack> = {}): LibraryTrack => ({
     trackId: 'track-1',
+    title: 'Track 1',
     bpm: 128,
     camelotKey: '8A',
     energyStars: 3,

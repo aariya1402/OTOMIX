@@ -39,6 +39,8 @@ describe('checkDedup (P07-T03-S02-M01)', () => {
         ('33333333-3333-3333-3333-333333333333');
     `);
     await client.query(upSql);
+    const titleMigration = readFileSync(join(__dirname, '../../db/migrations/011_track_title.sql'), 'utf-8');
+    await client.query(titleMigration.split('-- Down')[0]!);
   }, TEST_TIMEOUT);
 
   afterAll(async () => {

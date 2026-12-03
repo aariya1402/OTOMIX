@@ -66,7 +66,13 @@ export function createCatalogFeaturesHandler(deps: CatalogFeaturesDeps) {
       res.status(200).json({ items, next_cursor });
       return;
     } catch (err) {
-      return next(err);
+      console.error('GET /api/v1/catalog/features failed:', err);
+      if (res.headersSent) return next(err);
+      const message = process.env.NODE_ENV === 'production'
+        ? 'Internal server error'
+        : err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: 'INTERNAL_SERVER_ERROR', message });
+      return;
     }
   };
 }

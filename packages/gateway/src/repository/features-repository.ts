@@ -10,6 +10,8 @@ export interface FeatureRow {
   feature_id: string;
   tenant_id: string;
   track_id: string;
+  title: string | null;
+  url: string | null;
   schema_version: string;
   bpm: number;
   camelot_key: string;
@@ -44,12 +46,14 @@ export class FeaturesRepository extends BaseRepository {
     return this.withTenant(tenantId as TenantId, async (client) => {
       const res = await client.query(
         `
-        SELECT feature_id, tenant_id, track_id, schema_version, bpm, camelot_key,
-               energy_scalar, energy_stars, mixability, groove_mode, registry_json, analyzed_at
-        FROM features
-        WHERE tenant_id = current_setting('app.tenant_id', true)
-          AND ($1::timestamptz IS NULL OR (analyzed_at, feature_id) > ($1, $2))
-        ORDER BY analyzed_at ASC, feature_id ASC
+        SELECT f.feature_id, f.tenant_id, f.track_id, f.url,
+               COALESCE(NULLIF(f.title, ''), f.track_id::text) AS title,
+               f.schema_version, f.bpm, f.camelot_key, f.energy_scalar,
+               f.energy_stars, f.mixability, f.groove_mode, f.registry_json, f.analyzed_at
+        FROM features f
+        WHERE f.tenant_id = current_setting('app.tenant_id', true)
+          AND ($1::timestamptz IS NULL OR (f.analyzed_at, f.feature_id) > ($1, $2))
+        ORDER BY f.analyzed_at ASC, f.feature_id ASC
         LIMIT $3
         `,
         [cursor?.analyzed_at || null, cursor?.feature_id || null, limit + 1]

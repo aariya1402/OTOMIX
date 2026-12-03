@@ -37,6 +37,28 @@ describe('gateway interceptor (RBAC-M11)', () => {
     const res = await request(server).patch('/api/v1/dsp/parameters').set('Authorization', 'Bearer token-x');
     expect(res.status).toBe(200);
   });
+  it('attaches verified claims to the request', async () => {
+    const interceptor = createInterceptor(makeDeps(['user:read']));
+    const server = http.createServer((req, res) => {
+      void interceptor(req, res, () => {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify((req as http.IncomingMessage & { claims?: TokenClaims }).claims));
+      });
+    });
+
+    const res = await request(server)
+      .get('/api/v1/catalog/features')
+      .set('Authorization', 'Bearer token-x');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      sub: 'sub-test',
+      tenant_id: 'otomix',
+      jti: 'jti-test',
+      iat: 0,
+      exp: 0,
+    });
+  });
   it('403 when effective perms have only sys:*', async () => {
     const server = makeServer(makeDeps(['sys:*']));
     const res = await request(server).patch('/api/v1/dsp/parameters').set('Authorization', 'Bearer token-x');

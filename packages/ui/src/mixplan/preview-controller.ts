@@ -1,4 +1,4 @@
-// OTOMIX §4.9 · Preview Controller (P08-T06-S01-M01)
+﻿// OTOMIX Â§4.9 Â· Preview Controller (P08-T06-S01-M01)
 //
 // Manages playback state and transition events for mix plan preview.
 
@@ -70,7 +70,7 @@ function createEventEmitter() {
       listeners[event]?.forEach(cb => cb(data));
     },
     removeAllListeners() {
-      Object.keys(listeners).forEach(key => listeners[key].clear());
+      Object.keys(listeners).forEach(key => listeners[key]?.clear());
     }
   };
 }
@@ -110,16 +110,10 @@ export function createPreviewController(config: PreviewConfig = {}): PreviewCont
     return plan.totalDurationBars * (60 / plan.bpm) * 4;
   }
 
-  function getCurrentBar(time: number, plan: TransitionPlan): number {
-    const secondsPerBar = (60 / plan.bpm) * 4;
-    return Math.floor(time / secondsPerBar);
-  }
-
   function checkTransitions(currentTime: number) {
     if (!state.plan) return;
 
-    const currentBar = getCurrentBar(currentTime, state.plan);
-
+    // [fix-otomix] unused: const currentBar = getCurrentBar(currentTime, state.plan);
     for (const transition of state.plan.transitions) {
       const transitionStartTime = transition.startBar * (60 / state.plan.bpm) * 4;
       const transitionEndTime = transitionStartTime + transition.durationBars * (60 / state.plan.bpm) * 4;

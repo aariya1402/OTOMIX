@@ -18,7 +18,7 @@ function loadMigrations(): Migration[] {
   return files.map((file) => {
     const sql = readFileSync(join(MIGRATIONS_DIR, file), 'utf-8');
     const parts = sql.split('-- Down');
-    const version = file.match(/^(\d+)/)?.[1] ?? basename(file, '.sql');
+    const version = basename(file, '.sql');
     return { version, name: basename(file, '.sql'), up: parts[0] ?? '', down: parts[1] ?? '' };
   });
 }
@@ -46,7 +46,16 @@ async function runMigrations(
   const ordered = direction === 'up' ? migrations : [...migrations].reverse();
   for (const m of ordered) {
     const sql = direction === 'up' ? m.up : m.down;
-    const isApplied = applied.has(m.version);
+    const legacyVersion = m.version.match(/^(\d+)/)?.[1];
+    const samePrefix = legacyVersion
+      ? migrations.filter((candidate) => candidate.version.startsWith(`${legacyVersion}_`))
+      : [];
+    const isLegacyApplied = Boolean(
+      legacyVersion &&
+      applied.has(legacyVersion) &&
+      (samePrefix.length === 1 || samePrefix[0]?.version === m.version)
+    );
+    const isApplied = applied.has(m.version) || isLegacyApplied;
     if (direction === 'up') {
       if (isApplied) {
         console.log(`Migration ${m.version} (${m.name}) already applied, skipping`);
@@ -58,6 +67,7 @@ async function runMigrations(
         await client.query(sql);
         await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', [m.version]);
         await client.query('COMMIT');
+        applied.add(m.version);
         console.log(`Migration ${m.version} applied`);
       } catch (e) {
         await client.query('ROLLBACK');
@@ -74,6 +84,7 @@ async function runMigrations(
         await client.query(sql);
         await client.query('DELETE FROM schema_migrations WHERE version = $1', [m.version]);
         await client.query('COMMIT');
+        applied.delete(m.version);
         console.log(`Migration ${m.version} reverted`);
       } catch (e) {
         await client.query('ROLLBACK');

@@ -1979,14 +1979,14 @@
     },
     {
         "id":  "P09-T01-S01-M01",
-        "status":  "TODO",
-        "description":  "Create migration `004_sets_exports.sql` for `sets` and `export_jobs` per §9.11 with CHECKs, the unique `(tenant_id,set_id,target,schema_version)` constraint and RLS.",
+        "status":  "DONE",
+        "description":  "Create migration `009_sets_exports.sql` for `sets` and `export_jobs` per §9.11 with CHECKs, the unique `(tenant_id,set_id,target,schema_version)` constraint and RLS.",
         "prerequisites":  [
                               "P01-T05-S01-M02"
                           ],
         "test":  "integration|Vitest + Testcontainers PostgreSQL|packages/db/test/sets-exports.migration.spec.ts|Input: target \u0027foo\u0027, duplicate (tenant,set,target,version), tenant \u0027otodj\u0027. Expected: 3 violations. Pass: 3.",
         "spec":  "OTOMIX §9.11 · Mother Add. §1–§2",
-        "description_fa":  "توضیح ساده: ???? ????????? `004_sets_exports.sql` ?? ???? `sets` ? `export_jobs` ?? ???? 9.11 ?? ?????? ??????? ????? ?? ??? `(tenant_id,set_id,target,schema_version)` ? RLS ????? ????."
+        "description_fa":  "توضیح ساده: ???? ????????? `009_sets_exports.sql` ?? ???? `sets` ? `export_jobs` ?? ???? 9.11 ?? ?????? ??????? ????? ?? ??? `(tenant_id,set_id,target,schema_version)` ? RLS ????? ????."
     },
     {
         "id":  "P09-T01-S01-M02",
@@ -2002,7 +2002,7 @@
     },
     {
         "id":  "P09-T01-S01-M03",
-        "status":  "TODO",
+        "status":  "DONE",
         "description":  "Compute exported grid and cue positions from the Attack Grid using `t(i)` at 16-beat and 16-bar boundaries.",
         "prerequisites":  [
                               "P02-T01-S01-M01",
@@ -2027,7 +2027,7 @@
     },
     {
         "id":  "P09-T01-S02-M01",
-        "status":  "TODO",
+        "status":  "DONE",
         "description":  "Record the current vendor format field mappings (Rekordbox, Traktor, VirtualDJ, Serato) with source URLs and verification dates.",
         "prerequisites":  [
                               "P09-T01-S01-M04"
@@ -2038,7 +2038,7 @@
     },
     {
         "id":  "P09-T01-S02-M02",
-        "status":  "TODO",
+        "status":  "DONE",
         "description":  "Implement the Rekordbox exporter and a golden-file test.",
         "prerequisites":  [
                               "P09-T01-S02-M01",
@@ -2050,7 +2050,7 @@
     },
     {
         "id":  "P09-T01-S02-M03",
-        "status":  "TODO",
+        "status":  "DONE",
         "description":  "Implement the Traktor exporter and a golden-file test.",
         "prerequisites":  [
                               "P09-T01-S02-M02"
@@ -2061,7 +2061,7 @@
     },
     {
         "id":  "P09-T01-S02-M04",
-        "status":  "TODO",
+        "status":  "DONE",
         "description":  "Implement the VirtualDJ exporter and a golden-file test.",
         "prerequisites":  [
                               "P09-T01-S02-M03"
@@ -2094,14 +2094,14 @@
     },
     {
         "id":  "P09-T02-S01-M02",
-        "status":  "TODO",
-        "description":  "Create migration `005_store.sql` for `purchases` and `entitlements` per §9.11 with unique `(tenant_id,provider_event_id)` and RLS.",
+        "status":  "DONE",
+        "description":  "Create migration `010_store.sql` for `purchases` and `entitlements` per §9.11 with unique `(tenant_id,provider_event_id)` and RLS.",
         "prerequisites":  [
                               "P09-T01-S01-M01"
                           ],
         "test":  "integration|Vitest + Testcontainers PostgreSQL|packages/db/test/store.migration.spec.ts|Input: duplicate provider_event_id, format \u0027ogg\u0027, negative amount. Expected: 3 violations. Pass: 3.",
         "spec":  "OTOMIX §9.11 · Mother Add. §1–§2",
-        "description_fa":  "توضیح ساده: ???? ?????? `005_store.sql` ?? ???? `purchases` ? `entitlements` ?? ???? 9.11 ?? ????? ????? ?? ??? `(tenant_id,provider_event_id)` ? RLS ????? ????."
+        "description_fa":  "توضیح ساده: ???? ?????? `010_store.sql` ?? ???? `purchases` ? `entitlements` ?? ???? 9.11 ?? ????? ????? ?? ??? `(tenant_id,provider_event_id)` ? RLS ????? ????."
     },
     {
         "id":  "P09-T02-S02-M01",

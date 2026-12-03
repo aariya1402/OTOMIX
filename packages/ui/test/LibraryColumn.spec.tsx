@@ -7,6 +7,7 @@ import type { LibraryTrack } from '../src/state/library';
 
 const createTrack = (overrides: Partial<LibraryTrack> = {}): LibraryTrack => ({
   trackId: 'track-1',
+  title: 'Track 1',
   bpm: 128.0,
   camelotKey: '8A',
   energyStars: 3,
@@ -36,7 +37,7 @@ describe('LibraryColumn (P08-T02-S01-M01)', () => {
     expect(skeletons).toHaveLength(5);
   });
 
-  it('renders 3 loaded rows with all four attributes when loading=false', () => {
+  it('renders 3 loaded rows with all five attributes when loading=false', () => {
     const tracks = [
       createTrack({ trackId: 'track-a', bpm: 128.0, camelotKey: '8A', energyStars: 3, mixability: 0.8 }),
       createTrack({ trackId: 'track-b', bpm: 124.5, camelotKey: '9A', energyStars: 4, mixability: 0.9 }),
@@ -49,6 +50,7 @@ describe('LibraryColumn (P08-T02-S01-M01)', () => {
     expect(screen.getByTestId('library-count')).toHaveTextContent('3 tracks');
 
     // Check track-a
+    expect(screen.getByTestId('title-track-a')).toHaveTextContent('Track 1');
     expect(screen.getByTestId('bpm-track-a')).toHaveTextContent('128.0 BPM');
     expect(screen.getByTestId('key-track-a')).toHaveTextContent('8A');
     expect(screen.getByTestId('energy-track-a')).toHaveTextContent('★★★☆☆');
@@ -108,6 +110,101 @@ describe('LibraryColumn (P08-T02-S01-M01)', () => {
     fireEvent.click(screen.getByTestId('track-row-track-a'));
 
     expect(mockOnTrackClick).toHaveBeenCalledWith('track-a');
+  });
+
+  it('sorts tracks by BPM and key', () => {
+    const tracks = [
+      createTrack({ trackId: 'track-a', title: 'Alpha', bpm: 128, camelotKey: '8A' }),
+      createTrack({ trackId: 'track-b', title: 'Beta', bpm: 124, camelotKey: '9A' }),
+      createTrack({ trackId: 'track-c', title: 'Gamma', bpm: 130, camelotKey: '7B' }),
+    ];
+    render(<LibraryColumn tracks={tracks} loading={false} selectableIds={tracks.map(track => track.trackId)} onTrackClick={mockOnTrackClick} />);
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort tracks' }), { target: { value: 'bpm' } });
+    expect(screen.getAllByTestId(/track-row-/).map(row => row.getAttribute('data-testid'))).toEqual([
+      'track-row-track-b',
+      'track-row-track-a',
+      'track-row-track-c',
+    ]);
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort tracks' }), { target: { value: 'key' } });
+    expect(screen.getAllByTestId(/track-row-/).map(row => row.getAttribute('data-testid'))).toEqual([
+      'track-row-track-c',
+      'track-row-track-a',
+      'track-row-track-b',
+    ]);
+  });
+
+  it('plays tracks with an uploaded URL and can drag selectable tracks', async () => {
+    const tracks = [createTrack({ trackId: 'track-a', url: '/audio/otomix/123e4567-e89b-42d3-a456-426614174000.mp3' })];
+    const onPlayTrack = vi.fn().mockResolvedValue(undefined);
+    render(
+      <LibraryColumn
+        tracks={tracks}
+        loading={false}
+        selectableIds={['track-a']}
+        onTrackClick={mockOnTrackClick}
+        onPlayTrack={onPlayTrack}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play Track 1' }));
+    expect(onPlayTrack).toHaveBeenCalledWith(tracks[0]);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Pause Track 1' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(mockOnTrackClick).not.toHaveBeenCalled();
+
+    const dataTransfer = new DataTransfer();
+    fireEvent.dragStart(screen.getByTestId('track-row-track-a'), { dataTransfer });
+    expect(dataTransfer.getData('text/plain')).toBe('track-a');
+  });
+
+  it('does not keep a finished track marked as playing when playback state is controlled externally', async () => {
+    let finishPlayback: (() => void) | undefined;
+    const onPlayTrack = vi.fn(
+      () => new Promise<void>((resolve) => {
+        finishPlayback = resolve;
+      })
+    );
+    render(
+      <LibraryColumn
+        tracks={[createTrack({ url: '/audio/otomix/123e4567-e89b-42d3-a456-426614174000.mp3' })]}
+        loading={false}
+        selectableIds={['track-1']}
+        onTrackClick={mockOnTrackClick}
+        onPlayTrack={onPlayTrack}
+        currentTrackId={null}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play Track 1' }));
+    finishPlayback?.();
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Play Track 1' })).toHaveAttribute('aria-pressed', 'false');
+    });
+  });
+
+  it('uploads dropped MP3 and WAV files from the Library dropzone', async () => {
+    const onUploadFiles = vi.fn().mockResolvedValue(undefined);
+    render(
+      <LibraryColumn
+        tracks={[]}
+        loading={false}
+        selectableIds={[]}
+        onTrackClick={mockOnTrackClick}
+        onUploadFiles={onUploadFiles}
+      />
+    );
+
+    const dataTransfer = new DataTransfer();
+    const files = [
+      new File([new Uint8Array([0x49, 0x44, 0x33])], 'first.mp3', { type: 'audio/mpeg' }),
+      new File([new Uint8Array([0x52, 0x49, 0x46, 0x46])], 'second.wav', { type: 'audio/wav' }),
+    ];
+    Object.defineProperty(dataTransfer, 'files', { value: files });
+    fireEvent.drop(screen.getByTestId('audio-upload-dropzone'), { dataTransfer });
+
+    await waitFor(() => expect(onUploadFiles).toHaveBeenCalledWith(files));
   });
 
   it('does not call onTrackClick for unmixable tracks when clicked', () => {

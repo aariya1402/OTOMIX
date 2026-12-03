@@ -14,6 +14,8 @@ export interface CommitIngestData {
   format: string;
   durationMs: number;
   storageKey: string;
+  title: string;
+  url?: string | null;
   // Optional feature data for registry_json
   bpm?: number;
   camelotKey?: string;
@@ -44,7 +46,8 @@ export async function commitIngestTransaction(
     data.contentSha256,
     data.format,
     data.durationMs,
-    data.storageKey
+    data.storageKey,
+    data.title
   );
 
   if (deps.failAfterTrackInsert) {
@@ -74,14 +77,16 @@ export async function commitIngestTransaction(
 
     await client.query(
       `INSERT INTO features (
-         feature_id, tenant_id, track_id, schema_version,
+         feature_id, tenant_id, track_id, title, url, schema_version,
          bpm, camelot_key, energy_scalar, energy_stars,
          mixability, groove_mode, registry_json
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
       [
         featureId,
         data.tenantId,
         trackId,
+        data.title,
+        data.url ?? null,
         PLACEHOLDER_SCHEMA_VERSION,
         bpm,
         camelotKey,

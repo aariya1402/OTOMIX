@@ -40,6 +40,8 @@ describe('POST /api/v1/mixplan integration', () => {
     adminPool = new Pool({ connectionString: pg.getConnectionUri() });
     await adminPool.query(loadUp('001_core.sql'));
     await adminPool.query(loadUp('002_rls.sql'));
+    await adminPool.query(loadUp('012_features_title.sql'));
+    await adminPool.query(loadUp('013_features_audio_url.sql'));
     await adminPool.query(loadUp('007_tracks_source_declarations.sql'));
     await adminPool.query(
       `ALTER TABLE tracks DROP CONSTRAINT tracks_tenant_id_check`,

@@ -1,6 +1,7 @@
 ﻿import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { mkdir } from 'node:fs/promises';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { Redis } from 'ioredis';
 import { Pool } from 'pg';
@@ -179,15 +180,18 @@ export async function startGateway(): Promise<() => Promise<void>> {
     const featuresRepo = new FeaturesRepository(pool);
     const trackRepo = new TrackRepository(pool);
     const planAdapter = createMixPlanAdapter({ featuresRepo, trackRepo });
+    const audioDirectory = resolve(process.cwd(), '.p09-tmp', 'audio');
+    await mkdir(audioDirectory, { recursive: true });
     const app = createGatewayApp({
       pool,
       interceptor,
+      audio: { pool, audioDirectory },
       mixplan: {
         idempotencyStore: createIdempotencyStore(redis),
         planTransition: planAdapter,
       },
     });
-    app.get('/health', async (_req, res) => {
+    app.get('/health', async (_req: any, res: any) => {
       try {
         await Promise.all([pool.query('SELECT 1'), redis.ping()]);
         res.status(200).json({ status: 'ok' });

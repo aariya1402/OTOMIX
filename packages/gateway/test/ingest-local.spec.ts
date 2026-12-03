@@ -97,6 +97,7 @@ describe('POST /api/v1/ingest/local (P07-T03-S02-M02)', () => {
       '  format          text NOT NULL,' +
       '  duration_ms     integer NOT NULL CHECK (duration_ms > 0),' +
       '  storage_key     text NOT NULL,' +
+      "  title           text NOT NULL DEFAULT ''," +
       '  created_at      timestamptz NOT NULL DEFAULT now(),' +
       '  UNIQUE (tenant_id, owner_id, content_sha256)' +
       ');' +
@@ -104,6 +105,8 @@ describe('POST /api/v1/ingest/local (P07-T03-S02-M02)', () => {
       '  feature_id      uuid PRIMARY KEY,' +
       '  tenant_id       text NOT NULL,' +
       '  track_id        uuid NOT NULL,' +
+      '  title           text,' +
+      '  url             text,' +
       '  schema_version  text NOT NULL,' +
       '  bpm             numeric(6,3) NOT NULL CHECK (bpm >= 60.0 AND bpm <= 200.0),' +
       "  camelot_key     text NOT NULL CHECK (camelot_key ~ '^(1[0-2]|[1-9])[AB]$')," +
@@ -278,6 +281,10 @@ describe('POST /api/v1/ingest/local (P07-T03-S02-M02)', () => {
       'abababababababababababababababababababababababababababababababab',
     );
     expect(res.body.format).toBe('mp3');
+    const savedTrack = await client.query('SELECT title FROM tracks WHERE track_id = $1', [
+      res.body.track_id,
+    ]);
+    expect(savedTrack.rows[0].title).toBe('test.mp3');
   }, TEST_TIMEOUT);
 
   it('replay with same Idempotency-Key -> 200 with stored body', async () => {

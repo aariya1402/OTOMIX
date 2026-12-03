@@ -11,6 +11,8 @@ export const UNMIXABLE_THRESHOLD = 0.4;
 
 export interface LibraryTrack {
   readonly trackId: string;
+  readonly title: string;
+  readonly url?: string | null;
   readonly bpm: number;
   readonly camelotKey: string;
   readonly energyStars: number;

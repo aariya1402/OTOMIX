@@ -53,13 +53,16 @@ describe('commitIngestTransaction (P07-T03-S02-M03)', () => {
     await client.query('CREATE EXTENSION IF NOT EXISTS pgcrypto');
     await client.query(loadUp('001_core.sql'));
     await client.query(loadUp('002_rls.sql'));
+    await client.query(loadUp('007_tracks_source_declarations.sql'));
+    await client.query(loadUp('011_track_title.sql'));
+    await client.query(loadUp('012_features_title.sql'));
+    await client.query(loadUp('013_features_audio_url.sql'));
 
     await client.query(
       'INSERT INTO users (user_id, tenant_id, role, tier) VALUES ($1, $2, $3, $4);',
       [OWNER_ID, TENANT_ID, 'end_user', 1],
     );
 
-    await client.query(loadUp('007_tracks_source_declarations.sql'));
   }, TEST_TIMEOUT);
 
   afterAll(async () => {
@@ -75,6 +78,7 @@ describe('commitIngestTransaction (P07-T03-S02-M03)', () => {
       format: 'mp3',
       durationMs: 1000,
       storageKey: 's3://bucket/' + sha + '.mp3',
+      title: 'Test Track.mp3',
     };
   }
 
@@ -117,15 +121,19 @@ describe('commitIngestTransaction (P07-T03-S02-M03)', () => {
     expect(c.tracks).toBe(1);
     expect(c.features).toBe(1);
     expect(c.outbox).toBe(1);
+    const savedTitle = await client.query('SELECT title FROM tracks LIMIT 1');
+    expect(savedTitle.rows[0].title).toBe('Test Track.mp3');
 
     const feat = await client.query(
-      'SELECT bpm, camelot_key, energy_scalar, energy_stars, mixability, groove_mode, schema_version FROM features LIMIT 1',
+      'SELECT title, url, bpm, camelot_key, energy_scalar, energy_stars, mixability, groove_mode, schema_version FROM features LIMIT 1',
     );
     expect(feat.rows.length).toBe(1);
     expect(Number(feat.rows[0].bpm)).toBe(120);
     expect(feat.rows[0].camelot_key).toBe('1A');
     expect(feat.rows[0].groove_mode).toBe('straight');
     expect(feat.rows[0].schema_version).toBe('1.2.0');
+    expect(feat.rows[0].title).toBe('Test Track.mp3');
+    expect(feat.rows[0].url).toBeNull();
 
     const ob = await client.query('SELECT topic, payload FROM outbox LIMIT 1');
     expect(ob.rows[0].topic).toBe('otomix.track.ingested');

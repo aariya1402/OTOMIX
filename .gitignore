@@ -1,8 +1,14 @@
 node_modules/
 dist/
+audio/
 temp/
 Logs/
 Dump/
+.env
+*.log
+.audit-backups/
+.fix-backups/
+.p09-tmp/
 
 coverage/
 .vitest/

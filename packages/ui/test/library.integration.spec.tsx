@@ -6,6 +6,7 @@ describe('LibraryColumn integration', () => {
   const mockTracks = [
     {
       trackId: 'track-1',
+      title: 'First Track.mp3',
       bpm: 120,
       camelotKey: '8A',
       energyStars: 3,
@@ -17,6 +18,7 @@ describe('LibraryColumn integration', () => {
     },
     {
       trackId: 'track-2',
+      title: 'Second Track.mp3',
       bpm: 124,
       camelotKey: '9A',
       energyStars: 4,
@@ -40,6 +42,7 @@ describe('LibraryColumn integration', () => {
 
     expect(screen.getByText('120.0 BPM')).toBeInTheDocument();
     expect(screen.getByText('124.0 BPM')).toBeInTheDocument();
+    expect(screen.getByTestId('title-track-1')).toHaveTextContent('First Track.mp3');
     expect(screen.getByText('8A')).toBeInTheDocument();
     expect(screen.getByText('9A')).toBeInTheDocument();
   });

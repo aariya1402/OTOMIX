@@ -9,8 +9,13 @@ import type { QueueState } from '../src/state/queue';
 import { emptyLibraryState, addTracks } from '../src/state/library';
 import { emptyQueueState, addToQueue, setStarterTrack } from '../src/state/queue';
 
+vi.mock('../src/api/client', () => ({
+  fetchTracks: () => new Promise<never>(() => {}),
+}));
+
 const createTrack = (overrides: Partial<LibraryTrack> = {}): LibraryTrack => ({
   trackId: 'track-1',
+  title: 'Track 1',
   bpm: 128.0,
   camelotKey: '8A',
   energyStars: 3,
@@ -122,6 +127,27 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     expect(screen.getByTestId('queue-row-track-a')).toBeInTheDocument();
     expect(screen.getByTestId('queue-row-track-b')).toBeInTheDocument();
     expect(screen.getByTestId('queue-row-track-c')).toBeInTheDocument();
+  });
+
+  it('adds the closest available BPM and Camelot match with Generate MixPlan', () => {
+    libraryState = addTracks(libraryState, [
+      createTrack({ trackId: 'tempo-match', bpm: 130, camelotKey: '1A', mixability: 0.9 }),
+      createTrack({ trackId: 'key-match', bpm: 125, camelotKey: '7B', mixability: 0.7 }),
+    ]);
+
+    render(<MixPlanApp
+      libraryState={libraryState}
+      queueState={queueState}
+      onAddToQueue={mockOnAddToQueue}
+      onRemoveFromQueue={mockOnRemoveFromQueue}
+      onReorderQueue={mockOnReorderQueue}
+      onSetStarterTrack={mockOnSetStarterTrack}
+      onTrackSelect={mockOnTrackSelect}
+    />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generate MixPlan' }));
+
+    expect(mockOnAddToQueue).toHaveBeenCalledWith('key-match');
   });
 
   it('marks selectable tracks correctly (excludes low mixability and wildcards)', () => {
