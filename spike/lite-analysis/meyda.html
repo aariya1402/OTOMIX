@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Meyda Krumhansl-Schmuckler Key Test</title>
+  </head>
+  <body>
+    <h1>Meyda chroma + Krumhansl-Schmuckler</h1>
+    <label>Audio file <input id="audio-file" type="file" accept="audio/*" /></label>
+    <label>
+      Analysis duration
+      <select id="duration">
+        <option value="30">30 seconds</option>
+        <option value="300">300 seconds</option>
+      </select>
+    </label>
+    <p id="status">Ready</p>
+    <pre id="result"></pre>
+    <script type="module" src="/src/meyda.js"></script>
+  </body>
+</html>

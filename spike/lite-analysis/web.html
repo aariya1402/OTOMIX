@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Web Audio Beat Detector</title>
+  </head>
+  <body>
+    <h1>web-audio-beat-detector</h1>
+    <label>Audio file <input id="audio-file" type="file" accept="audio/*" /></label>
+    <label>
+      Analysis duration
+      <select id="duration">
+        <option value="30">30 seconds</option>
+        <option value="300">300 seconds</option>
+      </select>
+    </label>
+    <p id="status">Ready</p>
+    <pre id="result"></pre>
+    <script type="module" src="/src/web.js"></script>
+  </body>
+</html>
