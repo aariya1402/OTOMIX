@@ -219,7 +219,9 @@ Do not pop without explicit owner instruction.
 
 **Resolution:** The UI and client now use the metadata-only ingest contract, and the component test stubs local URL creation and cleanup without relying on an upload spy.
 
-**Verification:** Focused UI/API tests pass **14/14**. The resolution commit is recorded below after commit creation.
+**Verification:** Focused UI/API tests pass **14/14**.
+
+**RESOLVED** in `5020856d1f6e3fabaadbfe54703ec47fa7fd351e`: UI test suite is now self-contained; baseline 14/14.
 
 ### KI-A7 — Gateway build fails on `cors` types (RESOLVED in `4a68fdb9`)
 
