@@ -123,3 +123,126 @@ Configure Vitest to run RBAC integration tests sequentially:
 
 *Last updated: 2026-11-28*  
 *Generated as part of P09 Final Transparency Report*
+
+---
+
+## Audit Addendum — 2026-12-03
+
+Added during P07/P08 audit session. HEAD at time of writing: `48f4cddd`.
+
+### KI-A1 — 21 pre-existing test failures (baseline)
+
+These failed before commit `c5173008`. **Not regressions.** Do not fix in this session.
+
+Baseline: **1,758 passed / 21 failed** in 5 groups:
+
+| Group | Count |
+|---|---|
+| Gateway mixplan | 13 |
+| Gateway sets | 3 |
+| Contract scope | 2 |
+| Core architecture | 2 |
+| MixPlanApp upload API | 1 |
+
+Reproduce: `pnpm vitest run 2>&1 | Select-String "FAIL "`
+
+### KI-A2 — Deferred: UI browser-side audio analysis
+
+**Status:** UI WIP in `stash@{1}`. P08 UI tasks marked TODO in `48f4cddd`.
+
+**Why deferred:**
+- `packages/workers/src/decode.ts` `decodeAll()` returns PCM + sample rate + SHA-256 only.
+- No BPM, no Camelot key, no energy computed.
+- `packages/gateway/src/routes/audio.ts` (commit `a05ee49a`) requires all 7 fields:
+  `filename, duration_ms, size_bytes, title, bpm, camelot_key, energy`.
+- UI cannot satisfy this without a browser-side analysis library.
+
+**Affected P08 tasks (all TODO):**
+- P08-T05-S01-M01 (VocalOverlay)
+- P08-T05-S01-M02 (PreKickOverlay)
+- P08-T06-S01-M01 (Preview controller)
+- P08-T06-S01-M02 (Runtime observer)
+- P08-T02-S02-M01 (MixPlanApp — absent from tasks.json and master plan)
+
+**Options:**
+1. Browser lib: `web-audio-beat-detector` + `essentia.js` (~200KB bundle)
+2. Server-side analysis: multipart ingest route (disabled in `a05ee49a`)
+3. Two-step async: upload → job queue → poll
+
+**Recovery:** inspect or apply `stash@{1}` only with owner approval; do not pop it.
+
+### KI-A3 — Master plan heading hygiene
+
+**Numbers (HEAD `48f4cddd`):**
+- tasks.json: **258** tasks
+- master plan: **569** heading occurrences, **416** unique IDs
+- **153 duplicate** heading IDs (appear >1 time)
+- **158 stale** IDs (in plan, not in tasks.json)
+- **0 missing** task headings (PASS)
+
+**By phase (unique):** P01:44 · P02:30 · P03:38 · P04:42 · P05:35 · P06:56 · P07:37 · P08:32 · P09:31 · P10:34 · P11:37
+
+**Why it matters:** plan-audit only checks one direction (tasks.json → master plan). Reverse (master plan → tasks.json) is not tested. Duplicates accumulate silently.
+
+**Recommended cleanup (future session — NOT now):**
+1. Deduplicate 153 IDs: keep heading matching tasks.json status, remove others
+2. Stale 158 IDs: remove or move to a "Historical" section
+3. Optionally add a reverse-direction plan-audit test
+
+### KI-A4 — Tracker HEAD intentionally uncommitted
+
+**Why:** plan-audit compares tracker `| HEAD |` with `git rev-parse HEAD`. A file inside commit N cannot reference its own hash. Therefore tracker HEAD must remain an uncommitted worktree change.
+
+**Implication:** `git status` shows `M Docs/OtoMix Todo-Plan/OTOMIX_P05_Execution_Tracker.md`. Expected.
+
+**Do NOT commit tracker.** Plan-audit will fail.
+
+**Future fix options:** prefix-only match (already uses `startsWith`), move to a gitignored file, or accept stale-by-one.
+
+### KI-A5 — Preserved stashes
+
+| Ref | Hash | Purpose |
+|---|---|---|
+| `stash@{0}` | `98e5476f` | Audit report + gateway package.json + lockfile |
+| `stash@{1}` | `49966524` | UI WIP (6 files) — recovery for KI-A2 |
+| `stash@{2}` | `4160d90...` | Original pre-B4 stash |
+
+Do not pop without explicit owner instruction.
+
+### KI-A6 — UI tests baseline is 63/1, not 65/65
+
+**Correction:** Earlier "65/65" reports were contaminated by WIP being stashed and restored. Real baseline without WIP: **63 passed / 1 failed**.
+
+**Failing test:** `MixPlanApp upload API` in `MixPlanApp.api.spec.tsx` — expects the `uploadFile` spy to be called, receives 0 calls.
+
+**Root cause:** committed `MixPlanApp.api.spec.tsx` depends on WIP code (`ingestAudioMetadata`) from `stash@{1}`. Commit `48f4cddd` is not self-contained for the UI project.
+
+**Options (defer to next session):** move the affected test into the stash, rewrite it with a local mock, fix the component, or document only (current choice).
+
+### KI-A7 — Gateway build fails on `cors` types
+
+**Error:** `TS7016: Could not find a declaration file for module 'cors'`.
+
+**Cause:** `@types/cors` is missing from `packages/gateway/package.json` devDependencies.
+
+**Impact:** `pnpm --filter @otomix/gateway build` exits 1.
+
+**Options (defer):** install `@types/cors`, set `skipLibCheck` (masks the issue), or fix in a dependency session. Do not install it in this session.
+
+## Appendix — Session commits
+
+| Commit | Purpose |
+|---|---|
+| `c5173008` | Audit P07/P08, remove dead ingest-local route |
+| `a05ee49a` | Persist real analysis in ingest-metadata, expose workers/browser |
+| `2b25f43c` | Add Core typecheck script |
+| `48f4cddd` | Defer P08 UI analysis |
+
+## Appendix — Verification commands
+
+- `pnpm vitest run tools/test/plan-audit.spec.ts` — 301/301
+- `pnpm --filter @otomix/core typecheck` — exit 0
+- `pnpm --filter @otomix/core build` — exit 0
+- `pnpm vitest run --project ui-components` — baseline 63/1 without WIP
+- `pnpm vitest run` — baseline 1,758/21
+- `pnpm --filter @otomix/gateway build` — fails with TS7016; see KI-A7
