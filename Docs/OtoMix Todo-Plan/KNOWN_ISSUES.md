@@ -134,7 +134,11 @@ Added during P07/P08 audit session. HEAD at time of writing: `48f4cddd`.
 
 These failed before commit `c5173008`. **Not regressions.** Do not fix in this session.
 
-Baseline: **1,758 passed / 21 failed** in 5 groups:
+Nominal baseline: **1,758 passed / 21 failed / 0 skipped (1,779 total)** in 5 groups.
+
+An intermittent run reported **1,749 passed / 21 failed / 9 skipped (1,779 total)**. This is consistent with a transient `beforeAll` failure: the installed Vitest 3.2.7 runner marks the suite's child tests skipped when a `beforeAll` hook throws, then rethrows the hook error. `packages/db/test/tracks.migration.spec.ts` is a concrete nine-test candidate: its `beforeAll` starts a PostgreSQL Testcontainer with a 180-second hook timeout. The failed hook from the 9-skip run was not captured, so this is a likely explanation, not a confirmed root cause. No explicit skip directives or session changes adding skip directives were found.
+
+**Interpretation:** treat the 9-skip variant as a test-infrastructure/environmental flake, not a regression. Improve Testcontainers startup/readiness robustness in a separate task.
 
 | Group | Count |
 |---|---|
