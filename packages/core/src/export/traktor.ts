@@ -1,5 +1,3 @@
-import { computeExportPositions } from './positions.js';
-
 export interface TraktorTrack {
   trackId: string;
   title: string;

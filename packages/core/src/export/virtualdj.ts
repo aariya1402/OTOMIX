@@ -1,5 +1,3 @@
-import { computeExportPositions } from './positions.js';
-
 export interface VirtualDJTrack {
   trackId: string;
   title: string;

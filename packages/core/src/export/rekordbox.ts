@@ -1,5 +1,3 @@
-import { computeExportPositions } from './positions.js';
-
 export interface RekordboxTrack {
   trackId: string;
   title: string;
@@ -61,7 +59,6 @@ export function exportRekordbox(set: RekordboxSet): string {
   lines.push(`  <COLLECTION Entries="${set.tracks.length}">`);
   
   for (const track of set.tracks) {
-    const beatDuration = 60 / track.bpm;
     const trackLengthSeconds = 240; // Default 4 minutes, would come from track metadata
     
     lines.push(`    <TRACK TrackID="${escapeXml(track.trackId)}" Name="${escapeXml(track.title)}" Artist="${escapeXml(track.artist)}" ` +

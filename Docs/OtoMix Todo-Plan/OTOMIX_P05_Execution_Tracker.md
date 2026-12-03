@@ -16,7 +16,7 @@
 | Working branch | `P09-live-ui` |
 | Base branch (task list) | `P05` at `716419c` (clean, no arch changes) |
 | Architecture commits (on feature branch) | `15fe180`, `d196a44`, `95e289f`, `09153ad` |
-| HEAD | `09153ad` |
+| HEAD | `a05ee49a` |
 | Dist state | `packages/core/dist` is manually patched; full `tsc --build` fails with ~100 errors |
 | Blocked tests (aggregate) | `npx tsc -p packages/core/tsconfig.json` returns non-zero |
 

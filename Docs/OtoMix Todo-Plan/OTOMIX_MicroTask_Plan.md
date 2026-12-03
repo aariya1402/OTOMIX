@@ -2745,23 +2745,23 @@ flowchart LR
 | Description | Implement `POST /api/v1/ingest/local` requiring `local:process` and a valid `Idempotency-Key`. |
 | Expected Outcome | `packages/gateway/src/routes/ingest-local.ts`. |
 | Prerequisites | `P07-T03-S02-M01`, `P06-T02-S01-M03`, `P01-T06-S01-M02` |
-| Independent Test(s) | **integration** � Vitest + supertest � `packages/gateway/test/ingest-local.spec.ts`<br>Input: request without scope, without key, valid, valid replay. Expected: 403, 400, 201, 200 with the stored body. Pass: matches. |
+| Independent Test(s) | Retired: the unmounted raw-byte route was deleted; there is no active test file. |
 | Spec Reference | OTOMIX �5.1; �9.10 � Mother �1; Add. �1��2 |
 | Review Checkpoint | Confirm the handler returns the same `track_id` on replay. |
 
-###### P07-T03-S02-M03 � TODO
+###### P07-T03-S02-M03 � DONE
 
 | Field | Value |
 |---|---|
 | ID | `P07-T03-S02-M03` |
 | Description | Commit the track row, Feature Registry row and outbox event in one transaction. |
 | Expected Outcome | `packages/gateway/src/ingest/commit.ts`. |
-| Prerequisites | `P07-T03-S02-M02`, `P05-T04-S01-M01` |
+| Prerequisites | `P05-T04-S01-M01` |
 | Independent Test(s) | **integration** � Vitest + Testcontainers PostgreSQL � `packages/gateway/test/ingest-commit.spec.ts`<br>Input: forced failure after the track insert. Expected: 0 rows in `tracks`, `features` and `outbox`. Pass: all zero. |
 | Spec Reference | OTOMIX �5.1; �9.5 � Mother �1; Add. �1��2 |
 | Review Checkpoint | Confirm there is no autocommit between inserts. |
 
-###### P07-T03-S02-M04 � TODO
+###### P07-T03-S02-M04 � DONE
 
 | Field | Value |
 |---|---|
@@ -3203,14 +3203,14 @@ flowchart LR
 
 ##### P09-T01-S02 Exporters
 
-###### P09-T01-S02-M01 � TODO
+###### P09-T01-S02-M01 � DONE
 
 | Field | Value |
 |---|---|
 | ID | `P09-T01-S02-M01` |
 | Description | Record the current vendor format field mappings (Rekordbox, Traktor, VirtualDJ, Serato) with source URLs and verification dates. |
 | Expected Outcome | `docs/xml-mappings.md`. |
-| Prerequisites | `P09-T01-S01-M04` |
+| Prerequisites | None; vendor mapping documentation is independent of the Gateway export route. |
 | Independent Test(s) | **unit** � Vitest � `tools/test/xml-mapping-doc.spec.ts`<br>Input: parse the mapping table. Expected: every row has `source_url` and `verified_on`. Pass: 0 rows missing either. |
 | Spec Reference | OTOMIX �5.5 � Mother �1 |
 | Review Checkpoint | Open each source URL and confirm it describes the mapped field. |
@@ -4262,7 +4262,7 @@ P11 is the final phase; its incoming boundaries (P04?P11, P06?P11, P07?P11, P08?
 | `P07-T02-S02-M01` | integration | Jazzer.js (Vitest harness) | `fuzz/decoder.fuzz.spec.ts` | all counters zero. |
 | `P07-T03-S01-M01` | integration | Vitest + Testcontainers PostgreSQL | `packages/db/test/tracks.migration.spec.ts` | 4 violations. |
 | `P07-T03-S02-M01` | integration | Vitest + Testcontainers PostgreSQL | `packages/gateway/test/dedup.spec.ts` | both. |
-| `P07-T03-S02-M02` | integration | Vitest + supertest | `packages/gateway/test/ingest-local.spec.ts` | matches. |
+| `P07-T03-S02-M02` | — | — | — | Retired dead route; no active test. |
 | `P07-T03-S02-M03` | integration | Vitest + Testcontainers PostgreSQL | `packages/gateway/test/ingest-commit.spec.ts` | all zero. |
 | `P07-T03-S02-M04` | unit | Vitest (fake clock) | `packages/gateway/test/ratelimit.spec.ts` | matches. |
 | `P07-T04-S01-M01` | integration | Vitest + Testcontainers queue | `packages/gateway/test/dlq-park.spec.ts` | counts match. |
@@ -5118,7 +5118,7 @@ Every gap or contradiction found while decomposing the specification. **Blocking
 | ID | $id |
 | Status | DONE |
 
-###### P07-T03-S02-M02 � [x]
+###### P07-T03-S02-M02 � [ ]
 
 | Field | Value |
 |---|---|
@@ -5286,7 +5286,7 @@ Every gap or contradiction found while decomposing the specification. **Blocking
 | ID | $id |
 | Status | TODO |
 
-###### P09-T01-S01-M01 � [ ]
+###### P09-T01-S01-M01 � [x]
 
 | Field | Value |
 |---|---|
@@ -5300,7 +5300,7 @@ Every gap or contradiction found while decomposing the specification. **Blocking
 | ID | $id |
 | Status | TODO |
 
-###### P09-T01-S01-M03 � [ ]
+###### P09-T01-S01-M03 � [x]
 
 | Field | Value |
 |---|---|
@@ -5314,28 +5314,28 @@ Every gap or contradiction found while decomposing the specification. **Blocking
 | ID | $id |
 | Status | TODO |
 
-###### P09-T01-S02-M01 � [ ]
+###### P09-T01-S02-M01 � [x]
 
 | Field | Value |
 |---|---|
 | ID | $id |
 | Status | TODO |
 
-###### P09-T01-S02-M02 � [ ]
+###### P09-T01-S02-M02 � [x]
 
 | Field | Value |
 |---|---|
 | ID | $id |
 | Status | TODO |
 
-###### P09-T01-S02-M03 � [ ]
+###### P09-T01-S02-M03 � [x]
 
 | Field | Value |
 |---|---|
 | ID | $id |
 | Status | TODO |
 
-###### P09-T01-S02-M04 � [ ]
+###### P09-T01-S02-M04 � [x]
 
 | Field | Value |
 |---|---|
@@ -5356,7 +5356,7 @@ Every gap or contradiction found while decomposing the specification. **Blocking
 | ID | $id |
 | Status | TODO |
 
-###### P09-T02-S01-M02 � [ ]
+###### P09-T02-S01-M02 � [x]
 
 | Field | Value |
 |---|---|
