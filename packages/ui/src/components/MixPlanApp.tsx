@@ -11,9 +11,16 @@ import type { QueueState } from '../state/queue';
 import type { LibraryState } from '../state/library';
 import { addTracks, emptyLibraryState, selectAllTracks, selectSelectableIds } from '../state/library';
 import { selectQueueIds, selectStarterTrack } from '../state/queue';
-import { fetchTracks, ingestAudioMetadata } from '../api/client';
+import { fetchTracks } from '../api/client';
 import { AudioPlayerProvider, useAudioPlayer } from '../audio/AudioPlayerContext';
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
+import { checkLimitsForLocal } from '../../../adapter/src/ingest/limits';
+import { extractTagsForLocal } from '../../../adapter/src/ingest/tags';
+import { sniffForLocal } from '../../../adapter/src/ingest/sniff';
+import { ingestLocal, LocalIngestError } from '../../../adapter/src/ingest/ingest-local';
+import { runDecodeWorkerLocal } from '../../../adapter/src/ingest/decode-worker';
+import type { DecodeFormat } from '../../../adapter/src/ingest/decode-worker';
+import decodeWorkerUrl from '../../../workers/src/browser.ts?worker&url';
 
 export interface MixPlanAppProps {
   readonly libraryState: LibraryState;
@@ -83,6 +90,23 @@ function createLocalTrackId(): string {
     : `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+function getDecodeFormat(format: string): Exclude<DecodeFormat, 'unknown'> {
+  if (format === 'mp3' || format === 'wav' || format === 'flac') {
+    return format;
+  }
+  throw new LocalIngestError('INVALID_ARGUMENT', `Unsupported audio format: ${format}`);
+}
+
+function getLocalIngestErrorMessage(error: unknown): string {
+  if (error instanceof LocalIngestError) {
+    return `${error.code}: ${error.message}`;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return 'Unknown local audio processing error';
+}
+
 export function MixPlanApp({
   ...props
 }: MixPlanAppProps): React.ReactElement {
@@ -108,7 +132,7 @@ function MixPlanAppContent({
   const [localTracks, setLocalTracks] = useState<readonly LibraryTrack[]>([]);
   const [apiLoading, setApiLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
-  const [metadataError, setMetadataError] = useState<string | null>(null);
+  const [localIngestError, setLocalIngestError] = useState<string | null>(null);
   const localUrls = useRef(new Set<string>());
 
   useEffect(() => {
@@ -238,43 +262,70 @@ function MixPlanAppContent({
   }, [selectableIds, queueIds, onAddToQueue]);
 
   const handleUploadFiles = useCallback(async (files: readonly File[]) => {
-    setMetadataError(null);
+    setLocalIngestError(null);
     for (const file of files) {
-      const localUrl = URL.createObjectURL(file);
-      localUrls.current.add(localUrl);
-      const trackId = createLocalTrackId();
-      const localTrack: LibraryTrack = {
-        trackId,
-        title: file.name,
-        localUrl,
-        bpm: 100 + Math.floor(Math.random() * 51),
-        camelotKey: `${1 + Math.floor(Math.random() * 12)}${Math.random() < 0.5 ? 'A' : 'B'}`,
-        energyStars: 3,
-        mixability: 0.75,
-        isWildcard: false,
-      };
-      setLocalTracks((current) => [...current, localTrack]);
+      let localUrl: string | undefined;
+      try {
+        localUrl = URL.createObjectURL(file);
+        const durationSeconds = await getAudioDuration(localUrl);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const result = await ingestLocal(
+          { bytes, filename: file.name, durationSeconds },
+          {
+            sniff: (audioBytes, filename) => sniffForLocal(audioBytes, filename),
+            checkLimits: ({ durationSeconds: declaredDuration }) => {
+              const limits = checkLimitsForLocal(file, declaredDuration ?? 0);
+              if (!limits.ok) {
+                if (limits.reason === 'SIZE' && limits.limit !== undefined) {
+                  throw new LocalIngestError(
+                    'INVALID_ARGUMENT',
+                    `File exceeds the ${limits.limit}-byte size limit`
+                  );
+                }
+                if (limits.reason === 'DURATION' && limits.limit !== undefined) {
+                  throw new LocalIngestError(
+                    'INVALID_ARGUMENT',
+                    `Audio exceeds the ${limits.limit}-second duration limit`
+                  );
+                }
+                throw new Error('Local audio limit check returned incomplete failure details');
+              }
+            },
+            decode: async (audioBytes, format) => {
+              const decoded = await runDecodeWorkerLocal(
+                audioBytes,
+                getDecodeFormat(format),
+                decodeWorkerUrl
+              );
+              if (!decoded.ok) {
+                throw new LocalIngestError(decoded.error, decoded.message);
+              }
+              return { ok: true, value: decoded.value };
+            },
+            extractTags: (audioBytes, format) => {
+              const tags = extractTagsForLocal(audioBytes, getDecodeFormat(format));
+              return { displayMetadata: Object.fromEntries(Object.entries(tags.displayMetadata)) };
+            },
+          }
+        );
 
-      void getAudioDuration(localUrl)
-        .then((duration) => ingestAudioMetadata({
-          filename: file.name,
-          duration_ms: Math.round(duration * 1000),
-          size_bytes: file.size,
-          title: file.name,
-          bpm: localTrack.bpm,
-          camelot_key: localTrack.camelotKey,
-          energy: localTrack.energyStars / 5,
-        }))
-        .then(({ bpm, camelot_key: camelotKey }) => {
-          setLocalTracks((current) => current.map((track) =>
-            track.trackId === trackId ? { ...track, bpm, camelotKey } : track
-          ));
-        })
-        .catch((error: unknown) => {
-          setMetadataError(
-            error instanceof Error ? error.message : 'Unable to save audio metadata'
-          );
-        });
+        const taggedTitle = result.displayMetadata.title;
+        const localTrack: LibraryTrack = {
+          trackId: createLocalTrackId(),
+          title: typeof taggedTitle === 'string' && taggedTitle.length > 0 ? taggedTitle : file.name,
+          localUrl,
+          bpm: 0,
+          camelotKey: '--',
+          energyStars: 0,
+          mixability: 0,
+          isWildcard: false,
+        };
+        localUrls.current.add(localUrl);
+        setLocalTracks((current) => [...current, localTrack]);
+      } catch (error: unknown) {
+        if (localUrl) URL.revokeObjectURL(localUrl);
+        setLocalIngestError(getLocalIngestErrorMessage(error));
+      }
     }
   }, []);
 
@@ -304,9 +355,9 @@ function MixPlanAppContent({
               Unable to load tracks: {apiError}
             </p>
           )}
-          {metadataError && (
+          {localIngestError && (
             <p className="api-error" role="alert">
-              Unable to save audio metadata: {metadataError}
+              Unable to process local audio: {localIngestError}
             </p>
           )}
           <LibraryColumn
