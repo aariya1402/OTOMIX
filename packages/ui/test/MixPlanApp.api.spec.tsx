@@ -1,17 +1,39 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MixPlanApp } from '../src/components/MixPlanApp';
 import { addTracks, emptyLibraryState } from '../src/state/library';
 import { emptyQueueState } from '../src/state/queue';
-import { fetchTracks, uploadAudioFile } from '../src/api/client';
+import { fetchTracks, ingestAudioMetadata } from '../src/api/client';
 
 vi.mock('../src/api/client', () => ({
   fetchTracks: vi.fn(),
-  uploadAudioFile: vi.fn(),
+  ingestAudioMetadata: vi.fn(),
 }));
 
 const mockedFetchTracks = vi.mocked(fetchTracks);
-const mockedUploadAudioFile = vi.mocked(uploadAudioFile);
+const mockedIngestAudioMetadata = vi.mocked(ingestAudioMetadata);
+
+class ImmediateAudio extends EventTarget {
+  readonly duration = 4.25;
+  preload = '';
+  src = '';
+
+  load(): void {
+    this.dispatchEvent(new Event('loadedmetadata'));
+  }
+
+  removeAttribute(): void {
+    this.src = '';
+  }
+}
+
+class TestURL extends URL {
+  static override createObjectURL(_object: Blob | MediaSource): string {
+    return 'blob:local-track';
+  }
+
+  static override revokeObjectURL(_url: string): void {}
+}
 
 function renderApp(libraryState = emptyLibraryState()): void {
   render(
@@ -30,7 +52,12 @@ function renderApp(libraryState = emptyLibraryState()): void {
 describe('MixPlanApp catalog integration', () => {
   beforeEach(() => {
     mockedFetchTracks.mockReset();
-    mockedUploadAudioFile.mockReset();
+    mockedIngestAudioMetadata.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
   });
 
   it('loads API tracks into the Library column', async () => {
@@ -72,9 +99,17 @@ describe('MixPlanApp catalog integration', () => {
     expect(await screen.findByTestId('library-empty')).toHaveTextContent('No tracks in library');
   });
 
-  it('refreshes the catalog after an audio file is uploaded', async () => {
+  it('keeps the selected audio local and syncs JSON metadata', async () => {
     mockedFetchTracks.mockResolvedValue({ items: [], next_cursor: null });
-    mockedUploadAudioFile.mockResolvedValue(undefined);
+    mockedIngestAudioMetadata.mockResolvedValue({
+      track_id: 'metadata-track',
+      title: 'new-track.mp3',
+      bpm: 128,
+      camelot_key: '8A',
+      energy: 0.6,
+    });
+    vi.stubGlobal('Audio', ImmediateAudio);
+    vi.stubGlobal('URL', TestURL);
     renderApp();
 
     const file = new File([new Uint8Array([0x49, 0x44, 0x33])], 'new-track.mp3', {
@@ -85,8 +120,21 @@ describe('MixPlanApp catalog integration', () => {
       target: { files: [file] },
     });
 
-    await waitFor(() => expect(mockedUploadAudioFile).toHaveBeenCalledWith(file));
-    await waitFor(() => expect(mockedFetchTracks).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('new-track.mp3')).toBeInTheDocument();
+    await waitFor(() => expect(mockedIngestAudioMetadata).toHaveBeenCalledOnce());
+
+    const payload = mockedIngestAudioMetadata.mock.calls[0]?.[0];
+    expect(payload).toEqual(expect.objectContaining({
+      filename: file.name,
+      duration_ms: 4250,
+      size_bytes: file.size,
+      title: file.name,
+      energy: 0.6,
+    }));
+    expect(payload?.bpm).toBeGreaterThanOrEqual(100);
+    expect(payload?.bpm).toBeLessThanOrEqual(150);
+    expect(payload?.camelot_key).toMatch(/^(?:1[0-2]|[1-9])[AB]$/);
+    expect(mockedFetchTracks).toHaveBeenCalledOnce();
   });
 
   it('shows an error when the API request fails', async () => {

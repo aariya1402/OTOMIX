@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ACCESS_TOKEN_STORAGE_KEY, fetchAudioBlob, fetchTracks, uploadAudioFile } from '../src/api/client';
+import {
+  ACCESS_TOKEN_STORAGE_KEY,
+  fetchAudioBlob,
+  fetchTracks,
+  ingestAudioMetadata,
+} from '../src/api/client';
 
 describe('fetchTracks', () => {
   const fetchMock = vi.fn<typeof fetch>();
@@ -62,19 +67,38 @@ describe('fetchTracks', () => {
     expect(result.next_cursor).toBeNull();
   });
 
-  it('uploads audio as multipart form data with the saved bearer token', async () => {
-    fetchMock.mockResolvedValue(new Response('{}', { status: 201 }));
-    const file = new File([new Uint8Array([0x49, 0x44, 0x33])], 'live.mp3', { type: 'audio/mpeg' });
+  it('syncs JSON audio metadata with the saved bearer token', async () => {
+    const metadata = {
+      filename: 'live.mp3',
+      duration_ms: 187_500,
+      size_bytes: 3,
+      title: 'Live Track',
+      bpm: 128.5,
+      camelot_key: '8A',
+      energy: 0.42,
+    };
+    const result = {
+      track_id: 'track-1',
+      title: metadata.title,
+      bpm: metadata.bpm,
+      camelot_key: metadata.camelot_key,
+      energy: metadata.energy,
+    };
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify(result), {
+        status: 201,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
 
-    await uploadAudioFile(file);
+    await expect(ingestAudioMetadata(metadata)).resolves.toEqual(result);
 
     const [url, init] = fetchMock.mock.calls[0] ?? [];
-    expect(url).toBe('/api/v1/ingest');
+    expect(url).toBe('/api/v1/ingest-metadata');
     expect(init?.method).toBe('POST');
-    expect(init?.body).toBeInstanceOf(FormData);
-    expect((init?.body as FormData).get('file')).toBeInstanceOf(File);
+    expect(init?.body).toBe(JSON.stringify(metadata));
+    expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json');
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer test-access-token');
-    expect(new Headers(init?.headers).has('Content-Type')).toBe(false);
   });
 
   it('fetches protected audio with the saved bearer token', async () => {

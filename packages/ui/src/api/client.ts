@@ -22,6 +22,24 @@ export interface TracksResponse {
   readonly next_cursor: string | null;
 }
 
+export interface AudioMetadataPayload {
+  readonly filename: string;
+  readonly duration_ms: number;
+  readonly size_bytes: number;
+  readonly title: string;
+  readonly bpm: number;
+  readonly camelot_key: string;
+  readonly energy: number;
+}
+
+export interface AudioMetadataResult {
+  readonly track_id: string;
+  readonly title: string;
+  readonly bpm: number;
+  readonly camelot_key: string;
+  readonly energy: number;
+}
+
 function getAccessToken(): string | null {
   if (typeof window === 'undefined') {
     return null;
@@ -147,18 +165,54 @@ export async function fetchTracks(
   return parseTracksResponse(body);
 }
 
-export async function uploadAudioFile(file: File, signal?: AbortSignal): Promise<void> {
-  const formData = new FormData();
-  formData.append('file', file, file.name);
-  const request: RequestInit = { method: 'POST', body: formData, credentials: 'include' };
+function parseAudioMetadataResult(value: unknown): AudioMetadataResult {
+  if (!isRecord(value)) {
+    throw new Error('Metadata response must be an object');
+  }
+
+  const { track_id: trackId, title, bpm, camelot_key: camelotKey, energy } = value;
+  if (
+    typeof trackId !== 'string' ||
+    trackId.length === 0 ||
+    typeof title !== 'string' ||
+    title.length === 0 ||
+    typeof bpm !== 'number' ||
+    !Number.isFinite(bpm) ||
+    typeof camelotKey !== 'string' ||
+    !/^(?:1[0-2]|[1-9])[AB]$/.test(camelotKey) ||
+    typeof energy !== 'number' ||
+    !Number.isFinite(energy) ||
+    energy < 0 ||
+    energy > 1
+  ) {
+    throw new Error('Metadata response has invalid fields');
+  }
+
+  return { track_id: trackId, title, bpm, camelot_key: camelotKey, energy };
+}
+
+export async function ingestAudioMetadata(
+  metadata: AudioMetadataPayload,
+  signal?: AbortSignal
+): Promise<AudioMetadataResult> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const token = getAccessToken();
-  if (token) request.headers = { Authorization: `Bearer ${token}` };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const request: RequestInit = {
+    method: 'POST',
+    body: JSON.stringify(metadata),
+    credentials: 'include',
+    headers,
+  };
   if (signal) request.signal = signal;
 
-  const response = await fetch('/api/v1/ingest', request);
+  const response = await fetch('/api/v1/ingest-metadata', request);
   if (!response.ok) {
-    throw new Error(`Audio upload failed: HTTP ${response.status} ${response.statusText}`.trim());
+    throw new Error(`Metadata ingest failed: HTTP ${response.status} ${response.statusText}`.trim());
   }
+
+  const body: unknown = await response.json();
+  return parseAudioMetadataResult(body);
 }
 
 export async function fetchAudioBlob(url: string, signal?: AbortSignal): Promise<Blob> {

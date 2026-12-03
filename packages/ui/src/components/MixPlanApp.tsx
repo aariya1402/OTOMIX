@@ -258,9 +258,12 @@ function MixPlanAppContent({
       void getAudioDuration(localUrl)
         .then((duration) => ingestAudioMetadata({
           filename: file.name,
-          duration,
-          size: file.size,
+          duration_ms: Math.round(duration * 1000),
+          size_bytes: file.size,
           title: file.name,
+          bpm: localTrack.bpm,
+          camelot_key: localTrack.camelotKey,
+          energy: localTrack.energyStars / 5,
         }))
         .then(({ bpm, camelot_key: camelotKey }) => {
           setLocalTracks((current) => current.map((track) =>

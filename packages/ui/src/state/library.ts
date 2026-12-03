@@ -13,6 +13,7 @@ export interface LibraryTrack {
   readonly trackId: string;
   readonly title: string;
   readonly url?: string | null;
+  readonly localUrl?: string;
   readonly bpm: number;
   readonly camelotKey: string;
   readonly energyStars: number;

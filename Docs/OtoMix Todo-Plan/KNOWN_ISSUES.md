@@ -215,13 +215,11 @@ Do not pop without explicit owner instruction.
 
 ### KI-A6 — UI tests baseline is 63/1, not 65/65
 
-**Correction:** Earlier "65/65" reports were contaminated by WIP being stashed and restored. Real baseline without WIP: **63 passed / 1 failed**.
+**Status:** RESOLVED.
 
-**Failing test:** `MixPlanApp upload API` in `MixPlanApp.api.spec.tsx` — expects the `uploadFile` spy to be called, receives 0 calls.
+**Resolution:** The UI and client now use the metadata-only ingest contract, and the component test stubs local URL creation and cleanup without relying on an upload spy.
 
-**Root cause:** committed `MixPlanApp.api.spec.tsx` depends on WIP code (`ingestAudioMetadata`) from `stash@{1}`. Commit `48f4cddd` is not self-contained for the UI project.
-
-**Options (defer to next session):** move the affected test into the stash, rewrite it with a local mock, fix the component, or document only (current choice).
+**Verification:** Focused UI/API tests pass **14/14**. The resolution commit is recorded below after commit creation.
 
 ### KI-A7 — Gateway build fails on `cors` types (RESOLVED in `4a68fdb9`)
 
