@@ -1,6 +1,6 @@
 // OTOMIX 5.1; 9.5; 9.9 - Mother 1; Add. 1-2 - GAP-014; GAP-017
 // M03: single-transaction commit of track + features + outbox.
-// Placeholder feature values per [GAP-023]; real extraction is P05-T04-S01-M01.
+// Ingestion commits persist the analysis values supplied by the caller.
 
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
@@ -17,9 +17,9 @@ export interface CommitIngestData {
   title: string;
   url?: string | null;
   // Optional feature data for registry_json
-  bpm?: number;
-  camelotKey?: string;
-  energyScalar?: number;
+  bpm: number;
+  camelotKey: string;
+  energyScalar: number;
   energyStars?: number;
   mixability?: number;
   grooveMode?: string;
@@ -39,6 +39,21 @@ export async function commitIngestTransaction(
   data: CommitIngestData,
   deps: CommitIngestDeps = {}
 ): Promise<string> {
+  if (
+    typeof data.bpm !== 'number' ||
+    !Number.isFinite(data.bpm) ||
+    data.bpm < 60 ||
+    data.bpm > 200 ||
+    typeof data.camelotKey !== 'string' ||
+    !/^(?:1[0-2]|[1-9])[AB]$/.test(data.camelotKey) ||
+    typeof data.energyScalar !== 'number' ||
+    !Number.isFinite(data.energyScalar) ||
+    data.energyScalar < 0 ||
+    data.energyScalar > 1
+  ) {
+    throw new Error('Valid BPM, Camelot key, and energy values are required');
+  }
+
   const { trackId, isNew } = await upsertTrackDedup(
     client,
     data.tenantId,
@@ -56,10 +71,10 @@ export async function commitIngestTransaction(
 
   if (isNew) {
     const featureId = randomUUID();
-    const bpm = data.bpm ?? 120;
-    const camelotKey = data.camelotKey ?? '1A';
-    const energyScalar = data.energyScalar ?? 0.5;
-    const energyStars = data.energyStars ?? 3;
+    const bpm = data.bpm;
+    const camelotKey = data.camelotKey;
+    const energyScalar = data.energyScalar;
+    const energyStars = data.energyStars ?? Math.round(energyScalar * 5);
     const mixability = data.mixability ?? 0.5;
     const grooveMode = data.grooveMode ?? 'straight';
     const t0Seconds = data.t0Seconds ?? 0;
@@ -72,7 +87,6 @@ export async function commitIngestTransaction(
       grooveMode,
       preKickBeats,
       hasKick,
-      warnings: data.bpm === undefined ? ['bpm_missing'] : undefined,
     });
 
     await client.query(

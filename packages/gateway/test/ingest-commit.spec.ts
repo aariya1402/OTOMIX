@@ -79,6 +79,9 @@ describe('commitIngestTransaction (P07-T03-S02-M03)', () => {
       durationMs: 1000,
       storageKey: 's3://bucket/' + sha + '.mp3',
       title: 'Test Track.mp3',
+      bpm: 128.5,
+      camelotKey: '8A',
+      energyScalar: 0.42,
     };
   }
 
@@ -105,7 +108,7 @@ describe('commitIngestTransaction (P07-T03-S02-M03)', () => {
 
   }, TEST_TIMEOUT);
 
-  it('success: inserts 1 track, 1 feature, 1 outbox row with correct placeholder values', async () => {
+  it('success: persists the supplied analysis values with the track and outbox row', async () => {
     try {
       await client.query('BEGIN');
       await setTenantId(client, TENANT_ID);
@@ -128,8 +131,9 @@ describe('commitIngestTransaction (P07-T03-S02-M03)', () => {
       'SELECT title, url, bpm, camelot_key, energy_scalar, energy_stars, mixability, groove_mode, schema_version FROM features LIMIT 1',
     );
     expect(feat.rows.length).toBe(1);
-    expect(Number(feat.rows[0].bpm)).toBe(120);
-    expect(feat.rows[0].camelot_key).toBe('1A');
+    expect(Number(feat.rows[0].bpm)).toBe(128.5);
+    expect(feat.rows[0].camelot_key).toBe('8A');
+    expect(Number(feat.rows[0].energy_scalar)).toBe(0.42);
     expect(feat.rows[0].groove_mode).toBe('straight');
     expect(feat.rows[0].schema_version).toBe('1.2.0');
     expect(feat.rows[0].title).toBe('Test Track.mp3');

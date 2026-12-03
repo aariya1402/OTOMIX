@@ -29,8 +29,8 @@ export interface RouteScopeEntry {
 
 export const ROUTE_SCOPES: RouteScopeEntry[] = [
   // §9.10
-  { method: 'POST', path: '/api/v1/ingest/local', scopes: ['local:process'] },
   { method: 'POST', path: '/api/v1/ingest', scopes: ['local:process'] },
+  { method: 'POST', path: '/api/v1/ingest-metadata', scopes: ['local:process'] },
   { method: 'GET', path: '/api/v1/catalog/features', scopes: ['user:read'] },
   { method: 'GET', path: '/audio/{tenantId}/{filename}', scopes: ['user:read'] },
   { method: 'POST', path: '/api/v1/sets', scopes: ['local:process'] },

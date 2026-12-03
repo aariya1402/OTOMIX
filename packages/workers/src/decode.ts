@@ -1,5 +1,43 @@
 // OTOMIX §5.2 · Mother §1 · GAP-014 · GAP-017
-import { normalizeChannels, TARGET_SAMPLE_RATE } from '@otomix/core';
+
+const TARGET_SAMPLE_RATE = 44100;
+
+function downmixToMono(channelData: Float32Array[]): Float32Array {
+  if (channelData.length === 0) return new Float32Array(0);
+  if (channelData.length === 1) return channelData[0] ?? new Float32Array(0);
+
+  const length = channelData[0]?.length ?? 0;
+  const mono = new Float32Array(length);
+  const scale = 1 / channelData.length;
+  for (let frame = 0; frame < length; frame++) {
+    let sum = 0;
+    for (const channel of channelData) sum += channel[frame] ?? 0;
+    mono[frame] = sum * scale;
+  }
+  return mono;
+}
+
+function normalizeChannels(
+  channelData: Float32Array[],
+  sampleRate: number,
+  forceMono: boolean
+): Float32Array {
+  const mono = forceMono ? downmixToMono(channelData) : channelData[0] ?? new Float32Array(0);
+  if (sampleRate === TARGET_SAMPLE_RATE || mono.length === 0) return mono;
+
+  const outputLength = Math.round((mono.length * TARGET_SAMPLE_RATE) / sampleRate);
+  const output = new Float32Array(outputLength);
+  const ratio = sampleRate / TARGET_SAMPLE_RATE;
+  const last = mono.length - 1;
+  for (let index = 0; index < outputLength; index++) {
+    const source = index * ratio;
+    const low = Math.floor(source);
+    const high = Math.min(low + 1, last);
+    const fraction = source - low;
+    output[index] = (mono[low] ?? 0) * (1 - fraction) + (mono[high] ?? 0) * fraction;
+  }
+  return output;
+}
 
 export type DecodeFormat = 'mp3' | 'wav' | 'flac' | 'unknown';
 

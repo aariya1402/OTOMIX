@@ -30,4 +30,16 @@ describe('Route Scope Registry (P06-T02-S01-M01)', () => {
       }
     }
   });
+
+  it('requires local processing scope for metadata-only audio ingestion', () => {
+    expect(ROUTE_SCOPES).toContainEqual({
+      method: 'POST',
+      path: '/api/v1/ingest-metadata',
+      scopes: ['local:process'],
+    });
+  });
+
+  it('does not register the deleted raw-byte ingestion route', () => {
+    expect(ROUTE_SCOPES.some((entry) => entry.path === '/api/v1/ingest/local')).toBe(false);
+  });
 });
