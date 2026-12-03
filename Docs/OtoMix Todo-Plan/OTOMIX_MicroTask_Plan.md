@@ -3059,7 +3059,7 @@ flowchart LR
 
 ##### P08-T05-S01 Overlays
 
-###### P08-T05-S01-M01 � DONE
+###### P08-T05-S01-M01 � TODO
 | Field | Value |
 |---|---|
 | ID | `P08-T05-S01-M01` |
@@ -3070,7 +3070,7 @@ flowchart LR
 | Spec Reference | OTOMIX �4.4; �4.9 � Mother �3.4; �6; Add. �11 |
 | Review Checkpoint | Confirm the pattern id is unique per canvas instance. |
 
-###### P08-T05-S01-M02 � DONE
+###### P08-T05-S01-M02 � TODO
 
 | Field | Value |
 |---|---|
@@ -3088,7 +3088,7 @@ flowchart LR
 
 ##### P08-T06-S01 Preview controller
 
-###### P08-T06-S01-M01 � DONE
+###### P08-T06-S01-M01 � TODO
 | Field | Value |
 |---|---|
 | ID | `P08-T06-S01-M01` |
@@ -3099,7 +3099,7 @@ flowchart LR
 | Spec Reference | OTOMIX �4.8 � Mother �7 |
 | Review Checkpoint | Confirm preview uses the same executor as production playback. |
 
-###### P08-T06-S01-M02 � DONE
+###### P08-T06-S01-M02 � TODO
 
 | Field | Value |
 |---|---|
