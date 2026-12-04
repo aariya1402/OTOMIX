@@ -17,6 +17,7 @@ import { AudioPlayerProvider, useAudioPlayer } from '../audio/AudioPlayerContext
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
 import { usePreviewController } from '../preview/controller';
 import type { PreviewTrack } from '../preview/controller';
+import { usePreviewObserver } from '../preview/usePreviewObserver';
 import { DEFAULT_EXPORT_FORMAT, computeStars, getAnalysisConfig } from '@otomix/core';
 import type { ExportFormatId } from '@otomix/core';
 import { checkLimitsForLocal } from '../../../adapter/src/ingest/limits';
@@ -178,6 +179,7 @@ function MixPlanAppContent({
 }: MixPlanAppProps): React.ReactElement {
   const audioPlayer = useAudioPlayer();
   const preview = usePreviewController(audioPlayer);
+  const previewObserver = usePreviewObserver(preview.controller);
   const [exportFormat, setExportFormat] = useState<ExportFormatId>(DEFAULT_EXPORT_FORMAT);
   const [apiTracks, setApiTracks] = useState<readonly LibraryTrack[]>([]);
   const [localTracks, setLocalTracks] = useState<readonly LibraryTrack[]>([]);
@@ -658,14 +660,26 @@ function MixPlanAppContent({
             onExportFormatChange={setExportFormat}
             exportStage={audioPlayer.exportStage}
             currentTrackId={audioPlayer.currentTrackId}
-            isPlayingMix={audioPlayer.isPlayingMix || preview.state.status !== 'idle'}
+            isPlayingMix={audioPlayer.isPlayingMix || previewObserver.status !== 'idle'}
             isExporting={audioPlayer.isExporting}
-            isPreviewing={preview.state.status !== 'idle'}
-            previewDegraded={preview.state.degraded}
+            isPreviewing={previewObserver.status !== 'idle'}
+            previewDegraded={false}
           />
         </div>
       </div>
-      {preview.state.error && <p className="audio-error" role="alert" data-testid="preview-error">{preview.state.error}</p>}
+      {previewObserver.status === 'playing' &&
+        previewObserver.currentBeat !== null &&
+        previewObserver.totalBeats !== null && (
+          <p className="preview-progress" role="status" data-testid="preview-progress">
+            {previewObserver.currentBeat.toFixed(1)} / {previewObserver.totalBeats.toFixed(1)} beats
+          </p>
+        )}
+      {previewObserver.status === 'playing' && previewObserver.degraded && (
+        <p className="preview-degraded" role="status" data-testid="preview-degraded">
+          Degraded preview: AudioWorklet unavailable or frame timing exceeded; chop windows skipped when AudioWorklet is unavailable.
+        </p>
+      )}
+      {previewObserver.error && <p className="audio-error" role="alert" data-testid="preview-error">{previewObserver.error}</p>}
       {audioPlayer.error && <p className="audio-error" role="alert">{audioPlayer.error}</p>}
     </div>
   );

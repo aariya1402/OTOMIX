@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { AudioTrackSource, ScheduleTransitionRequest } from '../audio/AudioPlayerContext';
+import { BUFFER_NORMAL, computeBufferSize } from '@otomix/core';
 import { beatsToSeconds } from '../audio/beat-time';
 import type { PlayMixOptions, PreviewHandle } from '../audio/playback-schedule';
 import { probeTrackDurationBeats } from './probe';
@@ -29,7 +30,7 @@ export type PreviewStatus = 'idle' | 'preparing' | 'playing';
 
 export interface PreviewState {
   readonly status: PreviewStatus;
-  /** True when the AudioWorklet DSP is unavailable: gain ramps still apply, chop windows are skipped. */
+  /** True when the AudioWorklet is unavailable or injected frame timing reports starvation. */
   readonly degraded: boolean;
   readonly error: string | null;
   readonly schedule: PreviewSchedule | null;
@@ -47,6 +48,8 @@ export interface PreviewController {
   /** Resolves when the preview ends, is stopped, or fails. */
   preview(tracks: readonly PreviewTrack[]): Promise<void>;
   stop(): void;
+  injectFrameTiming(frameTimeMs: number): void;
+  getCurrentBeat(): number | null;
   /** Aborts a pending preview without touching the player (unmount). */
   dispose(): void;
   getState(): PreviewState;
@@ -72,10 +75,28 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
   const listeners = new Set<() => void>();
   let state: PreviewState = IDLE_STATE;
   let current: AbortController | null = null;
+  let previewHandle: PreviewHandle | null = null;
+  let playbackStartAt: number | null = null;
+  let currentBufferSize = BUFFER_NORMAL;
 
   function setState(next: Partial<PreviewState>): void {
     state = { ...state, ...next };
     for (const listener of listeners) listener();
+  }
+
+  function resetPlaybackTiming(): void {
+    previewHandle = null;
+    playbackStartAt = null;
+    currentBufferSize = BUFFER_NORMAL;
+  }
+
+  function getCurrentBeat(): number | null {
+    const schedule = state.schedule;
+    if (state.status !== 'playing' || !previewHandle || playbackStartAt === null || !schedule) return null;
+
+    // PreviewSchedule has no startAt; retain the PlaybackSchedule origin privately.
+    const beat = ((previewHandle.now() - playbackStartAt) * schedule.bpm) / 60;
+    return Math.max(0, Math.min(schedule.totalBeats, beat));
   }
 
   function stop(): void {
@@ -84,11 +105,13 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
     run?.abort();
     player.stop();
     player.clearSchedule();
+    resetPlaybackTiming();
     setState({ status: 'idle', schedule: null });
   }
 
   async function preview(tracks: readonly PreviewTrack[]): Promise<void> {
     if (current) stop();
+    resetPlaybackTiming();
     if (tracks.length === 0) {
       setState({ ...IDLE_STATE, error: 'Add audio tracks to the Queue before previewing a mix' });
       return;
@@ -103,6 +126,7 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
     try {
       const handle = await player.preparePreview();
       if (!isCurrent()) return;
+      previewHandle = handle;
       const durationsBeats = await Promise.all(
         tracks.map((track) => track.durationBeats ?? probeDuration(track, run.signal))
       );
@@ -119,6 +143,7 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
       );
       // unit boundary: beats -> seconds (the AudioContext clock)
       const startAt = handle.now() + beatsToSeconds(leadBeats, schedule.bpm);
+      playbackStartAt = startAt;
       scheduled = true;
       for (const transition of schedule.transitions) {
         player.scheduleTransition({
@@ -136,12 +161,14 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
       run.abort();
       if (current === run) {
         current = null;
+        resetPlaybackTiming();
         if (scheduled) player.clearSchedule();
         setState({ status: 'idle', schedule: null, error: messageOf(previewError) });
       }
     } finally {
       if (current === run) {
         current = null;
+        resetPlaybackTiming();
         setState({ status: 'idle', schedule: null });
       }
     }
@@ -150,9 +177,21 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
   return {
     preview,
     stop,
+    injectFrameTiming: (frameTimeMs) => {
+      if (!Number.isFinite(frameTimeMs) || frameTimeMs < 0) {
+        throw new RangeError('frameTimeMs must be a non-negative finite number');
+      }
+      const result = computeBufferSize(currentBufferSize, frameTimeMs);
+      currentBufferSize = result.bufferSize;
+      if (result.starvation && state.status === 'playing' && !state.degraded) {
+        setState({ degraded: true });
+      }
+    },
+    getCurrentBeat,
     dispose: () => {
       current?.abort();
       current = null;
+      resetPlaybackTiming();
     },
     getState: () => state,
     subscribe: (listener) => {
@@ -166,6 +205,7 @@ export interface UsePreviewController {
   readonly preview: PreviewController['preview'];
   readonly stop: PreviewController['stop'];
   readonly state: PreviewState;
+  readonly controller: PreviewController;
 }
 
 /** React binding. `player` may change identity every render; the controller keeps a stable facade. */
@@ -189,5 +229,5 @@ export function usePreviewController(player: PreviewPlayer): UsePreviewControlle
   );
   const state = useSyncExternalStore(controller.subscribe, controller.getState);
   useEffect(() => () => controller.dispose(), [controller]);
-  return { preview: controller.preview, stop: controller.stop, state };
+  return { preview: controller.preview, stop: controller.stop, state, controller };
 }
