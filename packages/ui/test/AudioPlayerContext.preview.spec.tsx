@@ -116,16 +116,26 @@ function renderPlayer() {
   );
 }
 
-/** A real compiled schedule over two very short tracks so the starts stay within a few ms. */
+/** A real compiled schedule over two very short tracks (0.4 beats = 0.2 s at 120 BPM) so the starts stay within a few ms. */
 function shortSchedule(): PlaybackSchedule {
   const compiled = buildPreviewSchedule(
     [
-      { bpm: 120, duration: 0.2 },
-      { bpm: 120, duration: 0.2 },
+      { bpm: 120, durationBeats: 0.4 },
+      { bpm: 120, durationBeats: 0.4 },
     ],
     SAMPLE_RATE
   );
-  return { startAt: CONTEXT_TIME, trackStarts: compiled.trackStarts, gainRamps: compiled.gainRamps };
+  return {
+    startAt: CONTEXT_TIME,
+    bpm: compiled.bpm,
+    trackStartsBeats: compiled.trackStartsBeats,
+    gainRamps: compiled.gainRamps,
+  };
+}
+
+/** Seconds for `beats` at `bpm`, written out independently of the production helper. */
+function secondsAt(beats: number, bpm: number): number {
+  return (beats * 60) / bpm;
 }
 
 function endAudio(index: number): void {
@@ -189,10 +199,10 @@ describe('AudioPlayerContext scheduled playback (P08-T06-S01-M01)', () => {
     const [, gainA, gainB] = context.gains as [FakeGain, FakeGain, FakeGain];
     const [rampA, rampB] = schedule.gainRamps;
     expect(gainA.gain.setValueAtTime).toHaveBeenCalledWith(1, CONTEXT_TIME);
-    expect(gainA.gain.setValueAtTime).toHaveBeenCalledWith(rampA!.startGain, CONTEXT_TIME + rampA!.startTime);
-    expect(gainA.gain.linearRampToValueAtTime.mock.calls).toEqual([[rampA!.endGain, CONTEXT_TIME + rampA!.endTime]]);
+    expect(gainA.gain.setValueAtTime).toHaveBeenCalledWith(rampA!.startGain, CONTEXT_TIME + secondsAt(rampA!.startBeat, 120));
+    expect(gainA.gain.linearRampToValueAtTime.mock.calls).toEqual([[rampA!.endGain, CONTEXT_TIME + secondsAt(rampA!.endBeat, 120)]]);
     expect(gainB.gain.setValueAtTime).toHaveBeenCalledWith(0, CONTEXT_TIME);
-    expect(gainB.gain.linearRampToValueAtTime.mock.calls).toEqual([[rampB!.endGain, CONTEXT_TIME + rampB!.endTime]]);
+    expect(gainB.gain.linearRampToValueAtTime.mock.calls).toEqual([[rampB!.endGain, CONTEXT_TIME + secondsAt(rampB!.endBeat, 120)]]);
     // The legacy path would ramp over CROSSFADE_SECONDS (4 s) from "now".
     for (const gain of [gainA, gainB]) {
       expect(gain.gain.cancelScheduledValues).not.toHaveBeenCalled();
@@ -216,9 +226,54 @@ describe('AudioPlayerContext scheduled playback (P08-T06-S01-M01)', () => {
     expect(FakeWorkletNode.instances).toHaveLength(0);
     const context = FakeAudioContext.instances[0]!;
     const [, gainA, gainB] = context.gains as [FakeGain, FakeGain, FakeGain];
-    expect(gainA.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, CONTEXT_TIME + schedule.gainRamps[0]!.endTime);
-    expect(gainB.gain.linearRampToValueAtTime).toHaveBeenCalledWith(1, CONTEXT_TIME + schedule.gainRamps[1]!.endTime);
+    expect(gainA.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, CONTEXT_TIME + secondsAt(schedule.gainRamps[0]!.endBeat, 120));
+    expect(gainB.gain.linearRampToValueAtTime).toHaveBeenCalledWith(1, CONTEXT_TIME + secondsAt(schedule.gainRamps[1]!.endBeat, 120));
     await act(async () => endAudio(1));
+  });
+
+  it('(c) converts beats to AudioParam seconds once: beat 100 at 120 BPM is contextNow + 50 s, at 60 BPM + 100 s', async () => {
+    for (const [bpm, expectedOffset] of [[120, 50], [60, 100]] as const) {
+      FakeAudio.instances = [];
+      FakeAudioContext.instances = [];
+      renderPlayer();
+      await act(async () => {
+        void api.playMix(tracks.slice(0, 1), {
+          schedule: {
+            startAt: CONTEXT_TIME,
+            bpm,
+            trackStartsBeats: [0],
+            gainRamps: [{ trackIndex: 0, startBeat: 100, endBeat: 116, startGain: 1, endGain: 0 }],
+          },
+        });
+      });
+      await waitFor(() => expect(FakeAudio.instances[0]?.play).toHaveBeenCalledOnce());
+      const [, gainA] = FakeAudioContext.instances[0]!.gains as [FakeGain, FakeGain];
+      expect(gainA.gain.setValueAtTime).toHaveBeenCalledWith(1, CONTEXT_TIME + expectedOffset);
+      expect(gainA.gain.linearRampToValueAtTime.mock.calls).toEqual([[0, CONTEXT_TIME + (expectedOffset * 116) / 100]]);
+      await act(async () => api.stop());
+      cleanup();
+    }
+  });
+
+  it('(c) scheduleTransition takes its start in beats and hands the driver seconds: 8 beats at 120 BPM lands 4 s after now', async () => {
+    renderPlayer();
+    await act(() => api.preparePreview());
+    const plan = { ...buildPreviewSchedule([{ bpm: 120, durationBeats: 100 }, { bpm: 120, durationBeats: 100 }], SAMPLE_RATE).transitions[0]!.plan };
+    act(() => {
+      api.scheduleTransition({
+        plan,
+        automations: [{ paramId: 'gain', targetValue: 0, time: 4, curve: 'linear' }],
+        startDelayBeats: 8,
+      });
+    });
+    const message = FakeWorkletNode.instances[0]!.port.postMessage.mock.calls
+      .map(([m]) => m as { type: string; schedule?: { gain: { startFrame: number; endFrame: number }[] } })
+      .find((m) => m.type === 'schedule');
+    // origin = (now + 8 beats * 0.5 s) * sampleRate; the ramp lasts 4 beats = 2 s.
+    expect(message!.schedule!.gain[0]).toMatchObject({
+      startFrame: (CONTEXT_TIME + 4) * SAMPLE_RATE,
+      endFrame: (CONTEXT_TIME + 4 + 2) * SAMPLE_RATE,
+    });
   });
 
   it('(e) stop resolves a scheduled playMix, clears the worklet schedule and leaves no pending timer', async () => {
@@ -238,7 +293,7 @@ describe('AudioPlayerContext scheduled playback (P08-T06-S01-M01)', () => {
     renderPlayer();
     let finished = false;
     await act(async () => {
-      void api.playMix(tracks, { schedule: { startAt: CONTEXT_TIME, trackStarts: [0, 60], gainRamps: [] } }).then(() => {
+      void api.playMix(tracks, { schedule: { startAt: CONTEXT_TIME, bpm: 120, trackStartsBeats: [0, 120], gainRamps: [] } }).then(() => {
         finished = true;
       });
     });
@@ -264,7 +319,7 @@ describe('AudioPlayerContext scheduled playback (P08-T06-S01-M01)', () => {
   it('rejects a schedule that does not match the queue instead of playing part of it', async () => {
     renderPlayer();
     await act(async () => {
-      void api.playMix(tracks, { schedule: { startAt: CONTEXT_TIME, trackStarts: [0], gainRamps: [] } });
+      void api.playMix(tracks, { schedule: { startAt: CONTEXT_TIME, bpm: 120, trackStartsBeats: [0], gainRamps: [] } });
     });
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Preview schedule does not match'));
     expect(FakeAudio.instances.every((audio) => audio.play.mock.calls.length === 0)).toBe(true);
@@ -275,8 +330,8 @@ describe('AudioPlayerContext scheduled playback (P08-T06-S01-M01)', () => {
     renderPlayer();
     const controller = createPreviewController({
       player: api,
-      probeDuration: async () => 0.2,
-      leadSeconds: 0,
+      probeDuration: async () => 0.4,
+      leadBeats: 0,
     });
 
     const running = controller.preview(tracks.map((track) => ({ ...track, bpm: 120 })));

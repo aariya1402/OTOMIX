@@ -1,11 +1,19 @@
 import { fetchAudioBlob } from '../api/client';
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
+import { secondsToBeats } from '../audio/beat-time';
+
+export interface ProbeTrack extends AudioTrackSource {
+  readonly bpm: number;
+}
 
 /**
- * Reads a track's length from its container metadata, without decoding the audio.
+ * Reads a track's length from its container metadata, without decoding the audio, and returns it
+ * in beats (`seconds * bpm / 60`). The container only knows seconds, so this is the unit boundary:
+ * everything downstream of the probe works in beats.
  * Local blob URLs are used directly; a server-only track is fetched first.
  */
-export async function probeTrackDuration(track: AudioTrackSource, signal: AbortSignal): Promise<number> {
+export async function probeTrackDurationBeats(track: ProbeTrack, signal: AbortSignal): Promise<number> {
+  if (!Number.isFinite(track.bpm) || track.bpm <= 0) throw new Error(`${track.title} has no valid BPM`);
   let sourceUrl = track.localUrl;
   let ownedUrl: string | null = null;
   if (!sourceUrl?.startsWith('blob:')) {
@@ -49,7 +57,7 @@ export async function probeTrackDuration(track: AudioTrackSource, signal: AbortS
     if (!Number.isFinite(audio.duration) || audio.duration <= 0) {
       throw new Error(`${track.title} has no readable duration`);
     }
-    return audio.duration;
+    return secondsToBeats(audio.duration, track.bpm);
   } finally {
     audio.removeAttribute('src');
     audio.load();

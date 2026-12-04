@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { AudioTrackSource, ScheduleTransitionRequest } from '../audio/AudioPlayerContext';
+import { beatsToSeconds } from '../audio/beat-time';
 import type { PlayMixOptions, PreviewHandle } from '../audio/playback-schedule';
-import { probeTrackDuration } from './probe';
+import { probeTrackDurationBeats } from './probe';
 import { buildPreviewSchedule } from './schedule';
 import type { PreviewSchedule } from './schedule';
 
 export interface PreviewTrack extends AudioTrackSource {
   readonly bpm: number;
+  /** Length in the track's own beats. When absent the controller probes it from the file. */
+  readonly durationBeats?: number;
 }
 
 /** The slice of the audio player the preview drives (all of it exists on `useAudioPlayer()`). */
@@ -30,9 +33,10 @@ export interface PreviewState {
 
 export interface PreviewControllerDeps {
   readonly player: PreviewPlayer;
-  readonly probeDuration?: (track: AudioTrackSource, signal: AbortSignal) => Promise<number>;
-  /** Head start between pressing Preview and the first sample, so the schedule is in place first. */
-  readonly leadSeconds?: number;
+  /** Resolves a track's length in beats (default: read from the file's metadata). */
+  readonly probeDuration?: (track: PreviewTrack, signal: AbortSignal) => Promise<number>;
+  /** Head start between pressing Preview and beat 0, so the schedule is in place first. */
+  readonly leadBeats?: number;
 }
 
 export interface PreviewController {
@@ -45,7 +49,7 @@ export interface PreviewController {
   subscribe(listener: () => void): () => void;
 }
 
-const DEFAULT_LEAD_SECONDS = 0.5;
+const DEFAULT_LEAD_BEATS = 1;
 const IDLE_STATE: PreviewState = { status: 'idle', degraded: false, error: null, schedule: null };
 
 function messageOf(error: unknown): string {
@@ -59,8 +63,8 @@ function messageOf(error: unknown): string {
  */
 export function createPreviewController(deps: PreviewControllerDeps): PreviewController {
   const { player } = deps;
-  const probeDuration = deps.probeDuration ?? probeTrackDuration;
-  const lead = deps.leadSeconds ?? DEFAULT_LEAD_SECONDS;
+  const probeDuration = deps.probeDuration ?? probeTrackDurationBeats;
+  const leadBeats = deps.leadBeats ?? DEFAULT_LEAD_BEATS;
   const listeners = new Set<() => void>();
   let state: PreviewState = IDLE_STATE;
   let current: AbortController | null = null;
@@ -95,26 +99,29 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
     try {
       const handle = await player.preparePreview();
       if (!isCurrent()) return;
-      const durations = await Promise.all(tracks.map((track) => probeDuration(track, run.signal)));
+      const durationsBeats = await Promise.all(
+        tracks.map((track) => track.durationBeats ?? probeDuration(track, run.signal))
+      );
       if (!isCurrent()) return;
 
       const schedule = buildPreviewSchedule(
-        tracks.map((track, index) => ({ bpm: track.bpm, duration: durations[index]! })),
+        tracks.map((track, index) => ({ bpm: track.bpm, durationBeats: durationsBeats[index]! })),
         handle.sampleRate
       );
-      const startAt = handle.now() + lead;
+      // unit boundary: beats -> seconds (the AudioContext clock)
+      const startAt = handle.now() + beatsToSeconds(leadBeats, schedule.bpm);
       scheduled = true;
       for (const transition of schedule.transitions) {
         player.scheduleTransition({
           plan: transition.plan,
           automations: transition.automations,
-          startDelay: lead + transition.offset,
+          startDelayBeats: leadBeats + transition.offsetBeats,
         });
       }
 
       setState({ status: 'playing', degraded: handle.isDegraded, schedule });
       await player.playMix(tracks, {
-        schedule: { startAt, trackStarts: schedule.trackStarts, gainRamps: schedule.gainRamps },
+        schedule: { startAt, bpm: schedule.bpm, trackStartsBeats: schedule.trackStartsBeats, gainRamps: schedule.gainRamps },
       });
     } catch (previewError) {
       run.abort();

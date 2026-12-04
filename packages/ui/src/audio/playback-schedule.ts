@@ -1,21 +1,24 @@
-/** A linear per-track gain ramp, in seconds from the start of the mix (`PlaybackSchedule.startAt`). */
+/** A linear per-track gain ramp, in beats from the start of the mix (`PlaybackSchedule.startAt`). */
 export interface PlaybackGainRamp {
   readonly trackIndex: number;
-  readonly startTime: number;
-  readonly endTime: number;
+  readonly startBeat: number;
+  readonly endBeat: number;
   readonly startGain: number;
   readonly endGain: number;
 }
 
 /**
  * Timeline for `playMix`: when set, the schedule owns track starts and gains, so the player's
- * built-in crossfade is off. Offsets are seconds from `startAt`.
+ * built-in crossfade is off. Positions are beats from `startAt`; the player converts them to
+ * AudioContext seconds at `bpm`, once, when it sets AudioParam times.
  */
 export interface PlaybackSchedule {
-  /** AudioContext clock time at which the first track starts. */
+  /** AudioContext clock time (seconds) at which beat 0 of the mix plays. */
   readonly startAt: number;
-  /** Start offset of each queued track, index-aligned with the tracks passed to `playMix`. */
-  readonly trackStarts: readonly number[];
+  /** Tempo of the schedule's beats. */
+  readonly bpm: number;
+  /** Start position (beats) of each queued track, index-aligned with the tracks passed to `playMix`. */
+  readonly trackStartsBeats: readonly number[];
   readonly gainRamps: readonly PlaybackGainRamp[];
 }
 

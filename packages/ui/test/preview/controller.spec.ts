@@ -1,18 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
-import { gainSegmentValue } from '@otomix/core';
+import { SAFETY_XFADE_BEATS, gainSegmentValue, planSafetyNetCrossfade } from '@otomix/core';
 import { createPreviewController } from '../../src/preview/controller';
 import type { PreviewPlayer, PreviewTrack } from '../../src/preview/controller';
 import { buildPreviewSchedule } from '../../src/preview/schedule';
 
 const SAMPLE_RATE = 48000;
 const NOW = 10;
-const LEAD = 0.5;
+const LEAD_BEATS = 1;
+const BPM = 120;
 
 const tracks: PreviewTrack[] = [
-  { trackId: 'a', title: 'Track A', localUrl: 'blob:a', bpm: 120 },
-  { trackId: 'b', title: 'Track B', localUrl: 'blob:b', bpm: 128 },
+  { trackId: 'a', title: 'Track A', localUrl: 'blob:a', bpm: BPM },
+  { trackId: 'b', title: 'Track B', localUrl: 'blob:b', bpm: BPM },
 ];
-const durations: Record<string, number> = { a: 100, b: 80 };
+// Lengths in beats.
+const durations: Record<string, number> = { a: 200, b: 160 };
 
 function createFakePlayer(overrides: Partial<PreviewPlayer> = {}) {
   const calls: string[] = [];
@@ -51,9 +53,9 @@ async function flush(): Promise<void> {
 }
 
 describe('preview controller (P08-T06-S01-M01)', () => {
-  it('(a) probes both tracks, schedules one transition at the right time, then plays with the schedule', async () => {
+  it('(a) probes both tracks, schedules one transition at the right beat, then plays with the schedule', async () => {
     const { player, calls, finish } = createFakePlayer();
-    const controller = createPreviewController({ player, probeDuration, leadSeconds: LEAD });
+    const controller = createPreviewController({ player, probeDuration, leadBeats: LEAD_BEATS });
 
     const running = controller.preview(tracks);
     await flush();
@@ -66,20 +68,28 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     const [transition] = schedule.transitions;
     expect(transition!.plan.rung).toBe('RUNG_FOUR_BAR_CROSSFADE');
     expect(transition!.automations).toEqual([]);
-    expect(transition!.fade).toBeGreaterThan(0);
+    // 4 bars = 16 beats (the safety net), not the 64-beat main transition window.
+    expect(transition!.fadeBeats).toBe(16);
+    expect(transition!.plan.windowBeats).toBe(16);
 
-    // Length = sum of playable durations minus the crossfade overlap.
-    expect(schedule.totalDuration).toBeCloseTo(100 + 80 - transition!.fade, 9);
-    expect(schedule.trackStarts).toEqual([0, 100 - transition!.fade]);
+    // Length = sum of playable beats minus the crossfade overlap.
+    expect(schedule.bpm).toBe(120);
+    expect(schedule.totalBeats).toBe(200 + 160 - 16);
+    expect(schedule.trackStartsBeats).toEqual([0, 200 - 16]);
 
-    const request = player.scheduleTransition.mock.calls[0]![0] as { startDelay: number; plan: unknown };
+    const request = player.scheduleTransition.mock.calls[0]![0] as { startDelayBeats: number; plan: unknown };
     expect(request.plan).toBe(transition!.plan);
-    expect(request.startDelay).toBeCloseTo(LEAD + 100 - transition!.fade, 9);
+    expect(request.startDelayBeats).toBe(LEAD_BEATS + 200 - 16);
 
-    const [playedTracks, options] = player.playMix.mock.calls[0] as unknown as [PreviewTrack[], { schedule: { startAt: number; trackStarts: number[] } }];
+    const [playedTracks, options] = player.playMix.mock.calls[0] as unknown as [
+      PreviewTrack[],
+      { schedule: { startAt: number; bpm: number; trackStartsBeats: number[] } },
+    ];
     expect(playedTracks).toBe(tracks);
-    expect(options.schedule.startAt).toBe(NOW + LEAD);
-    expect(options.schedule.trackStarts).toEqual(schedule.trackStarts);
+    // The one seconds value: the AudioContext clock plus the lead (1 beat at 120 BPM = 0.5 s).
+    expect(options.schedule.startAt).toBe(NOW + 0.5);
+    expect(options.schedule.bpm).toBe(120);
+    expect(options.schedule.trackStartsBeats).toEqual(schedule.trackStartsBeats);
     expect(controller.getState().status).toBe('playing');
 
     finish();
@@ -87,17 +97,18 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     expect(controller.getState()).toMatchObject({ status: 'idle', error: null, schedule: null });
   });
 
-  it('(b) the crossfade ramps match gainSegmentValue across the overlap window and sum to unity', () => {
+  it('(b) the crossfade ramps are whole beats and match gainSegmentValue across the overlap window', () => {
     const schedule = buildPreviewSchedule(
       [
-        { bpm: 120, duration: 100 },
-        { bpm: 128, duration: 80 },
+        { bpm: BPM, durationBeats: 200 },
+        { bpm: BPM, durationBeats: 160 },
       ],
       SAMPLE_RATE
     );
-    const { outgoing, incoming, fade, offset } = schedule.transitions[0]!;
-    expect(outgoing.startFrame).toBe(Math.round(offset * SAMPLE_RATE));
-    expect(outgoing.endFrame - outgoing.startFrame).toBe(Math.round(fade * SAMPLE_RATE));
+    const { outgoing, incoming, fadeBeats, offsetBeats } = schedule.transitions[0]!;
+    const framesPerBeat = (SAMPLE_RATE * 60) / BPM;
+    expect(outgoing.startFrame).toBe(offsetBeats * framesPerBeat);
+    expect(outgoing.endFrame - outgoing.startFrame).toBe(fadeBeats * framesPerBeat);
     expect(incoming.startFrame).toBe(outgoing.startFrame);
     expect(incoming.endFrame).toBe(outgoing.endFrame);
     expect(outgoing).toMatchObject({ startGain: 1, endGain: 0, curve: 'linear' });
@@ -114,32 +125,49 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     }
 
     expect(schedule.gainRamps).toEqual([
-      { trackIndex: 0, startTime: outgoing.startFrame / SAMPLE_RATE, endTime: outgoing.endFrame / SAMPLE_RATE, startGain: 1, endGain: 0 },
-      { trackIndex: 1, startTime: incoming.startFrame / SAMPLE_RATE, endTime: incoming.endFrame / SAMPLE_RATE, startGain: 0, endGain: 1 },
+      { trackIndex: 0, startBeat: 184, endBeat: 200, startGain: 1, endGain: 0 },
+      { trackIndex: 1, startBeat: 184, endBeat: 200, startGain: 0, endGain: 1 },
     ]);
+    for (const ramp of schedule.gainRamps) {
+      expect(Number.isInteger(ramp.startBeat)).toBe(true);
+      expect(Number.isInteger(ramp.endBeat)).toBe(true);
+    }
+  });
+
+  it('(b) a track whose BPM differs occupies its length scaled onto the 120 BPM timeline', () => {
+    // 240 beats at 128 BPM = 112.5 s = 225 beats at 120 BPM.
+    const schedule = buildPreviewSchedule(
+      [
+        { bpm: 128, durationBeats: 240 },
+        { bpm: 120, durationBeats: 160 },
+      ],
+      SAMPLE_RATE
+    );
+    expect(schedule.trackStartsBeats).toEqual([0, 225 - 16]);
+    expect(schedule.totalBeats).toBe(225 - 16 + 160);
   });
 
   it('(b) a fade never exceeds half of the shorter track, so fade-in and fade-out cannot overlap', () => {
     const schedule = buildPreviewSchedule(
       [
-        { bpm: 120, duration: 6 },
-        { bpm: 120, duration: 4 },
-        { bpm: 120, duration: 30 },
+        { bpm: BPM, durationBeats: 12 },
+        { bpm: BPM, durationBeats: 8 },
+        { bpm: BPM, durationBeats: 60 },
       ],
       SAMPLE_RATE
     );
     const [first, second] = schedule.transitions;
-    expect(first!.fade).toBeLessThanOrEqual(2);
-    expect(second!.fade).toBeLessThanOrEqual(2);
-    // Track 1 fades in over `first.fade` and out starting at its own offset into the mix.
-    expect(schedule.trackStarts[1]! + first!.fade).toBeLessThanOrEqual(second!.offset);
+    expect(first!.fadeBeats).toBe(4);
+    expect(second!.fadeBeats).toBe(4);
+    // Track 1 fades in over `first.fadeBeats` and out starting at its own offset into the mix.
+    expect(schedule.trackStartsBeats[1]! + first!.fadeBeats).toBeLessThanOrEqual(second!.offsetBeats);
   });
 
   it('(c) chop is deferred (KI-A16): no chop.mute automation is produced, only the crossfade gain ramps', () => {
     const schedule = buildPreviewSchedule(
       [
-        { bpm: 120, duration: 100 },
-        { bpm: 120, duration: 100 },
+        { bpm: BPM, durationBeats: 200 },
+        { bpm: BPM, durationBeats: 200 },
       ],
       SAMPLE_RATE
     );
@@ -147,13 +175,30 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     expect(schedule.gainRamps).toHaveLength(2);
   });
 
+  it('(d) the safety-net window is 16 beats (4 bars), not the 64-beat main window', () => {
+    expect(planSafetyNetCrossfade({ T0: 0, bpmSeed: 120, duration: 100 }, { T0: 0, bpmSeed: 120, duration: 100 }).windowBeats).toBe(16);
+    expect(SAFETY_XFADE_BEATS).toBe(16);
+  });
+
+  it('uses a track-provided durationBeats instead of probing', async () => {
+    const { player, finish } = createFakePlayer();
+    const probe = vi.fn(async () => 999);
+    const controller = createPreviewController({ player, probeDuration: probe });
+    const running = controller.preview(tracks.map((track) => ({ ...track, durationBeats: 100 })));
+    await flush();
+    expect(probe).not.toHaveBeenCalled();
+    expect(controller.getState().schedule!.totalBeats).toBe(100 + 100 - 16);
+    finish();
+    await running;
+  });
+
   it('(d) a track that cannot be probed shows the error, schedules nothing and starts nothing', async () => {
     const { player } = createFakePlayer();
     const failing = vi.fn(async (track: { trackId: string }) => {
       if (track.trackId === 'b') throw new Error('Track B could not be decoded');
-      return 100;
+      return 200;
     });
-    const controller = createPreviewController({ player, probeDuration: failing, leadSeconds: LEAD });
+    const controller = createPreviewController({ player, probeDuration: failing, leadBeats: LEAD_BEATS });
 
     await controller.preview(tracks);
 
@@ -210,7 +255,7 @@ describe('preview controller (P08-T06-S01-M01)', () => {
 
   it('(e) stop mid-preview halts playback, clears the schedule and settles the preview', async () => {
     const { player } = createFakePlayer();
-    const controller = createPreviewController({ player, probeDuration, leadSeconds: LEAD });
+    const controller = createPreviewController({ player, probeDuration, leadBeats: LEAD_BEATS });
     const running = controller.preview(tracks);
     await flush();
     expect(controller.getState().status).toBe('playing');
@@ -233,7 +278,7 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     expect(controller.getState().status).toBe('preparing');
 
     controller.stop();
-    for (const release of releases) release(100);
+    for (const release of releases) release(200);
     await running;
 
     expect(player.scheduleTransition).not.toHaveBeenCalled();

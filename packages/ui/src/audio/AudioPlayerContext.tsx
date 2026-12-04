@@ -8,6 +8,7 @@ import {
 import type { AudioParamAutomation, ExportFormatId, TransitionPlan } from '@otomix/core';
 import { fetchAudioBlob } from '../api/client';
 import { createDspChain } from './dsp-chain';
+import { beatsToSeconds } from './beat-time';
 import type { DspChain } from './dsp-chain';
 import { exportMixToBytes } from './offline-export';
 import type { ExportStage, MixTransition } from './offline-export';
@@ -27,8 +28,8 @@ export interface AudioTrackSource {
 export interface ScheduleTransitionRequest {
   readonly plan: TransitionPlan;
   readonly automations: readonly AudioParamAutomation[];
-  /** Delay from now before beat 0 of the transition; defaults to 0. */
-  readonly startDelay?: number;
+  /** Beats from now to beat 0 of the transition (at `plan.mappedBpm`); defaults to 0. */
+  readonly startDelayBeats?: number;
 }
 
 export interface ExportMixRequest {
@@ -278,19 +279,21 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     session: AudioSession,
     engine: AudioEngine
   ): Promise<void> => {
-    if (schedule.trackStarts.length !== tracks.length) {
+    if (schedule.trackStartsBeats.length !== tracks.length) {
       throw new Error('Preview schedule does not match the queued tracks');
     }
     const { context } = engine;
+    // unit boundary: beats -> seconds (all AudioParam times below)
+    const at = (beats: number) => schedule.startAt + beatsToSeconds(beats, schedule.bpm);
     let lastEnded: Promise<void> = Promise.resolve();
     for (const [index, track] of tracks.entries()) {
       const prepared = await prepareAudio(track, session, engine, index === 0 ? 1 : 0);
       for (const ramp of schedule.gainRamps) {
         if (ramp.trackIndex !== index) continue;
-        prepared.gain.gain.setValueAtTime(ramp.startGain, schedule.startAt + ramp.startTime);
-        prepared.gain.gain.linearRampToValueAtTime(ramp.endGain, schedule.startAt + ramp.endTime);
+        prepared.gain.gain.setValueAtTime(ramp.startGain, at(ramp.startBeat));
+        prepared.gain.gain.linearRampToValueAtTime(ramp.endGain, at(ramp.endBeat));
       }
-      await waitFor(schedule.startAt + schedule.trackStarts[index]! - context.currentTime, session.controller.signal);
+      await waitFor(at(schedule.trackStartsBeats[index]!) - context.currentTime, session.controller.signal);
       await playPrepared(prepared);
       // Only the last track is awaited: earlier ones end inside their fade-out and are paused on dispose.
       if (index === tracks.length - 1) lastEnded = waitForEnded(prepared.audio, session.controller.signal);
@@ -460,7 +463,10 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
       return;
     }
     try {
-      engine.dsp.driver.scheduleTransition(request.plan, request.automations, request.startDelay);
+      // unit boundary: beats -> seconds (the driver takes its start delay in seconds)
+      const startDelay =
+        request.startDelayBeats === undefined ? undefined : beatsToSeconds(request.startDelayBeats, request.plan.mappedBpm);
+      engine.dsp.driver.scheduleTransition(request.plan, request.automations, startDelay);
       setError(null);
     } catch (scheduleError) {
       setError(messageOf(scheduleError));
