@@ -19,7 +19,60 @@ export type AnalysisResult =
   | { ok: true; value: AnalysisFeatures }
   | { ok: false; error: { code: AnalysisErrorCode; message: string } };
 
+export type QcIssueCode =
+  | 'CLICK_DETECTED'
+  | 'SATURATION_DETECTED'
+  | 'DISCONTINUITY_DETECTED'
+  | 'TRUE_PEAK_EXCEEDED';
+export interface QcIssue {
+  code: QcIssueCode;
+  severity: 'flag' | 'reject';
+  detail?: string;
+}
+export interface FileQcReport {
+  ok: boolean;
+  issues: QcIssue[];
+}
+export type FileQcResult =
+  | { ok: true; value: FileQcReport }
+  | { ok: false; error: { code: 'INVALID_PCM' | 'QC_FAILED' | 'TIMEOUT'; message: string } };
+
 const ANALYSIS_TIMEOUT_MS = 120_000;
+const QC_TIMEOUT_MS = 120_000;
+
+export function runQcWorkerLocal(
+  pcm: Float32Array,
+  sampleRate: number,
+  workerUrl: string,
+  timeoutMs: number = QC_TIMEOUT_MS
+): Promise<FileQcResult> {
+  return new Promise((resolve) => {
+    let w: Worker;
+    try {
+      w = new Worker(workerUrl, { type: 'module' });
+    } catch (err) {
+      resolve({ ok: false, error: { code: 'QC_FAILED', message: (err as Error).message } });
+      return;
+    }
+    const finish = (result: FileQcResult) => {
+      window.clearTimeout(timer);
+      w.terminate();
+      resolve(result);
+    };
+    const timer = window.setTimeout(
+      () =>
+        finish({ ok: false, error: { code: 'TIMEOUT', message: `File QC exceeded ${timeoutMs} ms` } }),
+      timeoutMs
+    );
+    w.onmessage = (ev: MessageEvent) => finish(ev.data as FileQcResult);
+    w.onerror = (ev) =>
+      finish({ ok: false, error: { code: 'QC_FAILED', message: String(ev.message) } });
+    // Copy so the decoded PCM stays usable on the main thread after the transfer.
+    const copy = new Float32Array(pcm.length);
+    copy.set(pcm);
+    w.postMessage({ type: 'qc', pcm: copy, sampleRate }, [copy.buffer]);
+  });
+}
 
 export function runAnalysisWorkerLocal(
   pcm: Float32Array,

@@ -2,6 +2,8 @@
 // Local twin of POST /api/v1/ingest/local. UI-facing function, no HTTP, no DB.
 // Deps injected so the orchestration is testable without coupling to wrapper signatures.
 
+import type { FileQcReport } from './decode-worker.js';
+
 export interface LocalIngestInput {
   bytes: Uint8Array;
   filename: string;
@@ -15,6 +17,8 @@ export interface LocalIngestResult {
   sha256: string;
   durationMs: number;
   displayMetadata: Record<string, unknown>;
+  /** File QC report; present when a QC dep ran. Flag-severity issues are kept here, not rejected. */
+  qc?: FileQcReport;
 }
 
 export interface LocalIngestDeps {
@@ -36,6 +40,8 @@ export interface LocalIngestDeps {
     format: string,
     ctx: { trace_id: string; span_id: string }
   ) => { displayMetadata: Record<string, unknown> };
+  /** File QC on the decoded PCM (Essentia addendum §2). Omitted = QC not run. */
+  qc?: (pcm: Float32Array, sampleRate: number) => Promise<FileQcReport>;
 }
 
 export class LocalIngestError extends Error {
@@ -81,6 +87,18 @@ export async function ingestLocal(
     throw new LocalIngestError('INVALID_ARGUMENT', decoded.message);
   }
 
+  let qc: FileQcReport | undefined;
+  if (deps.qc) {
+    qc = await deps.qc(decoded.value.pcm, decoded.value.sampleRate);
+    const rejections = qc.issues.filter((issue) => issue.severity === 'reject');
+    if (rejections.length > 0) {
+      const summary = rejections
+        .map((issue) => (issue.detail ? `${issue.code} (${issue.detail})` : issue.code))
+        .join('; ');
+      throw new LocalIngestError('INVALID_ARGUMENT', `File QC rejected the file: ${summary}`);
+    }
+  }
+
   const tags = deps.extractTags(input.bytes, sniffed.format, {
     trace_id: traceId,
     span_id: spanId,
@@ -95,5 +113,6 @@ export async function ingestLocal(
     sha256: decoded.value.sha256,
     durationMs,
     displayMetadata: tags.displayMetadata,
+    ...(qc ? { qc } : {}),
   };
 }
