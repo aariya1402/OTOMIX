@@ -4,7 +4,7 @@ import type { AdminTuningConfig } from '../src/config/transition-config';
 
 describe('GainNormalizer', () => {
   const baseConfig: AdminTuningConfig = {
-    chopGrid: 16, crossfadeBeats: 0.015625, rateMin: 0.98, rateMax: 1.02, swingThreshold: 0.05,
+    chopGrid: '1/16', crossfadeBeats: 0.015625, rateMin: 0.98, rateMax: 1.02, swingThreshold: 0.05,
     enableLiveEffects: true
   };
 

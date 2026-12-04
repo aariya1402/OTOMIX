@@ -4,6 +4,7 @@ import type { ChopWindow } from './chop-window.js';
 import type { GainSegment } from './gain-envelope.js';
 import { MAX_CHOP_WINDOWS, MAX_GAIN_SEGMENTS } from './transition-schedule.js';
 import type { TransitionSchedule } from './transition-schedule.js';
+import type { ChopGrid } from '../config/transition-config.js';
 
 /**
  * Parameter ids understood by the real DSP driver.
@@ -46,7 +47,7 @@ export interface CompileOptions {
   readonly sampleRate: number;
   /** Absolute context frame of beat 0 of the transition. */
   readonly originFrame: number;
-  readonly chopGrid: number;
+  readonly chopGrid: ChopGrid;
   readonly crossfadeBeats: number;
   /** Degraded mode runs a plain crossfade: chop windows are dropped. */
   readonly degraded?: boolean;
@@ -78,7 +79,11 @@ export function compileTransitionSchedule(
   const { sampleRate, originFrame, chopGrid, crossfadeBeats } = options;
   if (!(sampleRate > 0)) throw new RangeError('sampleRate must be > 0');
   if (!(plan.mappedBpm > 0)) throw new RangeError('plan.mappedBpm must be > 0');
-  if (!(chopGrid > 0)) throw new RangeError('chopGrid must be > 0');
+  const gridDenominator = Number(chopGrid.slice(2));
+  if (!Number.isFinite(gridDenominator) || !['1/8', '1/16', '1/32'].includes(chopGrid)) {
+    throw new RangeError('chopGrid must be 1/8, 1/16, or 1/32');
+  }
+  const beatPerSlice = 4 / gridDenominator;
   requireFinite(originFrame, 'originFrame');
 
   const secondsPerBeat = 60 / plan.mappedBpm;
@@ -100,8 +105,8 @@ export function compileTransitionSchedule(
     } else if (automation.paramId === DSP_PARAM_IDS.chopMute) {
       if (options.degraded) continue;
       if (!(automation.targetValue > 0)) throw new RangeError('chop.mute length must be > 0 beats');
-      const startBeat = Math.round(automation.time * chopGrid) / chopGrid;
-      const lengthBeats = Math.max(1, Math.round(automation.targetValue * chopGrid)) / chopGrid;
+      const startBeat = Math.round(automation.time / beatPerSlice) * beatPerSlice;
+      const lengthBeats = Math.max(1, Math.round(automation.targetValue / beatPerSlice)) * beatPerSlice;
       const startFrame = originFrame + Math.round(startBeat * framesPerBeat);
       const endFrame = startFrame + Math.max(1, Math.round(lengthBeats * framesPerBeat));
       const ramp = Math.min(

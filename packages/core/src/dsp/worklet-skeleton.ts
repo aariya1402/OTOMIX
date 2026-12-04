@@ -35,7 +35,8 @@ export class OtomixWorkletProcessor {
     if (!output) return true;
 
     // The transition length is determined by the user config (e.g., 16 bars)
-    const transitionStartBeat = transitionEndBeat - this.adminConfig.chopGrid * 0.25; // Placeholder logic
+    const gridDenominator = Number(this.adminConfig.chopGrid.slice(2));
+    const transitionStartBeat = transitionEndBeat - 4 / gridDenominator; // Placeholder logic
     this.isInTransition = currentBeat >= transitionStartBeat && currentBeat <= transitionEndBeat;
 
     if (!this.isInTransition) {

@@ -107,7 +107,7 @@ describe('WorkletDspDriver', () => {
   it('initialize() swaps the admin chop grid', () => {
     const { driver, messages } = makeDriver({ now: 0 });
     driver.initialize({
-      adminConfig: { enableLiveEffects: true, chopGrid: 8, crossfadeBeats: 0, rateMin: 1, rateMax: 1, swingThreshold: 0 },
+      adminConfig: { enableLiveEffects: true, chopGrid: '1/8', crossfadeBeats: 0, rateMin: 1, rateMax: 1, swingThreshold: 0 },
     } as never);
     driver.scheduleTransition(plan, [{ paramId: 'chop.mute', targetValue: 0.1, time: 0, curve: 'step' }]);
     const post = (messages as { postMessage: ReturnType<typeof vi.fn> }).postMessage;

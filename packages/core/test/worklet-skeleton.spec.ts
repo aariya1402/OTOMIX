@@ -4,7 +4,7 @@ import { AdminTuningConfig } from '../src/config/transition-config';
 
 describe('OtomixWorkletProcessor', () => {
   const mockAdminConfig: AdminTuningConfig = {
-    chopGrid: 16,
+    chopGrid: '1/16',
     crossfadeBeats: 0.015625,
     rateMin: 0.98,
     rateMax: 1.02,

@@ -107,7 +107,7 @@ describe('DspPort interface (mock implementation)', () => {
 
   it('should initialize with a DspEngineConfig and store it', () => {
     const config: DspEngineConfig = {
-      adminConfig: { chopGrid: 8, crossfadeBeats: 0.015625, rateMin: 0.98, rateMax: 1.02, swingThreshold: 0.05 },
+      adminConfig: { chopGrid: '1/8', crossfadeBeats: 0.015625, rateMin: 0.98, rateMax: 1.02, swingThreshold: 0.05 },
       userConfig: { entryBeat: 1, exitBeat: 65, transitionWindowBars: 16, bpmTolerance: 0.10, targetEnergy: 0.7, profileId: 'default' },
     transitionProfile: {
       id: 'default',

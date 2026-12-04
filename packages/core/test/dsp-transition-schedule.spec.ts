@@ -184,7 +184,7 @@ describe('renderScheduleBlock', () => {
 });
 
 describe('compileTransitionSchedule', () => {
-  const options = { sampleRate: FS, originFrame: 48000, chopGrid: 16, crossfadeBeats: 0.015625 };
+  const options = { sampleRate: FS, originFrame: 48000, chopGrid: '1/16' as const, crossfadeBeats: 0.015625 };
 
   it('maps beats to frames at the plan BPM (120 bpm, 48 kHz = 24000 frames per beat)', () => {
     const { schedule } = compileTransitionSchedule(
@@ -204,14 +204,14 @@ describe('compileTransitionSchedule', () => {
     expect(chop.rampFrames).toBe(375);
   });
 
-  it('snaps chop windows to the chop grid', () => {
+  it('snaps chop windows to the note grid in beats', () => {
     const { schedule } = compileTransitionSchedule(
       plan,
-      [{ paramId: DSP_PARAM_IDS.chopMute, targetValue: 0.26, time: 1.03, curve: 'step' }],
-      { ...options, chopGrid: 8 }
+      [{ paramId: DSP_PARAM_IDS.chopMute, targetValue: 0.26, time: 1.13, curve: 'step' }],
+      options
     );
     const chop = schedule.chops[0]!;
-    expect(chop.startFrame - options.originFrame).toBe(24000);
+    expect(chop.startFrame - options.originFrame).toBe(30000);
     expect(chop.endFrame - chop.startFrame).toBe(6000);
   });
 

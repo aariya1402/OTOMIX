@@ -5,7 +5,7 @@ import type { AdminTuningConfig } from '../src/config/transition-config';
 
 describe('DSP algorithmic latency', () => {
   const config: AdminTuningConfig = {
-    enableLiveEffects: true, chopGrid: 8, crossfadeBeats: 0.015625, rateMin: 0.98, rateMax: 1.02, swingThreshold: 0.05,
+    enableLiveEffects: true, chopGrid: '1/8', crossfadeBeats: 0.015625, rateMin: 0.98, rateMax: 1.02, swingThreshold: 0.05,
   };
 
   it('verifies total latency < 10ms budget (441 samples at 44.1kHz)', () => {

@@ -34,6 +34,7 @@ export interface CompressorProfile {
 }
 
 export type BpmCurveType = 'linear' | 'exponential' | 'cosine';
+export type ChopGrid = '1/8' | '1/16' | '1/32';
 
 export interface TransitionProfile {
   id: string;
@@ -47,7 +48,7 @@ export interface TransitionProfile {
 
 export interface AdminTuningConfig {
   enableLiveEffects: boolean;
-  chopGrid: number;
+  chopGrid: ChopGrid;
   crossfadeBeats: number;
   rateMin: number;
   rateMax: number;

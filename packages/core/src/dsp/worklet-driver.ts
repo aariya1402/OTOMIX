@@ -34,7 +34,7 @@ export interface WorkletDspDriverOptions {
 /** Values used until `initialize()` supplies the admin config. */
 export const DEFAULT_ADMIN_TUNING: AdminTuningConfig = {
   enableLiveEffects: true,
-  chopGrid: 16,
+  chopGrid: '1/16',
   crossfadeBeats: 0.015625,
   rateMin: 0.98,
   rateMax: 1.02,
