@@ -5,6 +5,11 @@ import type { TransitionPlan, TransitionRung } from './types.js';
 import { SAFETY_XFADE_BEATS, STATIC_GRID_BPM } from '../constants/grid.js';
 import { resolveTransitionWindow } from './window.js';
 
+type TrackGridInput = Omit<TrackGridParams, 'T0' | 'duration'> & {
+  T0?: number;
+  duration?: number;
+};
+
 function isOutgoingShort(outgoing: TrackGridParams): boolean {
   const beatPeriod = 60 / outgoing.bpmSeed;
   const totalBeatsOut = Math.floor(outgoing.duration / beatPeriod);
@@ -39,8 +44,8 @@ function planSilentLoop(incoming: TrackGridParams, outgoing: TrackGridParams): T
  * negative T0, zero/negative duration, etc.
  */
 export function planSafetyNetCrossfade(
-  _incoming: TrackGridParams,
-  _outgoing: TrackGridParams
+  _incoming: TrackGridInput,
+  _outgoing: TrackGridInput
 ): TransitionPlan {
   return {
     rung: 'RUNG_FOUR_BAR_CROSSFADE',
@@ -50,6 +55,9 @@ export function planSafetyNetCrossfade(
     inBeatIndex: 1,
     outBeatIndex: 1,
     alignToSeconds: 0,
+    tInBeats: 0,
+    tOutBeats: 0,
+    alignToBeat: 0,
     mappedBpm: STATIC_GRID_BPM,
     // 4 bars, not the 16-bar main window (resolveTransitionWindow): this rung is a short fallback fade.
     windowBeats: SAFETY_XFADE_BEATS,
@@ -57,9 +65,36 @@ export function planSafetyNetCrossfade(
 }
 
 export function planTransition(
-  incoming: TrackGridParams,
-  outgoing: TrackGridParams
+  incomingInput: TrackGridInput,
+  outgoingInput: TrackGridInput
 ): TransitionPlan {
+  const incoming: TrackGridParams = {
+    ...incomingInput,
+    T0:
+      incomingInput.T0 ??
+      (incomingInput.T0Beats !== undefined
+        ? (incomingInput.T0Beats * 60) / incomingInput.bpmSeed
+        : Number.NaN),
+    duration:
+      incomingInput.duration ??
+      (incomingInput.durationBeats !== undefined
+        ? (incomingInput.durationBeats * 60) / incomingInput.bpmSeed
+        : Number.NaN),
+  };
+  const outgoing: TrackGridParams = {
+    ...outgoingInput,
+    T0:
+      outgoingInput.T0 ??
+      (outgoingInput.T0Beats !== undefined
+        ? (outgoingInput.T0Beats * 60) / outgoingInput.bpmSeed
+        : Number.NaN),
+    duration:
+      outgoingInput.duration ??
+      (outgoingInput.durationBeats !== undefined
+        ? (outgoingInput.durationBeats * 60) / outgoingInput.bpmSeed
+        : Number.NaN),
+  };
+
   let plan: TransitionPlan;
   try {
     if (isOutgoingShort(outgoing)) {
@@ -92,5 +127,16 @@ export function planTransition(
     return planSafetyNetCrossfade(incoming, outgoing);
   }
 
-  return plan;
+  const tInBeats = (plan.tInSeconds * incoming.bpmSeed) / 60;
+  const tOutBeats = (plan.tOutSeconds * outgoing.bpmSeed) / 60;
+  const alignToBeat = (plan.alignToSeconds * outgoing.bpmSeed) / 60;
+  if (
+    !Number.isFinite(tInBeats) ||
+    !Number.isFinite(tOutBeats) ||
+    !Number.isFinite(alignToBeat)
+  ) {
+    return planSafetyNetCrossfade(incoming, outgoing);
+  }
+
+  return { ...plan, tInBeats, tOutBeats, alignToBeat };
 }

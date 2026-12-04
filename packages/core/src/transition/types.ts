@@ -23,4 +23,19 @@ export interface TransitionPlan {
   windowBeats: number;
   /** For RUNG_SILENT_LOOP: beats of silence padding needed (render-time). */
   paddingBeats?: number;
+  /** Incoming anchor position in beats. */
+  tInBeats?: number;
+  /** Outgoing anchor position in beats. */
+  tOutBeats?: number;
+  /** Alignment position in beats. */
+  alignToBeat?: number;
+}
+
+declare module './anchors.js' {
+  interface TrackGridParams {
+    /** Beat position of the track's first anchor. */
+    T0Beats?: number;
+    /** Track duration in beats. */
+    durationBeats?: number;
+  }
 }
