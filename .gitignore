@@ -1,6 +1,7 @@
 node_modules/
 dist/
 audio/
+!packages/*/src/audio/
 temp/
 Logs/
 Dump/
