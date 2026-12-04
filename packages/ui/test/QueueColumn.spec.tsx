@@ -300,4 +300,50 @@ describe('QueueColumn (P08-T02-S01-M02)', () => {
 
     expect(mockOnReorderQueue).not.toHaveBeenCalled();
   });
+
+  describe('export format selector', () => {
+    const playable = { 'track-a': createTrack({ trackId: 'track-a', url: '/audio/a.mp3' }) };
+    const base = {
+      queueIds: ['track-a'],
+      libraryTracks: playable,
+      onAddToQueue: mockOnAddToQueue,
+      onRemoveFromQueue: mockOnRemoveFromQueue,
+      onReorderQueue: mockOnReorderQueue,
+      onSetStarterTrack: mockOnSetStarterTrack,
+      onExportMix: vi.fn(async () => {}),
+    };
+
+    it('(f) lists WAV and FLAC as selectable and MP3 as disabled with the reason', () => {
+      render(<QueueColumn {...base} onExportFormatChange={vi.fn()} />);
+      const options = Array.from((screen.getByLabelText('Export format') as HTMLSelectElement).options);
+
+      expect(options.map((option) => [option.value, option.disabled])).toEqual([
+        ['wav', false],
+        ['flac', false],
+        ['mp3', true],
+      ]);
+      expect(options[2]!.textContent).toContain('unavailable');
+      expect(options[2]!.title).toMatch(/LGPL/);
+    });
+
+    it('(f) selecting the deferred MP3 format does not change the format', () => {
+      const onExportFormatChange = vi.fn();
+      render(<QueueColumn {...base} onExportFormatChange={onExportFormatChange} />);
+      const select = screen.getByLabelText('Export format');
+
+      fireEvent.change(select, { target: { value: 'mp3' } });
+      expect(onExportFormatChange).not.toHaveBeenCalled();
+
+      fireEvent.change(select, { target: { value: 'flac' } });
+      expect(onExportFormatChange).toHaveBeenCalledWith('flac');
+    });
+
+    it('shows the export stage and locks the selector while exporting', () => {
+      render(<QueueColumn {...base} onExportFormatChange={vi.fn()} isExporting exportStage="rendering" />);
+
+      expect(screen.getByRole('status')).toHaveTextContent('Rendering mix...');
+      expect(screen.getByLabelText('Export format')).toBeDisabled();
+      expect(screen.getByRole('button', { name: /Exporting/ })).toBeDisabled();
+    });
+  });
 });

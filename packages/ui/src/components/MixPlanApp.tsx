@@ -15,7 +15,8 @@ import { fetchTracks, ingestAudioMetadata } from '../api/client';
 import type { AudioMetadataPayload } from '../api/client';
 import { AudioPlayerProvider, useAudioPlayer } from '../audio/AudioPlayerContext';
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
-import { computeStars, getAnalysisConfig } from '@otomix/core';
+import { DEFAULT_EXPORT_FORMAT, computeStars, getAnalysisConfig } from '@otomix/core';
+import type { ExportFormatId } from '@otomix/core';
 import { checkLimitsForLocal } from '../../../adapter/src/ingest/limits';
 import { extractTagsForLocal } from '../../../adapter/src/ingest/tags';
 import { sniffForLocal } from '../../../adapter/src/ingest/sniff';
@@ -148,6 +149,7 @@ function MixPlanAppContent({
   store
 }: MixPlanAppProps): React.ReactElement {
   const audioPlayer = useAudioPlayer();
+  const [exportFormat, setExportFormat] = useState<ExportFormatId>(DEFAULT_EXPORT_FORMAT);
   const [apiTracks, setApiTracks] = useState<readonly LibraryTrack[]>([]);
   const [localTracks, setLocalTracks] = useState<readonly LibraryTrack[]>([]);
   const [apiLoading, setApiLoading] = useState(true);
@@ -501,8 +503,8 @@ function MixPlanAppContent({
     [audioPlayer, queuedTracks]
   );
   const handleExportMix = useCallback(
-    () => audioPlayer.exportMix(queuedTracks),
-    [audioPlayer, queuedTracks]
+    () => audioPlayer.exportMix(queuedTracks, { format: exportFormat }),
+    [audioPlayer, queuedTracks, exportFormat]
   );
 
   return (
@@ -594,6 +596,9 @@ function MixPlanAppContent({
             onStopAudio={audioPlayer.stop}
             onPlayMix={handlePlayMix}
             onExportMix={handleExportMix}
+            exportFormat={exportFormat}
+            onExportFormatChange={setExportFormat}
+            exportStage={audioPlayer.exportStage}
             currentTrackId={audioPlayer.currentTrackId}
             isPlayingMix={audioPlayer.isPlayingMix}
             isExporting={audioPlayer.isExporting}

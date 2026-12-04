@@ -4,9 +4,18 @@
 // and an explicit empty state.
 
 import React, { useState, useCallback } from 'react';
+import { EXPORT_FORMATS } from '@otomix/core';
+import type { ExportFormatId } from '@otomix/core';
 import type { LibraryTrack } from '../state/library';
 import { isPartial } from '../state/library';
-import type { AudioTrackSource } from '../audio/AudioPlayerContext';
+import type { AudioTrackSource, ExportStage } from '../audio/AudioPlayerContext';
+
+const EXPORT_STAGE_LABELS: Record<ExportStage, string> = {
+  loading: 'Loading tracks...',
+  rendering: 'Rendering mix...',
+  encoding: 'Encoding...',
+  saving: 'Saving...',
+};
 
 export interface QueueColumnProps {
   readonly queueIds: readonly string[];
@@ -20,6 +29,10 @@ export interface QueueColumnProps {
   readonly onStopAudio?: () => void;
   readonly onPlayMix?: () => Promise<void>;
   readonly onExportMix?: () => Promise<void>;
+  readonly exportFormat?: ExportFormatId;
+  /** When provided, a format selector is shown next to Export Mix. */
+  readonly onExportFormatChange?: (format: ExportFormatId) => void;
+  readonly exportStage?: ExportStage | null;
   readonly currentTrackId?: string | null;
   readonly isPlayingMix?: boolean;
   readonly isExporting?: boolean;
@@ -182,6 +195,9 @@ export function QueueColumn({
   onStopAudio,
   onPlayMix,
   onExportMix,
+  exportFormat = 'wav',
+  onExportFormatChange,
+  exportStage = null,
   currentTrackId,
   isPlayingMix = false,
   isExporting = false,
@@ -201,6 +217,29 @@ export function QueueColumn({
       >
         {isPlayingMix ? 'Playing Mix…' : 'Play Mix'}
       </button>
+      {onExportFormatChange && (
+        <select
+          className="export-format"
+          aria-label="Export format"
+          value={exportFormat}
+          disabled={isExporting}
+          onChange={(event) => {
+            const chosen = EXPORT_FORMATS.find((format) => format.id === event.target.value);
+            if (chosen?.available) onExportFormatChange(chosen.id);
+          }}
+        >
+          {EXPORT_FORMATS.map((format) => (
+            <option
+              key={format.id}
+              value={format.id}
+              disabled={!format.available}
+              {...(format.unavailableReason ? { title: format.unavailableReason } : {})}
+            >
+              {format.available ? format.label : `${format.label} (unavailable)`}
+            </option>
+          ))}
+        </select>
+      )}
       <button
         className="export-mix"
         type="button"
@@ -211,6 +250,11 @@ export function QueueColumn({
       >
         {isExporting ? 'Exporting…' : 'Export Mix'}
       </button>
+      {isExporting && exportStage && (
+        <span className="export-stage" role="status">
+          {EXPORT_STAGE_LABELS[exportStage]}
+        </span>
+      )}
       <button
         className="stop-audio"
         type="button"
