@@ -36,7 +36,7 @@ export const DEFAULT_ADMIN_TUNING: AdminTuningConfig & { chopPattern: ChopPatter
   enableLiveEffects: true,
   chopGrid: '1/16',
   chopPattern: {
-    enabled: true,
+    enabled: false,
     grid: '1/16',
     windowBeats: 8,
     density: 2,

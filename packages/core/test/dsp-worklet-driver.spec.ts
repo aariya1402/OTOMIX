@@ -16,7 +16,12 @@ const plan: TransitionPlan = {
   windowBeats: 8,
 };
 
-function makeDriver(opts: { messages?: DspMessageSink | null; native?: NativeDspSink | null; now?: number } = {}) {
+function makeDriver(opts: {
+  messages?: DspMessageSink | null;
+  native?: NativeDspSink | null;
+  now?: number;
+  adminConfig?: typeof DEFAULT_ADMIN_TUNING;
+} = {}) {
   const messages = opts.messages === undefined ? { postMessage: vi.fn() } : opts.messages;
   const native = opts.native === undefined ? { automate: vi.fn(), reset: vi.fn() } : opts.native;
   const driver = new WorkletDspDriver({
@@ -24,13 +29,20 @@ function makeDriver(opts: { messages?: DspMessageSink | null; native?: NativeDsp
     clock: { seconds: () => opts.now ?? 2 },
     messages,
     native,
+    adminConfig: opts.adminConfig,
   });
   return { driver, messages, native };
 }
 
 describe('WorkletDspDriver', () => {
   it('posts the compiled schedule in absolute frames to the worklet port', () => {
-    const { driver, messages } = makeDriver({ now: 2 });
+    const { driver, messages } = makeDriver({
+      now: 2,
+      adminConfig: {
+        ...DEFAULT_ADMIN_TUNING,
+        chopPattern: { ...DEFAULT_ADMIN_TUNING.chopPattern, enabled: true },
+      },
+    });
     driver.scheduleTransition(plan, [
       { paramId: 'gain', targetValue: 0, time: 2, curve: 'linear' },
       { paramId: 'chop.mute', targetValue: 0.25, time: 1, curve: 'step' },
@@ -63,12 +75,11 @@ describe('WorkletDspDriver', () => {
     });
   });
 
-  it('schedules the default chop pattern when only native parameters are scheduled', () => {
+  it('does not schedule the chop pattern by default when only native parameters are scheduled', () => {
     const { driver, messages } = makeDriver();
     driver.scheduleTransition(plan, [{ paramId: 'filter.cutoffHz', targetValue: 500, time: 1, curve: 'linear' }]);
     const post = (messages as { postMessage: ReturnType<typeof vi.fn> }).postMessage;
-    const message = post.mock.calls[0]![0] as Extract<DspWorkletMessage, { type: 'schedule' }>;
-    expect(message.schedule.chops).toHaveLength(16);
+    expect(post).not.toHaveBeenCalled();
   });
 
   it('flush() clears the worklet schedule and resets native automation; stop() flushes', () => {

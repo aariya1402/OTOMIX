@@ -275,7 +275,7 @@ describe('compileTransitionSchedule', () => {
     const { schedule } = compileTransitionSchedule(longPlan, [], {
       ...options,
       originFrame: 0,
-      chopPattern: DEFAULT_ADMIN_TUNING.chopPattern,
+      chopPattern: { ...DEFAULT_ADMIN_TUNING.chopPattern, enabled: true },
     });
     expect(schedule.chops).toHaveLength(16);
     expect(schedule.chops.map((window) => window.startFrame / 24000)).toEqual(
@@ -287,7 +287,7 @@ describe('compileTransitionSchedule', () => {
     const { schedule } = compileTransitionSchedule(longPlan, [], {
       ...options,
       originFrame: 0,
-      chopPattern: DEFAULT_ADMIN_TUNING.chopPattern,
+      chopPattern: { ...DEFAULT_ADMIN_TUNING.chopPattern, enabled: true },
       crossfadeBeats: 0,
     });
     const reference = tone(8 * 24000);
@@ -302,7 +302,7 @@ describe('compileTransitionSchedule', () => {
   it('supports 32 mute windows for a 16-beat pattern window', () => {
     const { schedule } = compileTransitionSchedule(longPlan, [], {
       ...options,
-      chopPattern: { ...DEFAULT_ADMIN_TUNING.chopPattern, windowBeats: 16 },
+      chopPattern: { ...DEFAULT_ADMIN_TUNING.chopPattern, enabled: true, windowBeats: 16 },
     });
     expect(schedule.chops).toHaveLength(32);
   });
@@ -311,7 +311,7 @@ describe('compileTransitionSchedule', () => {
     expect(() =>
       compileTransitionSchedule(longPlan, [], {
         ...options,
-        chopPattern: { ...DEFAULT_ADMIN_TUNING.chopPattern, windowBeats: 64 },
+        chopPattern: { ...DEFAULT_ADMIN_TUNING.chopPattern, enabled: true, windowBeats: 64 },
       })
     ).toThrow('CHOP_PATTERN_OVER_CAPACITY: 128');
   });
