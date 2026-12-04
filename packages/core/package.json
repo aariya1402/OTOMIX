@@ -5,6 +5,7 @@
     "description": "core package for OTOMIX platform",
     "main": "dist/index.js",
     "types": "dist/index.d.ts",
+    "type": "module",
     "scripts": {
         "build": "tsc",
         "typecheck": "tsc -p tsconfig.json --noEmit",
