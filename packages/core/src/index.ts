@@ -81,3 +81,7 @@ export * from './ingest/reject.js';
 export * from './ingest/tags.js';
 export * from './chop/shed.js';
 export * from './ingest/metadata-enrichment.js';
+export * from './audio/wav-encoder.js';
+export * from './audio/flac-encoder.js';
+export * from './audio/export-formats.js';
+export * from './audio/mix-layout.js';
