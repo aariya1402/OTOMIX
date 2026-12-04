@@ -346,7 +346,7 @@ Adapter policy tests: `packages/adapter/test/ingest-local-qc.spec.ts`. UI tests 
 4. New DSP identifiers use `atTime`, `startDelay` and `originTime` so that `architecture.compliance` Rule 26 (`*Seconds` identifiers, a KI-A1 baseline file) does not grow. Its 26 violations are all in the pre-existing `core/src/export/` files.
 5. `mock-driver.ts` and `worklet-skeleton.ts` are kept for tests that need determinism. The playback path does not use them.
 6. Worklet loading is via `?worker&url`; the production build emitted a standalone ES module (4,045 B, no `require`). Vite dev-server loading was not verified.
-7. The workers tests and the UI build deep-import `@otomix/core/dist/...`, so run `pnpm --filter @otomix/core build` first.
+7. The workers tests and the UI build deep-import `@otomix/core/dist/...`, so build in this order: `pnpm --filter @otomix/core build && pnpm --filter @otomix/ui build`. Skipping the core build can leave stale declarations and produce TS2339 for `AdminTuningConfig.chopPattern` in the UI.
 8. **`.gitignore` fix:** the `audio/` rule (added to keep media out) also ignored the source directory `packages/ui/src/audio/`, so `AudioPlayerContext.tsx` had never been tracked on this branch while tracked UI code imports it. The ignore file now has `!packages/*/src/audio/`. `AudioPlayerContext.tsx` therefore appears in `aa51fecc` as a whole new file (412 lines), not as a diff. `packages/core/src/audio/normalize.ts` was already tracked.
 9. **Test flake (pre-existing, not Item 7):** `persistence.sync.spec.tsx` waits 1 s (`findByTestId` default) for a badge while real Essentia analysis takes about 0.8 to 1.0 s. It failed 3 tests in one full-suite run under parallel load and passed in isolation and in the next full run. Full fix in `205d9296`: every `persistence.sync` badge and sync-error `findBy*` assertion now waits 5000 ms, not just the first offline-badge wait; after KI-A15, analysis measures about 1.0-1.3 s.
 
@@ -439,20 +439,19 @@ Adapter policy tests: `packages/adapter/test/ingest-local-qc.spec.ts`. UI tests 
 - **Unit decision:** `TrackGridParams.T0` remains in seconds. Preview converts `T0Beats -> T0Seconds` with `beatsToSeconds(T0Beats, bpm)` immediately before `planTransition`. Duration is also passed to core as seconds via the existing API. Internal preview timing stays beats; core's existing mixed `TransitionPlan` unit names remain in scope (KI-A14).
 - **Planner result:** preview calls `planTransition` for complete grid data. Kick-less tracks can choose `RUNG_STATIC_120_GRID`; short tracks can choose `RUNG_SILENT_LOOP`. When the core returns `RUNG_NONE`, or a returned plan conflicts with the 120 BPM preview timeline, preview falls back to the 16-beat safety crossfade and does not claim a concrete lock. KI-A16 chop placement remains deferred.
 
-### KI-A16a — chopGrid semantics mismatch (BLOCKED on design)
+### KI-A16a — chopGrid semantics mismatch (RESOLVED)
 
-- Spec §3.8 lists `chopGrid` as a note value (1/8, 1/16, 1/32).
-- Code interprets `DEFAULT_ADMIN_TUNING.chopGrid = 16` as 1/16 BEAT (= 1/64 note), 4x finer than the spec.
-- Fix scope: change `chopGrid` meaning to "note denominator" across `transition-compile.ts`, `worklet-driver.ts`, `DEFAULT_ADMIN_TUNING`, and any test that asserts the grid. This is a separate task with its own gate. Do not attempt here.
-- Concrete next step: decide if code should convert note -> beat as `beatPerSlice = 4 / chopGrid` (so `chopGrid = 16` -> 0.25 beat), or keep `chopGrid` as subdivision count and rename the constant.
-- Blocked on: owner decision on the conversion convention.
+- `chopGrid` is a note denominator, and `beatPerSlice = 4 / chopGrid`; the default `'1/16'` therefore represents 0.25 beat per slice.
+- Resolved in commit `86a31707`.
+- Verification: `packages/core/test/dsp-transition-schedule.spec.ts`.
 
-### KI-A16b — chop pattern (BLOCKED on design)
+### KI-A16b — chop pattern (RESOLVED)
 
-- Spec does not state which slices mute, how often, or whether chop applies to outgoing only or both (current shared DSP path applies to both; per-track chop needs a graph rewrite).
-- Concrete next step: decide a pattern (e.g. mute every other 1/16 note within the first 8 beats of the 16-beat window, applied to both tracks) and accept the 64-window worklet limit as the constraint.
-- Depends on: KI-A16a.
-- Blocks: M01 (Preview controller) reaching COMPLETE.
+- The config-first `chopPattern` applies to both tracks. It is opt-in (`enabled: false` by default); when enabled, defaults are 16 mute windows in the first 8 beats, on a 1/16 grid at density 2, with `applyTo: 'both'`.
+- Resolved in commits `235f2bd3` and `50ee2909`.
+- Verification: `packages/core/test/dsp-transition-schedule.spec.ts`, `packages/core/test/dsp-worklet-driver.spec.ts`, and `packages/ui/test/AudioPlayerContext.preview.spec.tsx`.
+- The signed-zero assertion correction was a test-harness fix (`-0 === 0`), not a production behavior change.
+- M01 still needs real-browser verification before completion; its status is not changed here.
 
 ### KI-A17 — Safety-net crossfade window was the 16-bar main window (RESOLVED)
 
