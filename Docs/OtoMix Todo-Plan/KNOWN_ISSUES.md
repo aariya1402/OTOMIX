@@ -445,6 +445,14 @@ The mixplan carries no chop grid or slice placement, so M01 generates no `chop.m
 
 `planSafetyNetCrossfade` (`packages/core/src/transition/planner.ts`) set `windowBeats: resolveTransitionWindow()`, which is `defaultWindowBars * 4` = 16 bars = 64 beats (the main transition window, OQ-05). The rung is the 4-bar fallback: `SAFETY_XFADE_BEATS` = 4 bars × 4 = 16 already existed in `constants/grid.ts` and the spec says it is "unchanged, this is the fallback 4-bar crossfade, not the main window". The window was 4x too long (32 s instead of 8 s at 120 BPM). `transition.safety.spec.ts` never asserted `windowBeats`, so it went unnoticed. Fix: commit `ab9f4942` uses `SAFETY_XFADE_BEATS`; the spec now asserts 16 and that it spans 8 s at `mappedBpm`. Other rungs still use the main window. Not caused by seconds-vs-beats in the UI; `planSafetyNetCrossfade` ignores its inputs. `planTransition` still cannot choose a real rung without `T0`/`hasKick` (KI-A15, unchanged and still deferred, as is KI-A16).
 
+### KI-A18 — Transition timing migration to beat-based fields (IN PROGRESS)
+
+**Status:** A18.1 complete; A18.2 (gateway migration) is next.
+
+A18.1 landed in commit `f90fbb4a` and adds optional `tInBeats`, `tOutBeats`, and `alignToBeat` fields to `TransitionPlan`, plus optional `T0Beats` and `durationBeats` to `TrackGridParams` through the type augmentation in `packages/core/src/transition/types.ts`. `packages/core/src/transition/planner.ts` normalizes beat-only inputs for the existing seconds-based anchor calculation and returns both timing forms. The existing required seconds fields and consumers remain unchanged. **`packages/core/src/transition/anchors.ts` was not modified.**
+
+Remaining steps: A18.2 migrates the gateway adapter, A18.3 migrates the UI preview/audio timing, and A18.4 removes the legacy seconds contract after those consumers have moved. The architecture is not yet fully beat-only.
+
 ## Appendix — Session commits
 
 | Commit | Purpose |
