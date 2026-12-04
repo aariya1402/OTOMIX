@@ -150,30 +150,46 @@ An intermittent run reported **1,749 passed / 21 failed / 9 skipped (1,779 total
 
 Reproduce: `pnpm vitest run 2>&1 | Select-String "FAIL "`
 
-### KI-A2 — Deferred: UI browser-side audio analysis
+### KI-A2 — Browser-side audio analysis (RESOLVED)
 
-**Status:** UI WIP in `stash@{1}`. P08 UI tasks marked TODO in `48f4cddd`.
+**Status:** RESOLVED. Real BPM, Camelot key and energy are computed in the browser worker with Essentia.js, and metadata is synced only after analysis succeeds.
 
-**Why deferred:**
-- `packages/workers/src/decode.ts` `decodeAll()` returns PCM + sample rate + SHA-256 only.
-- No BPM, no Camelot key, no energy computed.
+**Resolution commits:**
+- `52e674cb9ee0bab60ecc458390d112dd3cb7893b` — `feat(workers): replace mock engine with real Essentia.js BPM/key/energy`
+- `01364ed5e5f5debfcbeedd805110240809715925` — `feat(ui): sync real metadata after Essentia analysis succeeds`
+
+**Library:** `essentia.js` 0.1.3 (AGPL-3.0). The owner accepted the AGPL-3.0 terms for internal use only.
+
+**Bundle delta (UI build):** 471,373 B (Part A baseline) → 3,029,147 B, **+2,557,774 B (+542.6%)**. The increase is the lazily loaded `essentia-browser` chunk (2,553,945 B, WASM inlined), fetched only on the first analysis. The earlier "~200KB" estimate in the options below was wrong.
+
+**Verification:**
+- `packages/workers/test/analyze.spec.ts` — real flac/wav/mp3 fixtures, determinism, `INVALID_PCM`, silence → `ANALYSIS_FAILED`, synthetic 128 BPM C-major signal, Camelot mapping, WASM cleanup.
+- `packages/adapter/test/engine-isolation.spec.ts` — Node isolated engine returns real values, not 120 / 8 / 4.5.
+- `packages/ui/test/MixPlanApp.api.spec.tsx` — decode + real Essentia analysis, sync only after analysis, separate analysis and sync errors, no audio upload.
+- Built bundle run in a real Edge module worker (Playwright): synthetic 128 BPM C-major signal returned `{bpm: 128.10, camelotKey: "8B", energy: 0.478}`.
+
+**Known limits:**
+- `computeEnergy` is fed 4 of its 9 factors, so analyzed energy tops out around 0.6.
+- Analyzed tracks keep mixability 0, so the library still marks them unselectable.
+
+**Original problem (history):**
+- `packages/workers/src/decode.ts` `decodeAll()` returned PCM + sample rate + SHA-256 only.
 - `packages/gateway/src/routes/audio.ts` (commit `a05ee49a`) requires all 7 fields:
   `filename, duration_ms, size_bytes, title, bpm, camelot_key, energy`.
-- UI cannot satisfy this without a browser-side analysis library.
 
-**Affected P08 tasks (all TODO):**
+**Affected P08 tasks (still TODO, now unblocked by analysis):**
 - P08-T05-S01-M01 (VocalOverlay)
 - P08-T05-S01-M02 (PreKickOverlay)
 - P08-T06-S01-M01 (Preview controller)
 - P08-T06-S01-M02 (Runtime observer)
 - P08-T02-S02-M01 (MixPlanApp — absent from tasks.json and master plan)
 
-**Options:**
-1. Browser lib: `web-audio-beat-detector` + `essentia.js` (~200KB bundle)
-2. Server-side analysis: multipart ingest route (disabled in `a05ee49a`)
-3. Two-step async: upload → job queue → poll
+**Options considered:**
+1. Browser lib: `essentia.js` — chosen.
+2. Server-side analysis: multipart ingest route (disabled in `a05ee49a`) — rejected, violates local-first.
+3. Two-step async: upload → job queue → poll — rejected, violates local-first.
 
-**Recovery:** inspect or apply `stash@{1}` only with owner approval; do not pop it.
+**Recovery:** `stash@{1}` holds the earlier deferred UI WIP; do not pop it without owner approval.
 
 ### KI-A3 — Master plan heading hygiene
 
