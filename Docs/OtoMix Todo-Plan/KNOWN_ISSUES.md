@@ -249,6 +249,32 @@ Do not pop without explicit owner instruction.
 
 **Verification:** `pnpm --filter @otomix/gateway build` exits 0.
 
+### KI-A8 — Analyzed tracks had mixability 0 and were unselectable (selectability RESOLVED; measurement DEFERRED)
+
+**Status:** Selectability **RESOLVED** in `68fd9c52e5d083415a61b49a0d075d57381a8f13`. Real mixability measurement is **DEFERRED**.
+
+**Cause:** `MixPlanApp.tsx` created local tracks with a hardcoded `mixability: 0`, and the analyzed track copied it. `selectSelectableIds` (`packages/ui/src/state/library.ts`) requires `mixability >= 0.4`, so every analyzed track was unselectable. `computeMixability` (`packages/core/src/features/mixability.ts`) needs six factors (`kick_grid_lock`, `drift_absence`, `kick_clarity`, `grid_type_clarity`, `transition_window_present`, `vocal_absence`). Item 4 produces none of them, and the vocal factor (`voice_instrumental`) is stubbed per the Essentia Algorithms Addendum.
+
+**Fix:** Analyzed tracks carry `partialFactors: ['mixability', 'energy']`. A partial mixability is unknown, not zero, so the track stays selectable (wildcards excluded). The library and queue show a "partial" badge instead of `0%`. No value is invented and no mixability is sent to the server.
+
+**Verification:** `packages/ui/test/library.slice.spec.ts` (partial tracks selectable, wildcards excluded) and `packages/ui/test/MixPlanApp.api.spec.tsx` (analyzed row is `selectable`, draggable, shows the partial badge, no `0%`).
+
+**Next step to close fully:** measure the six factors (grid/kick DSP for the five intrinsic factors, `voice_instrumental` for `vocal_absence`), then drop `'mixability'` from `partialFactors` in `MixPlanApp.tsx`. Until then, track ordering in the queue treats unknown mixability as lowest preference.
+
+### KI-A9 — Energy computed from 4 of 9 factors (DEFERRED)
+
+**Status:** DEFERRED. Visibly marked as "partial" in the UI by `68fd9c52e5d083415a61b49a0d075d57381a8f13`.
+
+**Cause:** The analyzer (`packages/workers/src/analyze.ts`) feeds `computeEnergy` with `rms_energy`, `onset_rate`, `danceability` and `dynamic_complexity`. Their weights in `analysis-config.json` sum to 0.10 + 0.15 + 0.25 + 0.10 = **0.60**, so energy can never exceed 0.6 and star ratings top out at 4.
+
+**Missing inputs:** `spectral_centroid`, `beats_loudness_band_ratio`, `kick_strength`, `spectral_density`, `loudness_range` (weights total 0.40).
+
+**Why deferred:** Completing the 9-input path needs analyzer changes (item 4 is closed) and one owner decision: the Addendum maps `SpectralCentroidTime`, `EnergyBandRatio` (`kick_strength`) and `LoudnessEBUR128`, but defines no algorithm for `spectral_density`. Whether `LoudnessEBUR128` and `BeatsLoudness` exist in the essentia.js 0.1.3 WASM build is unverified.
+
+**Contract deviation:** Local analysis uses a 4-factor energy until closed (see the deviation note in `Docs/FEATURES/OTOMIX_Essentia_Algorithms_Addendum.md`). Rows synced through `POST /api/v1/ingest-metadata` store this 4-factor energy; there is no schema field to flag it, and the schema is out of scope.
+
+**Next step:** (1) owner defines `spectral_density`; (2) extend `analyzePcm` with framewise `SpectralCentroidTime`, `EnergyBandRatio`, `BeatsLoudness` and `LoudnessEBUR128`, after confirming they exist in the build; (3) drop `'energy'` from `partialFactors` in `MixPlanApp.tsx`; (4) add a fixture test asserting energy can exceed 0.6.
+
 ## Appendix — Session commits
 
 | Commit | Purpose |

@@ -11,6 +11,8 @@ Based on the Excel document's recommendations:
 - **Spectral & Loudness:** `SpectralCentroidTime`, `EnergyBandRatio` (for `kick_strength`), `LoudnessEBUR128`, and `DynamicComplexity` are mapped to the `Energy` vector.
 - **Vocal Map:** `voice_instrumental` (TensorFlow) is mapped to `VocalMap`. (Currently stubbed; deferred to later phases).
 
+> **Deviation (2026-12-04, KI-A9):** The browser analyzer currently feeds the Energy formula with 4 of its 9 factors (`rms_energy`, `onset_rate`, `danceability`, `dynamic_complexity`), so the score is capped at 0.60 and the UI marks it "partial". `spectral_density` has no algorithm defined in this addendum; the owner must define it before the 9-factor path can be completed.
+
 ## 2. To be Added in Phase P07 (Ingestion & Quality Control)
 - **Silence Trimming:** Use `StartStopSilence` and `EffectiveDuration` to trim silence before locking the `Grid`. This ensures `Beat #0` aligns with the first real transient.
 - **File QC (Hostile Files):** Implement `ClickDetector`, `SaturationDetector`, `DiscontinuityDetector`, and `TruePeakDetector` in the local ingestion pipeline. If a file fails these checks, it should be flagged or rejected with `INVALID_ARGUMENT`.
