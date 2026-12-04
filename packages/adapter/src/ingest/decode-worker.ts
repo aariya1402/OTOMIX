@@ -1,4 +1,4 @@
-// OTOMIX §5.2 · Mother §1 · GAP-014
+﻿// OTOMIX Â§5.2 Â· Mother Â§1 Â· GAP-014
 export type DecodeFormat = 'mp3' | 'wav' | 'flac' | 'unknown';
 export interface DecodeValue {
   pcm: Float32Array;
@@ -42,6 +42,13 @@ export type FileQcResult =
 const ANALYSIS_TIMEOUT_MS = 120_000;
 const QC_TIMEOUT_MS = 120_000;
 
+function logWorkerEvent(type: string, data: unknown): void {
+  // Post message to main thread for logging
+  if (typeof self !== 'undefined' && self.postMessage) {
+    self.postMessage({ type: 'log', level: 'info', message: '[WORKER] ' + type, data });
+  }
+}
+
 export function runQcWorkerLocal(
   pcm: Float32Array,
   sampleRate: number,
@@ -63,15 +70,19 @@ export function runQcWorkerLocal(
     };
     const timer = window.setTimeout(
       () =>
-        finish({ ok: false, error: { code: 'TIMEOUT', message: `File QC exceeded ${timeoutMs} ms` } }),
+        finish({ ok: false, error: { code: 'TIMEOUT', message: 'File QC exceeded ' + timeoutMs + ' ms' } }),
       timeoutMs
     );
-    w.onmessage = (ev: MessageEvent) => finish(ev.data as FileQcResult);
+    w.onmessage = (ev: MessageEvent) => {
+      logWorkerEvent('QC_RECV', ev.data);
+      finish(ev.data as FileQcResult);
+    };
     w.onerror = (ev) =>
       finish({ ok: false, error: { code: 'QC_FAILED', message: String(ev.message) } });
     // Copy so the decoded PCM stays usable on the main thread after the transfer.
     const copy = new Float32Array(pcm.length);
     copy.set(pcm);
+    logWorkerEvent('QC_SEND', { pcmLength: copy.length, sampleRate });
     w.postMessage({ type: 'qc', pcm: copy, sampleRate }, [copy.buffer]);
   });
 }
@@ -99,16 +110,20 @@ export function runAnalysisWorkerLocal(
       () =>
         finish({
           ok: false,
-          error: { code: 'TIMEOUT', message: `Analysis exceeded ${timeoutMs} ms` },
+          error: { code: 'TIMEOUT', message: 'Analysis exceeded ' + timeoutMs + ' ms' },
         }),
       timeoutMs
     );
-    w.onmessage = (ev: MessageEvent) => finish(ev.data as AnalysisResult);
+    w.onmessage = (ev: MessageEvent) => {
+      logWorkerEvent('ANALYSIS_RECV', ev.data);
+      finish(ev.data as AnalysisResult);
+    };
     w.onerror = (ev) =>
       finish({ ok: false, error: { code: 'ANALYSIS_FAILED', message: String(ev.message) } });
     // Copy so the decoded PCM stays usable on the main thread after the transfer.
     const copy = new Float32Array(pcm.length);
     copy.set(pcm);
+    logWorkerEvent('ANALYSIS_SEND', { pcmLength: copy.length, sampleRate });
     w.postMessage({ type: 'analyze', pcm: copy, sampleRate }, [copy.buffer]);
   });
 }
@@ -127,6 +142,7 @@ export function runDecodeWorkerLocal(
       return;
     }
     w.onmessage = (ev: MessageEvent) => {
+      logWorkerEvent('DECODE_RECV', ev.data);
       w.terminate();
       resolve(ev.data as DecodeResult);
     };
@@ -136,6 +152,7 @@ export function runDecodeWorkerLocal(
     };
     const copy = new Uint8Array(bytes.length);
     copy.set(bytes);
+    logWorkerEvent('DECODE_SEND', { byteLength: copy.length, format });
     w.postMessage({ bytes: copy, format }, [copy.buffer]);
   });
 }

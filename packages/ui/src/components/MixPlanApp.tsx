@@ -25,6 +25,7 @@ import { extractTagsForLocal } from '../../../adapter/src/ingest/tags';
 import { sniffForLocal } from '../../../adapter/src/ingest/sniff';
 import { ingestLocal, LocalIngestError } from '../../../adapter/src/ingest/ingest-local';
 import { runAnalysisWorkerLocal, runDecodeWorkerLocal, runQcWorkerLocal } from '../../../adapter/src/ingest/decode-worker';
+import { logger, autoMountLogButton } from '../utils/logger';
 import type { AnalysisFeatures, DecodeFormat } from '../../../adapter/src/ingest/decode-worker';
 import decodeWorkerUrl from '../../../workers/src/browser.ts?worker&url';
 import { usePersistentLibrary } from '../storage/usePersistentLibrary';
@@ -159,6 +160,12 @@ function isPublishableAnalysis(features: AnalysisFeatures): boolean {
 export function MixPlanApp({
   ...props
 }: MixPlanAppProps): React.ReactElement {
+  // Initialize logger and mount download button
+  useEffect(() => {
+    logger.init();
+    autoMountLogButton();
+  }, []);
+
   return (
     <AudioPlayerProvider>
       <MixPlanAppContent {...props} />
@@ -410,14 +417,23 @@ function MixPlanAppContent({
       let qcFlags: { qcIssueCodes: string[] } | undefined;
       let analysisInput: { pcm: Float32Array; sampleRate: number; durationMs: number };
       try {
+        logger.info('[UPLOAD] Starting upload for file', { filename: file.name, size: file.size, type: file.type });
         localUrl = URL.createObjectURL(file);
         const durationSeconds = await getAudioDuration(localUrl);
+        logger.info('[UPLOAD] Audio duration', { durationSeconds });
         const bytes = new Uint8Array(await file.arrayBuffer());
+        logger.info('[UPLOAD] File read into bytes', { byteLength: bytes.length });
         const result = await ingestLocal(
           { bytes, filename: file.name, durationSeconds },
           {
-            sniff: (audioBytes, filename) => sniffForLocal(audioBytes, filename),
+            sniff: (audioBytes, filename) => {
+              logger.info('[SNIFF] Sniffing audio format', { filename });
+              const sniffed = sniffForLocal(audioBytes, filename);
+              logger.info('[SNIFF] Format detected', { format: sniffed.format });
+              return sniffed;
+            },
             checkLimits: ({ durationSeconds: declaredDuration }) => {
+              logger.info('[LIMITS] Checking limits', { durationSeconds: declaredDuration });
               const limits = checkLimitsForLocal(file, declaredDuration ?? 0);
               if (!limits.ok) {
                 if (limits.reason === 'SIZE' && limits.limit !== undefined) {
@@ -434,29 +450,38 @@ function MixPlanAppContent({
                 }
                 throw new Error('Local audio limit check returned incomplete failure details');
               }
+              logger.info('[LIMITS] Limits check passed');
             },
             decode: async (audioBytes, format) => {
+              logger.info('[DECODE] Starting decode', { format, byteLength: audioBytes.length });
               const decoded = await runDecodeWorkerLocal(
                 audioBytes,
                 getDecodeFormat(format),
                 decodeWorkerUrl
               );
               if (!decoded.ok) {
+                logger.error('[DECODE] Decode failed', { error: decoded.error, message: decoded.message });
                 throw new LocalIngestError(decoded.error, decoded.message);
               }
+              logger.info('[DECODE] Decode successful', { sampleRate: decoded.value.sampleRate, pcmLength: decoded.value.pcm.length, sha256: decoded.value.sha256 });
               return { ok: true, value: decoded.value };
             },
             // QC runs before the track exists: a reject (DISCONTINUITY_DETECTED, TRUE_PEAK_EXCEEDED
             // above +1 dBTP) surfaces as INVALID_ARGUMENT from ingestLocal and nothing is added.
             qc: async (pcm, sampleRate) => {
+              logger.info('[QC] Starting QC', { pcmLength: pcm.length, sampleRate });
               const report = await runQcWorkerLocal(pcm, sampleRate, decodeWorkerUrl);
               if (!report.ok) {
+                logger.error('[QC] QC failed', { error: report.error });
                 throw new LocalIngestError('QC_FAILED', report.error.message);
               }
+              logger.info('[QC] QC passed', { issues: report.value.issues.length });
               return report.value;
             },
             extractTags: (audioBytes, format) => {
+              logger.info('[TAGS] Extracting tags', { format });
               const tags = extractTagsForLocal(audioBytes, getDecodeFormat(format));
+              logger.info('[TAGS] Tags extracted', { displayMetadata: tags.displayMetadata });
               return { displayMetadata: Object.fromEntries(Object.entries(tags.displayMetadata)) };
             },
           }
@@ -487,26 +512,31 @@ function MixPlanAppContent({
         };
         localUrls.current.add(localUrl);
         setLocalTracks((current) => [...current, localTrack]);
+        logger.info('[UPLOAD] Local track added to UI', { trackId: localTrack.trackId, title: localTrack.title });
       } catch (error: unknown) {
         if (localUrl) URL.revokeObjectURL(localUrl);
-        setLocalIngestError(getLocalIngestErrorMessage(error));
+        const errorMsg = getLocalIngestErrorMessage(error);
+        logger.error('[UPLOAD] Ingest failed', { error: errorMsg });
+        setLocalIngestError(errorMsg);
         continue;
       }
 
       // The local track is already playable; analysis and sync failures never remove it.
+      logger.info('[ANALYSIS] Starting analysis', { trackId: localTrack.trackId });
       const analysis = await runAnalysisWorkerLocal(
         analysisInput.pcm,
         analysisInput.sampleRate,
         decodeWorkerUrl
       );
       if (!analysis.ok || !isPublishableAnalysis(analysis.value)) {
-        setAnalysisError(
-          analysis.ok
-            ? `${file.name}: analysis returned values outside the metadata contract`
-            : `${file.name}: ${analysis.error.code}: ${analysis.error.message}`
-        );
+        const errorMsg = analysis.ok
+          ? `${file.name}: analysis returned values outside the metadata contract`
+          : `${file.name}: ${analysis.error.code}: ${analysis.error.message}`;
+        logger.error('[ANALYSIS] Analysis failed', { error: errorMsg, ok: analysis.ok });
+        setAnalysisError(errorMsg);
         continue;
       }
+      logger.info('[ANALYSIS] Analysis successful', { trackId: localTrack.trackId, bpm: analysis.value.bpm, key: analysis.value.camelotKey, energy: analysis.value.energy });
 
       const { bpm, camelotKey, energy, T0Beats, hasKick } = analysis.value;
       const analyzedTrack: LibraryTrack = {
@@ -523,6 +553,7 @@ function MixPlanAppContent({
       setLocalTracks((current) =>
         current.map((track) => (track.trackId === analyzedTrack.trackId ? analyzedTrack : track))
       );
+      logger.info('[UPLOAD] Track updated with analysis', { trackId: analyzedTrack.trackId, bpm, camelotKey, energyStars: analyzedTrack.energyStars });
 
       const payload: AudioMetadataPayload = {
         filename: file.name,
@@ -539,6 +570,7 @@ function MixPlanAppContent({
 
       // IndexedDB is the source of truth: the track is saved and queued before any gateway sync.
       // A failed sync leaves it queued (badge) and never removes the track.
+      logger.info('[PERSIST] Persisting analyzed track', { trackId: analyzedTrack.trackId });
       const persisted = await persistAnalyzed({
         track: analyzedTrack,
         fileName: file.name,
@@ -547,13 +579,20 @@ function MixPlanAppContent({
         handle: handles?.[fileIndex],
         payload,
       });
-      if (persisted) continue;
+      if (persisted) {
+        logger.info('[PERSIST] Track persisted to IndexedDB', { trackId: analyzedTrack.trackId });
+        continue;
+      }
 
       // No usable local store: sync directly, as before persistence existed.
+      logger.info('[SYNC] Syncing metadata to gateway', { trackId: analyzedTrack.trackId });
       try {
         await ingestAudioMetadata(payload);
+        logger.info('[SYNC] Metadata synced successfully', { trackId: analyzedTrack.trackId });
       } catch (error: unknown) {
-        setSyncError(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
+        const errorMsg = `${file.name}: ${error instanceof Error ? error.message : String(error)}`;
+        logger.error('[SYNC] Metadata sync failed', { error: errorMsg });
+        setSyncError(errorMsg);
       }
     }
   }, [persistAnalyzed]);
