@@ -1,8 +1,19 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import type { AudioParamAutomation, TransitionPlan } from '@otomix/core';
+import {
+  DEFAULT_EXPORT_FORMAT,
+  ExportFormatUnavailableError,
+  exportFileName,
+  getExportFormat,
+} from '@otomix/core';
+import type { AudioParamAutomation, ExportFormatId, TransitionPlan } from '@otomix/core';
 import { fetchAudioBlob } from '../api/client';
 import { createDspChain } from './dsp-chain';
 import type { DspChain } from './dsp-chain';
+import { exportMixToBytes } from './offline-export';
+import type { ExportStage, MixTransition } from './offline-export';
+import { openSaveTarget } from './save-target';
+
+export type { ExportStage, MixTransition } from './offline-export';
 
 export interface AudioTrackSource {
   readonly trackId: string;
@@ -18,16 +29,25 @@ export interface ScheduleTransitionRequest {
   readonly startDelay?: number;
 }
 
+export interface ExportMixRequest {
+  readonly format?: ExportFormatId;
+  /** Compiled transitions to render into the file, offset from the start of the mix. */
+  readonly transitions?: readonly MixTransition[];
+}
+
 interface AudioPlayerValue {
   readonly currentTrackId: string | null;
   readonly isPlayingMix: boolean;
   readonly isExporting: boolean;
+  /** Current phase of a running export (null when idle or while the save dialog is open). */
+  readonly exportStage: ExportStage | null;
   readonly error: string | null;
   /** True when the AudioWorklet DSP is unavailable (chop windows are skipped, gain/EQ/filter still apply). */
   readonly isDspDegraded: boolean;
   readonly playTrack: (track: AudioTrackSource) => Promise<void>;
   readonly playMix: (tracks: readonly AudioTrackSource[]) => Promise<void>;
-  readonly exportMix: (tracks: readonly AudioTrackSource[]) => Promise<void>;
+  /** Renders the queue offline, encodes it and saves it to disk. Call directly from a click handler. */
+  readonly exportMix: (tracks: readonly AudioTrackSource[], request?: ExportMixRequest) => Promise<void>;
   readonly stop: () => void;
   /** Applies a compiled transition (DspPort.scheduleTransition) to the live playback chain. */
   readonly scheduleTransition: (request: ScheduleTransitionRequest) => void;
@@ -36,7 +56,6 @@ interface AudioPlayerValue {
 interface AudioEngine {
   readonly context: AudioContext;
   readonly masterGain: GainNode;
-  readonly recordingDestination: MediaStreamAudioDestinationNode;
   readonly dsp: DspChain;
 }
 
@@ -59,6 +78,17 @@ const CROSSFADE_SECONDS = 4;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : 'Audio playback failed';
+}
+
+async function loadTrackBytes(track: AudioTrackSource, signal: AbortSignal): Promise<ArrayBuffer> {
+  if (track.localUrl?.startsWith('blob:')) {
+    const response = await fetch(track.localUrl, { signal });
+    if (!response.ok) throw new Error(`${track.title} could not be read from local storage`);
+    return response.arrayBuffer();
+  }
+  if (!track.url) throw new Error(`${track.title} has no local audio file`);
+  const blob = await fetchAudioBlob(track.url, signal);
+  return blob.arrayBuffer();
 }
 
 function waitForMetadata(audio: HTMLAudioElement, signal: AbortSignal): Promise<void> {
@@ -138,9 +168,11 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
   const enginePromiseRef = useRef<Promise<AudioEngine> | null>(null);
   const unmountedRef = useRef(false);
   const sessionRef = useRef<AudioSession | null>(null);
+  const exportRef = useRef<AbortController | null>(null);
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
   const [isPlayingMix, setIsPlayingMix] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [exportStage, setExportStage] = useState<ExportStage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isDspDegraded, setIsDspDegraded] = useState(false);
 
@@ -152,13 +184,11 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     }
     const context = new window.AudioContext();
     const masterGain = context.createGain();
-    const recordingDestination = context.createMediaStreamDestination();
     masterGain.connect(context.destination);
-    masterGain.connect(recordingDestination);
     const pending = createDspChain(context, masterGain, {
       onWorkletError: (message) => setError(`DSP worklet rejected a schedule: ${message}`),
     }).then((dsp) => {
-      const engine: AudioEngine = { context, masterGain, recordingDestination, dsp };
+      const engine: AudioEngine = { context, masterGain, dsp };
       if (unmountedRef.current) {
         dsp.dispose();
         void context.close().catch(() => undefined);
@@ -232,10 +262,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     setCurrentTrackId(prepared.track.trackId);
   }, []);
 
-  const runPlayback = useCallback(async (
-    tracks: readonly AudioTrackSource[],
-    exportToFile: boolean
-  ): Promise<void> => {
+  const runPlayback = useCallback(async (tracks: readonly AudioTrackSource[]): Promise<void> => {
     setError(null);
     if (tracks.length === 0) {
       setError('Add audio tracks to the Queue before playing a mix');
@@ -252,33 +279,10 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     };
     sessionRef.current = session;
     setIsPlayingMix(tracks.length > 1);
-    setIsExporting(exportToFile);
-
-    let recorder: MediaRecorder | null = null;
-    let recorderStopped: Promise<void> | null = null;
-    const recordedChunks: Blob[] = [];
 
     try {
       const engine = await getEngine();
       await engine.context.resume();
-      if (exportToFile) {
-        if (typeof window.MediaRecorder !== 'function') {
-          throw new Error('This browser does not support audio recording');
-        }
-        const mimeType = 'audio/webm';
-        if (!window.MediaRecorder.isTypeSupported(mimeType)) {
-          throw new Error('This browser does not support WebM audio export');
-        }
-        recorder = new window.MediaRecorder(engine.recordingDestination.stream, { mimeType });
-        recorder.addEventListener('dataavailable', (event: BlobEvent) => {
-          if (event.data.size > 0) recordedChunks.push(event.data);
-        });
-        recorderStopped = new Promise<void>((resolve, reject) => {
-          recorder?.addEventListener('stop', () => resolve(), { once: true });
-          recorder?.addEventListener('error', () => reject(new Error('Audio export recording failed')), { once: true });
-        });
-        recorder.start();
-      }
 
       let current = await prepareAudio(tracks[0]!, session, engine, 1);
       await playPrepared(current);
@@ -307,55 +311,84 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
       }
 
       await currentEnded;
-      if (recorder) {
-        recorder.stop();
-        await recorderStopped;
-        const recording = new Blob(recordedChunks, { type: recorder.mimeType || 'audio/webm' });
-        if (recording.size === 0) throw new Error('Audio export produced an empty recording');
-        const downloadUrl = URL.createObjectURL(recording);
-        const link = document.createElement('a');
-        link.href = downloadUrl;
-        link.download = 'otomix-mix.webm';
-        link.click();
-        window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 0);
-      }
     } catch (playbackError) {
       if (!session.controller.signal.aborted) setError(messageOf(playbackError));
-      if (recorder?.state === 'recording') recorder.stop();
-      if (recorderStopped && recorder?.state === 'inactive') {
-        await recorderStopped.catch(() => undefined);
-      }
     } finally {
       disposeSession(session);
       if (sessionRef.current === session) {
         sessionRef.current = null;
         setCurrentTrackId(null);
         setIsPlayingMix(false);
-        setIsExporting(false);
       }
     }
   }, [disposeSession, getEngine, playPrepared, prepareAudio]);
 
-  const playTrack = useCallback(
-    (track: AudioTrackSource) => runPlayback([track], false),
-    [runPlayback]
-  );
-  const playMix = useCallback(
-    (tracks: readonly AudioTrackSource[]) => runPlayback(tracks, false),
-    [runPlayback]
-  );
+  const playTrack = useCallback((track: AudioTrackSource) => runPlayback([track]), [runPlayback]);
+  const playMix = useCallback((tracks: readonly AudioTrackSource[]) => runPlayback(tracks), [runPlayback]);
+
   const exportMix = useCallback(
-    (tracks: readonly AudioTrackSource[]) => runPlayback(tracks, true),
-    [runPlayback]
+    async (tracks: readonly AudioTrackSource[], request: ExportMixRequest = {}): Promise<void> => {
+      setError(null);
+      if (exportRef.current) {
+        setError('An export is already running');
+        return;
+      }
+      const formatId = request.format ?? DEFAULT_EXPORT_FORMAT;
+      const format = getExportFormat(formatId);
+      if (!format.available) {
+        setError(new ExportFormatUnavailableError(format).message);
+        return;
+      }
+      if (tracks.length === 0) {
+        setError('Add audio tracks to the Queue before exporting a mix');
+        return;
+      }
+
+      const controller = new AbortController();
+      exportRef.current = controller;
+      setIsExporting(true);
+      try {
+        // First await on purpose: the save dialog needs the click's user activation, a render outlives it.
+        const target = await openSaveTarget(format, exportFileName(formatId));
+        if (!target) return;
+
+        setExportStage('loading');
+        const sources: ArrayBuffer[] = [];
+        for (const track of tracks) sources.push(await loadTrackBytes(track, controller.signal));
+
+        const exported = await exportMixToBytes({
+          sources,
+          format: formatId,
+          ...(request.transitions ? { transitions: request.transitions } : {}),
+          signal: controller.signal,
+          onStage: setExportStage,
+        });
+        if (controller.signal.aborted) return;
+
+        setExportStage('saving');
+        await target.write(exported.bytes);
+        if (exported.dspDegraded && request.transitions?.length) {
+          setError('Exported without chop windows: AudioWorklet DSP is unavailable in this browser');
+        }
+      } catch (exportError) {
+        if (!controller.signal.aborted) setError(messageOf(exportError));
+      } finally {
+        if (exportRef.current === controller) exportRef.current = null;
+        setIsExporting(false);
+        setExportStage(null);
+      }
+    },
+    []
   );
+
   const stop = useCallback(() => {
     if (sessionRef.current) {
       disposeSession(sessionRef.current);
       sessionRef.current = null;
     }
+    exportRef.current?.abort();
     setCurrentTrackId(null);
     setIsPlayingMix(false);
-    setIsExporting(false);
   }, [disposeSession]);
 
   const scheduleTransition = useCallback((request: ScheduleTransitionRequest) => {
@@ -376,6 +409,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
+      exportRef.current?.abort();
       if (sessionRef.current) disposeSession(sessionRef.current);
       const engine = engineRef.current;
       if (engine) {
@@ -393,6 +427,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     currentTrackId,
     isPlayingMix,
     isExporting,
+    exportStage,
     error,
     isDspDegraded,
     playTrack,

@@ -1,0 +1,212 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { encodeWav } from '@otomix/core';
+import type { TransitionPlan } from '@otomix/core';
+import { exportMixToBytes, renderMixOffline } from '../src/audio/offline-export';
+import {
+  StubWorkletNode,
+  decodeWavForTest,
+  installOfflineStub,
+  removeOfflineStub,
+  rms,
+} from './helpers/offline-audio-stub';
+
+const RATE = 44100;
+
+const plan: TransitionPlan = {
+  rung: 'RUNG_FOUR_BAR_CROSSFADE',
+  reason: 'test',
+  tInSeconds: 0,
+  tOutSeconds: 8,
+  inBeatIndex: 0,
+  outBeatIndex: 16,
+  alignToSeconds: 0,
+  mappedBpm: 120,
+  windowBeats: 8,
+};
+
+function tone(seconds: number, freq: number, amp = 0.5): Float32Array {
+  const frames = Math.round(seconds * RATE);
+  const out = new Float32Array(frames);
+  for (let i = 0; i < frames; i++) out[i] = amp * Math.sin((2 * Math.PI * freq * i) / RATE);
+  return out;
+}
+
+/** A fresh encoded file each call, because decoding consumes the buffer. */
+function wavFile(samples: Float32Array): ArrayBuffer {
+  const wav = encodeWav([samples], RATE);
+  return wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength) as ArrayBuffer;
+}
+
+function maxDifference(a: Float32Array, b: Float32Array, from = 0, to = Math.min(a.length, b.length)): number {
+  let max = 0;
+  for (let i = from; i < to; i++) max = Math.max(max, Math.abs(a[i]! - b[i]!));
+  return max;
+}
+
+let createContext: ReturnType<typeof installOfflineStub>;
+
+beforeEach(() => {
+  createContext = installOfflineStub();
+});
+
+afterEach(() => {
+  removeOfflineStub();
+});
+
+describe('renderMixOffline', () => {
+  it('(d) an identity schedule leaves the signal unchanged (no accidental gain)', async () => {
+    const dry = decodeWavForTest(wavFile(tone(1, 440))).channels[0]!;
+    const rendered = await renderMixOffline({ sources: [wavFile(tone(1, 440))], createContext });
+
+    expect(rendered.channels).toHaveLength(2);
+    expect(rendered.channels[0]!.length).toBe(RATE);
+    expect(rendered.dspDegraded).toBe(false);
+    expect(maxDifference(rendered.channels[0]!, dry)).toBeLessThan(1e-5);
+    expect(maxDifference(rendered.channels[1]!, dry)).toBeLessThan(1e-5);
+    expect(StubWorkletNode.instances).toHaveLength(1);
+  });
+
+  it('(c) a chop window from DspPort.scheduleTransition silences exactly that range and nothing else', async () => {
+    const source = tone(2, 440);
+    const dry = (await renderMixOffline({ sources: [wavFile(source)], createContext })).channels[0]!;
+    const chopped = await renderMixOffline({
+      sources: [wavFile(source)],
+      createContext,
+      settleDelayMs: 0,
+      transitions: [{ plan, automations: [{ paramId: 'chop.mute', targetValue: 0.25, time: 1, curve: 'step' }] }],
+    });
+
+    const message = StubWorkletNode.instances.at(-1)!.received[0] as {
+      type: string;
+      schedule: { chops: { startFrame: number; endFrame: number }[] };
+    };
+    expect(message.type).toBe('schedule');
+    const { startFrame, endFrame } = message.schedule.chops[0]!;
+    expect(startFrame).toBe(22050);
+    expect(endFrame - startFrame).toBeGreaterThanOrEqual(5512);
+    expect(endFrame - startFrame).toBeLessThanOrEqual(5513);
+
+    const wet = chopped.channels[0]!;
+    const ramp = 400;
+    expect(rms(dry, startFrame + ramp, endFrame - ramp)).toBeGreaterThan(0.3);
+    expect(rms(wet, startFrame + ramp, endFrame - ramp)).toBe(0);
+    expect(maxDifference(wet, dry, 0, startFrame - 1)).toBeLessThan(1e-5);
+    expect(maxDifference(wet, dry, endFrame + 1, dry.length)).toBeLessThan(1e-5);
+  });
+
+  it('applies native filter automation through the same graph as playback', async () => {
+    const source = tone(1, 4000);
+    const rendered = await renderMixOffline({
+      sources: [wavFile(source)],
+      createContext,
+      settleDelayMs: 0,
+      transitions: [{ plan, automations: [{ paramId: 'filter.cutoffHz', targetValue: 200, time: 0, curve: 'step' }] }],
+    });
+    const wet = rendered.channels[0]!;
+    expect(rms(wet, 20000, 40000)).toBeLessThan(rms(source, 20000, 40000) / 10);
+  });
+
+  it('crossfades queued tracks with the live player timeline (fade = min(4 s, both lengths))', async () => {
+    const a = tone(5, 440);
+    const b = tone(5, 880);
+    const rendered = await renderMixOffline({ sources: [wavFile(a), wavFile(b)], createContext });
+    const left = rendered.channels[0]!;
+    const dryA = decodeWavForTest(wavFile(a)).channels[0]!;
+    const dryB = decodeWavForTest(wavFile(b)).channels[0]!;
+
+    expect(rendered.duration).toBeCloseTo(6, 9);
+    expect(left.length).toBe(6 * RATE);
+    expect(maxDifference(left, dryA, 0, RATE - 10)).toBeLessThan(1e-5);
+    const bStart = RATE;
+    const tailFrom = 5 * RATE + 1000;
+    for (let i = tailFrom; i < left.length - 1; i += 997) {
+      expect(Math.abs(left[i]! - dryB[i - bStart]!)).toBeLessThan(1e-5);
+    }
+    const mid = 3 * RATE;
+    expect(Math.abs(left[mid]! - 0.5 * (dryA[mid]! + dryB[mid - bStart]!))).toBeLessThan(1e-4);
+  });
+
+  it('(f) keeps rendering and reports degraded DSP when AudioWorklet is unavailable', async () => {
+    removeOfflineStub();
+    const noWorklet = installOfflineStub({ withWorklet: false });
+    delete (globalThis as Record<string, unknown>).AudioWorkletNode;
+    const source = tone(2, 440);
+    const rendered = await renderMixOffline({
+      sources: [wavFile(source)],
+      createContext: noWorklet,
+      settleDelayMs: 0,
+      transitions: [{ plan, automations: [{ paramId: 'chop.mute', targetValue: 0.25, time: 1, curve: 'step' }] }],
+    });
+    const dry = decodeWavForTest(wavFile(source)).channels[0]!;
+    expect(rendered.dspDegraded).toBe(true);
+    expect(maxDifference(rendered.channels[0]!, dry)).toBeLessThan(1e-5);
+  });
+
+  it('fails clearly for no tracks, undecodable tracks, and a cancelled export', async () => {
+    await expect(renderMixOffline({ sources: [], createContext })).rejects.toThrow(RangeError);
+    await expect(renderMixOffline({ sources: [new ArrayBuffer(64)], createContext })).rejects.toThrow(
+      /Track 1 could not be decoded/
+    );
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      renderMixOffline({ sources: [wavFile(tone(1, 440))], createContext, signal: controller.signal })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('exportMixToBytes', () => {
+  it('(a) WAV: RIFF header is correct and PCM matches the offline render', async () => {
+    const source = tone(1, 440);
+    const exported = await exportMixToBytes({ sources: [wavFile(source)], createContext, format: 'wav' });
+    const rendered = await renderMixOffline({ sources: [wavFile(source)], createContext });
+
+    const view = new DataView(exported.bytes.buffer, exported.bytes.byteOffset, exported.bytes.byteLength);
+    expect(String.fromCharCode(...exported.bytes.subarray(0, 4))).toBe('RIFF');
+    expect(String.fromCharCode(...exported.bytes.subarray(8, 12))).toBe('WAVE');
+    expect(view.getUint16(22, true)).toBe(2);
+    expect(view.getUint32(24, true)).toBe(RATE);
+    expect(view.getUint32(40, true)).toBe(RATE * 4);
+
+    const decoded = decodeWavForTest(exported.bytes.buffer.slice(exported.bytes.byteOffset) as ArrayBuffer);
+    expect(decoded.channels).toHaveLength(2);
+    for (let channel = 0; channel < 2; channel++) {
+      expect(maxDifference(decoded.channels[channel]!, rendered.channels[channel]!)).toBeLessThanOrEqual(2 / 32768);
+    }
+  });
+
+  it('(c) the exported file contains silence in the chop window and audio around it', async () => {
+    const exported = await exportMixToBytes({
+      sources: [wavFile(tone(2, 440))],
+      createContext,
+      format: 'wav',
+      settleDelayMs: 0,
+      transitions: [{ plan, automations: [{ paramId: 'chop.mute', targetValue: 0.25, time: 1, curve: 'step' }] }],
+    });
+    const left = decodeWavForTest(exported.bytes.buffer.slice(exported.bytes.byteOffset) as ArrayBuffer).channels[0]!;
+    const before = rms(left, 0, 22000);
+    const inside = rms(left, 22050 + 400, 22050 + 5512 - 400);
+    const after = rms(left, 28000, 44100);
+    expect(before).toBeGreaterThan(0.3);
+    expect(inside).toBe(0);
+    expect(after).toBeGreaterThan(0.3);
+  });
+
+  it('(d) the output is a WAV/FLAC container, never WebM and never a Blob', async () => {
+    for (const format of ['wav', 'flac'] as const) {
+      const exported = await exportMixToBytes({ sources: [wavFile(tone(0.5, 440))], createContext, format });
+      expect(exported.bytes).toBeInstanceOf(Uint8Array);
+      expect(exported.bytes).not.toBeInstanceOf(Blob);
+      expect(Array.from(exported.bytes.subarray(0, 4))).not.toEqual([0x1a, 0x45, 0xdf, 0xa3]);
+      expect(String.fromCharCode(...exported.bytes.subarray(0, 4))).toBe(format === 'wav' ? 'RIFF' : 'fLaC');
+    }
+  });
+
+  it('(f) refuses the deferred MP3 format before rendering anything', async () => {
+    const factory = vi.fn(createContext);
+    await expect(
+      exportMixToBytes({ sources: [wavFile(tone(0.5, 440))], createContext: factory, format: 'mp3' })
+    ).rejects.toThrow(/MP3 export is unavailable/);
+    expect(factory).not.toHaveBeenCalled();
+  });
+});

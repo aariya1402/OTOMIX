@@ -33,7 +33,7 @@ function applySpec(node: BiquadFilterNode, spec: BiquadSpec): void {
   node.Q.value = spec.q;
 }
 
-function supportsWorklet(context: AudioContext): boolean {
+function supportsWorklet(context: BaseAudioContext): boolean {
   return typeof context.audioWorklet?.addModule === 'function' && typeof AudioWorkletNode === 'function';
 }
 
@@ -46,7 +46,7 @@ class NativeBiquadSink implements NativeDspSink {
   private filterEngaged = false;
 
   constructor(
-    private readonly context: AudioContext,
+    private readonly context: BaseAudioContext,
     private readonly eq: readonly [BiquadFilterNode, BiquadFilterNode, BiquadFilterNode],
     private readonly filter: BiquadFilterNode,
     private readonly rewire: (filter: BiquadFilterNode | null) => void
@@ -112,7 +112,7 @@ class NativeBiquadSink implements NativeDspSink {
  * skipped (the driver reports degraded); without biquad nodes there is no native stage.
  */
 export async function createDspChain(
-  context: AudioContext,
+  context: BaseAudioContext,
   destination: AudioNode,
   options: DspChainOptions = {}
 ): Promise<DspChain> {

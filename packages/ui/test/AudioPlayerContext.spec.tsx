@@ -78,31 +78,6 @@ class FakeAudioContext {
   }
 }
 
-class FakeMediaRecorder extends EventTarget {
-  static instances: FakeMediaRecorder[] = [];
-  static isTypeSupported = vi.fn(() => true);
-  state: RecordingState = 'inactive';
-  readonly mimeType = 'audio/webm';
-
-  constructor(_stream: MediaStream) {
-    super();
-    FakeMediaRecorder.instances.push(this);
-  }
-
-  start(): void {
-    this.state = 'recording';
-  }
-
-  stop(): void {
-    this.state = 'inactive';
-    const dataEvent = Object.assign(new Event('dataavailable'), {
-      data: new Blob([new Uint8Array([1, 2, 3])], { type: this.mimeType }),
-    });
-    this.dispatchEvent(dataEvent);
-    this.dispatchEvent(new Event('stop'));
-  }
-}
-
 function AudioPlayerProbe(): React.ReactElement {
   const player = useAudioPlayer();
   return (
@@ -110,7 +85,6 @@ function AudioPlayerProbe(): React.ReactElement {
       <button onClick={() => void player.playTrack(tracks[0]!)}>Play A</button>
       <button onClick={() => void player.playTrack(tracks[1]!)}>Play B</button>
       <button onClick={() => void player.playMix(tracks)}>Play mix</button>
-      <button onClick={() => void player.exportMix(tracks)}>Export mix</button>
       <button onClick={player.stop}>Stop</button>
       <output>{player.currentTrackId ?? 'stopped'}</output>
       {player.error && <p role="alert">{player.error}</p>}
@@ -122,11 +96,9 @@ describe('AudioPlayerContext', () => {
   beforeEach(() => {
     FakeAudio.instances = [];
     FakeAudioContext.instances = [];
-    FakeMediaRecorder.instances = [];
     fetchAudioBlobMock.mockReset().mockResolvedValue(new Blob([new Uint8Array([1])]));
     vi.stubGlobal('Audio', FakeAudio);
     vi.stubGlobal('AudioContext', FakeAudioContext);
-    vi.stubGlobal('MediaRecorder', FakeMediaRecorder);
     vi.stubGlobal('URL', class {
       static createObjectURL = vi.fn(() => 'blob:audio');
       static revokeObjectURL = vi.fn();
@@ -180,19 +152,5 @@ describe('AudioPlayerContext', () => {
 
     FakeAudio.instances[1]?.finish();
     await waitFor(() => expect(screen.getByText('stopped')).toBeInTheDocument());
-  });
-
-  it('records and downloads the finished mix as WebM', async () => {
-    renderPlayer();
-    fireEvent.click(screen.getByRole('button', { name: 'Export mix' }));
-
-    await waitFor(() => expect(FakeAudio.instances).toHaveLength(2));
-    await waitFor(() => expect(FakeAudio.instances[1]?.play).toHaveBeenCalledOnce());
-    FakeAudio.instances[0]?.finish();
-    FakeAudio.instances[1]?.finish();
-
-    await waitFor(() => expect(FakeMediaRecorder.instances[0]?.state).toBe('inactive'));
-    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled();
-    expect(FakeMediaRecorder.instances[0]?.state).toBe('inactive');
   });
 });
