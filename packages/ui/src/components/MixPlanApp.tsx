@@ -22,6 +22,9 @@ import { ingestLocal, LocalIngestError } from '../../../adapter/src/ingest/inges
 import { runAnalysisWorkerLocal, runDecodeWorkerLocal, runQcWorkerLocal } from '../../../adapter/src/ingest/decode-worker';
 import type { AnalysisFeatures, DecodeFormat } from '../../../adapter/src/ingest/decode-worker';
 import decodeWorkerUrl from '../../../workers/src/browser.ts?worker&url';
+import { usePersistentLibrary } from '../storage/usePersistentLibrary';
+import type { LibraryStore } from '../storage/library-store';
+import type { FileHandleLike } from '../storage/file-handles';
 
 export interface MixPlanAppProps {
   readonly libraryState: LibraryState;
@@ -32,6 +35,8 @@ export interface MixPlanAppProps {
   readonly onSetStarterTrack: (trackId: string) => void;
   readonly onTrackSelect: (trackId: string) => void;
   readonly loading?: boolean;
+  /** Local-first persistence. Omit to use the browser's IndexedDB when available; null disables it. */
+  readonly store?: LibraryStore | null;
 }
 
 function camelotDistance(firstKey: string, secondKey: string): number {
@@ -138,7 +143,8 @@ function MixPlanAppContent({
   onReorderQueue,
   onSetStarterTrack,
   onTrackSelect,
-  loading = false
+  loading = false,
+  store
 }: MixPlanAppProps): React.ReactElement {
   const audioPlayer = useAudioPlayer();
   const [apiTracks, setApiTracks] = useState<readonly LibraryTrack[]>([]);
@@ -148,7 +154,31 @@ function MixPlanAppContent({
   const [localIngestError, setLocalIngestError] = useState<string | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [repickTrackId, setRepickTrackId] = useState<string | null>(null);
+  const [repickError, setRepickError] = useState<string | null>(null);
   const localUrls = useRef(new Set<string>());
+
+  const createObjectUrl = useCallback((file: File): string => {
+    const url = URL.createObjectURL(file);
+    localUrls.current.add(url);
+    return url;
+  }, []);
+  const persistence = usePersistentLibrary({
+    ...(store !== undefined ? { store } : {}),
+    createObjectUrl,
+    onStorageError: setStorageError,
+  });
+  const { hydratedTracks, serverTrackIds, markersFor, persistAnalyzed, restoreAccess, attachPickedFile } = persistence;
+
+  // Hydrated tracks come from IndexedDB; tracks added during this session win on id clashes.
+  useEffect(() => {
+    if (hydratedTracks.length === 0) return;
+    setLocalTracks((current) => {
+      const known = new Set(current.map((track) => track.trackId));
+      return [...hydratedTracks.filter((track) => !known.has(track.trackId)), ...current];
+    });
+  }, [hydratedTracks]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -195,15 +225,27 @@ function MixPlanAppContent({
   }, []);
 
   const displayedApiTracks = useMemo(
-    () => apiTracks.map((track) => ({
-      ...track,
-      isWildcard: libraryState.byId[track.trackId]?.isWildcard ?? track.isWildcard,
-    })),
-    [apiTracks, libraryState]
+    () => apiTracks
+      // A catalog row already represented by a hydrated local track is the same track.
+      .filter((track) => !serverTrackIds.has(track.trackId))
+      .map((track) => ({
+        ...track,
+        isWildcard: libraryState.byId[track.trackId]?.isWildcard ?? track.isWildcard,
+      })),
+    [apiTracks, libraryState, serverTrackIds]
+  );
+  const displayedLocalTracks = useMemo(
+    () => localTracks.map((track) => {
+      const markers = markersFor(track.trackId);
+      return markers.length > 0
+        ? { ...track, partialFactors: [...(track.partialFactors ?? []), ...markers] }
+        : track;
+    }),
+    [localTracks, markersFor]
   );
   const displayedLibraryState = useMemo(
-    () => addTracks(emptyLibraryState(), [...displayedApiTracks, ...localTracks]),
-    [displayedApiTracks, localTracks]
+    () => addTracks(emptyLibraryState(), [...displayedApiTracks, ...displayedLocalTracks]),
+    [displayedApiTracks, displayedLocalTracks]
   );
   const selectableIds = useMemo(
     () => selectSelectableIds(displayedLibraryState),
@@ -261,9 +303,31 @@ function MixPlanAppContent({
     }, undefined)?.trackId;
   }, [libraryTracksRecord, queueIds, selectableIds]);
 
+  const attachLocalUrl = useCallback((trackId: string, url: string) => {
+    setLocalTracks((current) =>
+      current.map((track) => (track.trackId === trackId ? { ...track, localUrl: url } : track))
+    );
+    setRepickTrackId((current) => (current === trackId ? null : current));
+    setRepickError(null);
+  }, []);
+
   const handleTrackClick = useCallback((trackId: string) => {
     onTrackSelect(trackId);
-  }, [onTrackSelect]);
+    if (!persistence.needsFileIds.has(trackId)) return;
+    // The click is the user gesture the browser needs to re-grant access to a stored handle;
+    // only when that fails is the user asked to pick the file again.
+    void restoreAccess(trackId).then((url) => {
+      if (url) attachLocalUrl(trackId, url);
+      else setRepickTrackId(trackId);
+    });
+  }, [onTrackSelect, persistence.needsFileIds, restoreAccess, attachLocalUrl]);
+
+  const handleRepickFile = useCallback((file: File | undefined) => {
+    if (!file || !repickTrackId) return;
+    const result = attachPickedFile(repickTrackId, file);
+    if (result.ok) attachLocalUrl(repickTrackId, result.url);
+    else setRepickError(result.message);
+  }, [repickTrackId, attachPickedFile, attachLocalUrl]);
 
   const handleGenerateMixPlan = useCallback(() => {
     // MIXPLAN_AUTOFILL: add up to 10 compatible tracks to the queue
@@ -276,11 +340,15 @@ function MixPlanAppContent({
     }
   }, [selectableIds, queueIds, onAddToQueue]);
 
-  const handleUploadFiles = useCallback(async (files: readonly File[]) => {
+  const handleUploadFiles = useCallback(async (
+    files: readonly File[],
+    handles?: readonly (FileHandleLike | undefined)[]
+  ) => {
     setLocalIngestError(null);
     setAnalysisError(null);
     setSyncError(null);
-    for (const file of files) {
+    setStorageError(null);
+    for (const [fileIndex, file] of files.entries()) {
       let localUrl: string | undefined;
       let localTrack: LibraryTrack;
       let qcFlags: { qcIssueCodes: string[] } | undefined;
@@ -394,6 +462,15 @@ function MixPlanAppContent({
         current.map((track) => (track.trackId === analyzedTrack.trackId ? analyzedTrack : track))
       );
 
+      // IndexedDB is the source of truth: the analysed track is saved before any gateway sync.
+      await persistAnalyzed({
+        track: analyzedTrack,
+        fileName: file.name,
+        sizeBytes: file.size,
+        durationMs: analysisInput.durationMs,
+        handle: handles?.[fileIndex],
+      });
+
       try {
         await ingestAudioMetadata({
           filename: file.name,
@@ -408,7 +485,7 @@ function MixPlanAppContent({
         setSyncError(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-  }, []);
+  }, [persistAnalyzed]);
 
   const handlePlayMix = useCallback(
     () => audioPlayer.playMix(queuedTracks),
@@ -451,9 +528,42 @@ function MixPlanAppContent({
               Metadata sync failed (track kept locally): {syncError}
             </p>
           )}
+          {storageError && (
+            <p className="api-error" role="alert" data-testid="storage-error">
+              Local storage unavailable (track kept for this session only): {storageError}
+            </p>
+          )}
+          {repickTrackId && (
+            <div className="repick-prompt" role="alert" data-testid="repick-prompt">
+              <span>
+                The original file for this track could not be re-opened. Pick it again to restore playback.
+              </span>
+              <input
+                type="file"
+                accept=".mp3,.wav,.flac,audio/*"
+                aria-label="Re-pick audio file"
+                data-testid="repick-input"
+                onChange={(event) => {
+                  handleRepickFile(event.target.files?.[0]);
+                  event.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                data-testid="repick-dismiss"
+                onClick={() => {
+                  setRepickTrackId(null);
+                  setRepickError(null);
+                }}
+              >
+                Dismiss
+              </button>
+              {repickError && <span data-testid="repick-error">{repickError}</span>}
+            </div>
+          )}
           <LibraryColumn
             tracks={libraryTracks}
-            loading={loading || (apiLoading && localTracks.length === 0)}
+            loading={loading || ((apiLoading || persistence.hydrating) && localTracks.length === 0)}
             selectableIds={selectableIds}
             onTrackClick={handleTrackClick}
             onPlayTrack={audioPlayer.playTrack}

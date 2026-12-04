@@ -7,6 +7,8 @@ import React, { useState } from 'react';
 import type { LibraryTrack } from '../state/library';
 import { isPartial } from '../state/library';
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
+import { collectDroppedHandles, supportsFileSystemAccess } from '../storage/file-handles';
+import type { FileHandleLike } from '../storage/file-handles';
 
 export interface LibraryColumnProps {
   readonly tracks: readonly LibraryTrack[];
@@ -16,7 +18,11 @@ export interface LibraryColumnProps {
   readonly onPlayTrack?: (track: AudioTrackSource) => Promise<void>;
   readonly onStopAudio?: () => void;
   readonly currentTrackId?: string | null;
-  readonly onUploadFiles?: (files: readonly File[]) => Promise<void>;
+  /** `handles` (File System Access) is only passed when the browser produced at least one. */
+  readonly onUploadFiles?: (
+    files: readonly File[],
+    handles?: readonly (FileHandleLike | undefined)[]
+  ) => Promise<void>;
 }
 
 function SkeletonRow(): React.ReactElement {
@@ -79,6 +85,24 @@ function TrackRow({
             title={`File QC: ${track.qcIssueCodes?.join(', ') ?? 'issues found'}`}
           >
             QC
+          </span>
+        )}
+        {isPartial(track, 'needsFile') && (
+          <span
+            className="partial-badge"
+            data-testid={`needs-file-badge-${track.trackId}`}
+            title="The original audio file could not be re-opened. Click to restore it."
+          >
+            needs file
+          </span>
+        )}
+        {isPartial(track, 'staleAnalysis') && (
+          <span
+            className="partial-badge"
+            data-testid={`stale-badge-${track.trackId}`}
+            title="Analysis settings changed since this track was analysed. Re-analysis recommended."
+          >
+            re-analysis recommended
           </span>
         )}
       </div>
@@ -184,22 +208,48 @@ export function LibraryColumn({
     event.dataTransfer.effectAllowed = 'copy';
   };
 
-  const handleUpload = async (files: readonly File[]) => {
-    const audioFiles = files.filter((file) => /\.(mp3|wav|flac)$/i.test(file.name));
+  const handleUpload = async (
+    files: readonly File[],
+    handles?: readonly (FileHandleLike | undefined)[]
+  ) => {
+    const audioIndexes = files.flatMap((file, index) => (/\.(mp3|wav|flac)$/i.test(file.name) ? [index] : []));
+    const audioFiles = audioIndexes.map((index) => files[index] as File);
     if (audioFiles.length === 0) {
       setUploadError('Choose MP3, WAV, or FLAC audio files');
       return;
     }
     if (!onUploadFiles) return;
+    const audioHandles = handles?.some((handle) => handle !== undefined)
+      ? audioIndexes.map((index) => handles[index])
+      : undefined;
 
     setUploadError(null);
     setIsUploading(true);
     try {
-      await onUploadFiles(audioFiles);
+      await (audioHandles ? onUploadFiles(audioFiles, audioHandles) : onUploadFiles(audioFiles));
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : 'Audio upload failed');
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  // File System Access picker: the only path that yields a persistable handle for each file.
+  const handleOpenPicker = async () => {
+    const picker = (window as {
+      showOpenFilePicker?: (options: object) => Promise<FileHandleLike[]>;
+    }).showOpenFilePicker;
+    if (!picker) return;
+    try {
+      const handles = await picker.call(window, {
+        multiple: true,
+        types: [{ description: 'Audio', accept: { 'audio/*': ['.mp3', '.wav', '.flac'] } }],
+      });
+      const files = await Promise.all(handles.map((handle) => handle.getFile()));
+      await handleUpload(files, handles);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      setUploadError(error instanceof Error ? error.message : 'Could not open the file picker');
     }
   };
 
@@ -216,7 +266,13 @@ export function LibraryColumn({
         onDrop={(event) => {
           event.preventDefault();
           setIsDragOver(false);
-          void handleUpload(Array.from(event.dataTransfer.files));
+          const files = Array.from(event.dataTransfer.files);
+          const droppedHandles = collectDroppedHandles(event.dataTransfer.items);
+          if (droppedHandles) {
+            void droppedHandles.then((handles) => handleUpload(files, handles));
+          } else {
+            void handleUpload(files);
+          }
         }}
       >
         <p>{isUploading ? 'Uploading audio…' : 'Drop MP3, WAV, or FLAC files here'}</p>
@@ -235,6 +291,17 @@ export function LibraryColumn({
             }}
           />
         </label>
+        {supportsFileSystemAccess() && (
+          <button
+            type="button"
+            className="upload-browse"
+            data-testid="audio-open-picker"
+            disabled={isUploading}
+            onClick={() => void handleOpenPicker()}
+          >
+            Open and remember files
+          </button>
+        )}
       </div>
       {uploadError && <p className="upload-error" role="alert">{uploadError}</p>}
     </>

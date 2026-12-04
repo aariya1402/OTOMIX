@@ -12,8 +12,10 @@ export const UNMIXABLE_THRESHOLD = 0.4;
 
 // A factor listed here was not measured for the track (KI-A8, KI-A9); 'fileQc' marks a track
 // that passed ingest with File QC warnings (KI-A10). The numeric field holds no real value
-// for mixability/energy, so the UI shows "partial" instead of a score.
-export type PartialFactor = 'mixability' | 'energy' | 'fileQc';
+// for mixability/energy, so the UI shows "partial" instead of a score. Item 6 adds two runtime
+// markers derived on every load: 'needsFile' (the on-disk file could not be re-opened) and
+// 'staleAnalysis' (analysed under a different analysis config, re-analysis recommended).
+export type PartialFactor = 'mixability' | 'energy' | 'fileQc' | 'needsFile' | 'staleAnalysis';
 
 export function isPartial(track: LibraryTrack, factor: PartialFactor): boolean {
   return track.partialFactors?.includes(factor) ?? false;
