@@ -115,7 +115,7 @@ test('Full workflow: upload MP3, verify analysis, play mix, export, persist', as
 
   // Wait for queue to show track
   await page.waitForTimeout(1000);
-  const queueTrack = page.locator('.queue .track, [data-testid="queue-track"]').first();
+  const queueTrack = page.locator('[data-testid^="queue-row-"]').first();
   await expect(queueTrack).toBeVisible({ timeout: 10000 });
   log('Track visible in queue');
 

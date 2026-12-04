@@ -92,7 +92,6 @@ function QueueRow({
     <div
       className={`queue-row ${isStarter ? 'starter' : ''} track`}
       data-testid={`queue-row-${track.trackId}`}
-      data-testid="queue-track"
       draggable={true}
       onDragStart={(e) => onDragStart(e, track.trackId, index)}
       onDragOver={onDragOver}
