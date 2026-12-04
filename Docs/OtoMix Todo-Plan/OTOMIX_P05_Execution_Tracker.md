@@ -13,10 +13,10 @@
 
 | Item | Value |
 |---|---|
-| Working branch | `P09-live-ui` |
+| Working branch | `spike/lite-analysis` |
 | Base branch (task list) | `P05` at `716419c` (clean, no arch changes) |
 | Architecture commits (on feature branch) | `15fe180`, `d196a44`, `95e289f`, `09153ad` |
-| HEAD | `a05ee49a` |
+| HEAD | `822cd5901e34d92891ba9909bdd7a883403c5947` |
 | Dist state | `packages/core/dist` is manually patched; full `tsc --build` fails with ~100 errors |
 | Blocked tests (aggregate) | `npx tsc -p packages/core/tsconfig.json` returns non-zero |
 

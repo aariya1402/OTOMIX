@@ -1,11 +1,11 @@
 # OTOMIX Plan Audit Report
 
-Generated: 2026-11-29T06:36:08.341Z
+Generated: 2026-12-04T14:13:53.982Z
 Source: `tools/test/plan-audit.spec.ts` (run with `npx vitest run tools/test/plan-audit.spec.ts`)
 
 ## Summary
 
-Checks: 301 · Passed: 300 · Failed: 1
+Checks: 301 · Passed: 301 · Failed: 0
 
 | Area | Checks | Failed |
 |---|---|---|
@@ -13,13 +13,12 @@ Checks: 301 · Passed: 300 · Failed: 1
 | Master plan | 2 | 0 |
 | Addendum | 17 | 0 |
 | Addendum invariants | 13 | 0 |
-| Tracker | 3 | 1 |
+| Tracker | 3 | 0 |
 | Supplement | 6 | 0 |
 | Build health | 1 | 0 |
 
 ## Failures
 
-- **OTOMIX_P05_Execution_Tracker.md** (branch and HEAD): HEAD: tracker "09153ad" vs git "bb951a4"
 
 ## Not automatable (manual review required)
 

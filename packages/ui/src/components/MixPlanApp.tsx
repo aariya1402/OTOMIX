@@ -20,7 +20,7 @@ import type { PreviewTrack } from '../preview/controller';
 import { usePreviewObserver } from '../preview/usePreviewObserver';
 import { DEFAULT_EXPORT_FORMAT, computeStars, getAnalysisConfig } from '@otomix/core';
 import type { ExportFormatId } from '@otomix/core';
-import { checkLimitsForLocal } from '../../../adapter/src/ingest/limits';
+import { checkLimitsForLocal, LOCAL_LIMITS } from '../../../adapter/src/ingest/limits';
 import { extractTagsForLocal } from '../../../adapter/src/ingest/tags';
 import { sniffForLocal } from '../../../adapter/src/ingest/sniff';
 import { ingestLocal, LocalIngestError } from '../../../adapter/src/ingest/ingest-local';

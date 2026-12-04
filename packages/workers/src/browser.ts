@@ -100,6 +100,7 @@ if (typeof workerScope.document === 'undefined' && typeof workerScope.postMessag
       void decodeAll(request.bytes, request.format, 'local', 'decode').then(
         (result) => {
           if (result.ok && result.value.pcm.buffer instanceof ArrayBuffer) {
+            // Transfer the PCM ArrayBuffer back to main thread
             workerScope.postMessage(result, [result.value.pcm.buffer]);
           } else {
             workerScope.postMessage(result);

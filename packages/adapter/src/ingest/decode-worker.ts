@@ -144,15 +144,20 @@ export function runDecodeWorkerLocal(
     w.onmessage = (ev: MessageEvent) => {
       logWorkerEvent('DECODE_RECV', ev.data);
       w.terminate();
-      resolve(ev.data as DecodeResult);
+      // Transfer the PCM ArrayBuffers back to main thread
+      const result = ev.data as DecodeResult;
+      if (result.ok && result.value.pcm.buffer instanceof ArrayBuffer) {
+        resolve(result);
+      } else {
+        resolve(result);
+      }
     };
     w.onerror = (ev) => {
       w.terminate();
       resolve({ ok: false, error: 'DECODE_FAILED', message: String(ev.message) });
     };
-    const copy = new Uint8Array(bytes.length);
-    copy.set(bytes);
-    logWorkerEvent('DECODE_SEND', { byteLength: copy.length, format });
-    w.postMessage({ bytes: copy, format }, [copy.buffer]);
+    // Transfer the input bytes to avoid copying
+    logWorkerEvent('DECODE_SEND', { byteLength: bytes.length, format });
+    w.postMessage({ bytes, format }, [bytes.buffer]);
   });
 }

@@ -15,3 +15,6 @@ export {
   WASM_PAGE_BYTES,
   MAX_WASM_PAGES,
 } from './wasm-memory.js';
+
+// Export processor for AudioWorklet
+export { OtomixProcessor } from './processor.js';

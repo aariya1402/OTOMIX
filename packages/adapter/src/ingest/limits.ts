@@ -1,10 +1,16 @@
-// OTOMIX §5.2 · Mother §1 · GAP-014
+﻿// OTOMIX Â§5.2 Â· Mother Â§1 Â· GAP-014
 // Local (on-device) size/duration guard. Uses Blob.size synchronously and the
 // declared duration from <audio> metadata (or a caller-supplied number).
 // GAP-014: local implementation is independent of the cloud wrapper.
 
 import { checkLimits, mergeLimits, DEFAULT_LIMITS } from '@otomix/core';
 import type { LimitsConfig } from '@otomix/core';
+
+// Stricter limits for browser processing to prevent OOM crashes
+const LOCAL_LIMITS: LimitsConfig = {
+  maxBytes: 30 * 1024 * 1024, // 30 MB
+  maxDurationSec: 10 * 60, // 10 minutes
+};
 
 export type WarnSink = (record: {
   event: string;
@@ -28,7 +34,8 @@ export function checkLimitsForLocal(
   config?: Partial<LimitsConfig>,
   warn?: WarnSink
 ): LocalLimitResult {
-  const merged = mergeLimits(config);
+  // Merge user config with LOCAL_LIMITS (not DEFAULT_LIMITS)
+  const merged = mergeLimits({ ...LOCAL_LIMITS, ...config });
   const r = checkLimits(blob.size, durationSec, merged);
   if (!r.ok) {
     const record = {
@@ -49,4 +56,4 @@ export function checkLimitsForLocal(
   return { ok: true };
 }
 
-export { DEFAULT_LIMITS };
+export { LOCAL_LIMITS };
