@@ -9,6 +9,55 @@ export type DecodeResult =
   | { ok: true; value: DecodeValue }
   | { ok: false; error: 'INVALID_ARGUMENT' | 'DECODE_FAILED' | 'TIMEOUT' | 'OOM'; message: string };
 
+export type AnalysisErrorCode = 'ANALYSIS_FAILED' | 'INVALID_PCM' | 'TIMEOUT';
+export interface AnalysisFeatures {
+  bpm: number;
+  camelotKey: string;
+  energy: number;
+}
+export type AnalysisResult =
+  | { ok: true; value: AnalysisFeatures }
+  | { ok: false; error: { code: AnalysisErrorCode; message: string } };
+
+const ANALYSIS_TIMEOUT_MS = 120_000;
+
+export function runAnalysisWorkerLocal(
+  pcm: Float32Array,
+  sampleRate: number,
+  workerUrl: string,
+  timeoutMs: number = ANALYSIS_TIMEOUT_MS
+): Promise<AnalysisResult> {
+  return new Promise((resolve) => {
+    let w: Worker;
+    try {
+      w = new Worker(workerUrl, { type: 'module' });
+    } catch (err) {
+      resolve({ ok: false, error: { code: 'ANALYSIS_FAILED', message: (err as Error).message } });
+      return;
+    }
+    const finish = (result: AnalysisResult) => {
+      window.clearTimeout(timer);
+      w.terminate();
+      resolve(result);
+    };
+    const timer = window.setTimeout(
+      () =>
+        finish({
+          ok: false,
+          error: { code: 'TIMEOUT', message: `Analysis exceeded ${timeoutMs} ms` },
+        }),
+      timeoutMs
+    );
+    w.onmessage = (ev: MessageEvent) => finish(ev.data as AnalysisResult);
+    w.onerror = (ev) =>
+      finish({ ok: false, error: { code: 'ANALYSIS_FAILED', message: String(ev.message) } });
+    // Copy so the decoded PCM stays usable on the main thread after the transfer.
+    const copy = new Float32Array(pcm.length);
+    copy.set(pcm);
+    w.postMessage({ type: 'analyze', pcm: copy, sampleRate }, [copy.buffer]);
+  });
+}
+
 export function runDecodeWorkerLocal(
   bytes: Uint8Array,
   format: DecodeFormat,

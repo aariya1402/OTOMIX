@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MixPlanApp } from '../src/components/MixPlanApp';
 import { addTracks, emptyLibraryState } from '../src/state/library';
 import { emptyQueueState } from '../src/state/queue';
 import { fetchTracks, ingestAudioMetadata } from '../src/api/client';
 import { ingestLocal } from '../../adapter/src/ingest/ingest-local';
-import { runDecodeWorkerLocal } from '../../adapter/src/ingest/decode-worker';
-import type { DecodeResult } from '../../adapter/src/ingest/decode-worker';
+import { runAnalysisWorkerLocal, runDecodeWorkerLocal } from '../../adapter/src/ingest/decode-worker';
+import type { AnalysisResult, DecodeResult } from '../../adapter/src/ingest/decode-worker';
+import { decodeAll } from '../../workers/src/decode';
+import { analyzeWithEssentia } from '../../workers/src/essentia-browser';
 
 vi.mock('../src/api/client', () => ({
   fetchTracks: vi.fn(),
@@ -20,12 +24,49 @@ vi.mock('../../adapter/src/ingest/ingest-local', async (importOriginal) => {
 
 vi.mock('../../adapter/src/ingest/decode-worker', () => ({
   runDecodeWorkerLocal: vi.fn(),
+  runAnalysisWorkerLocal: vi.fn(),
 }));
 
 const mockedFetchTracks = vi.mocked(fetchTracks);
 const mockedIngestAudioMetadata = vi.mocked(ingestAudioMetadata);
 const mockedIngestLocal = vi.mocked(ingestLocal);
 const mockedRunDecodeWorkerLocal = vi.mocked(runDecodeWorkerLocal);
+const mockedRunAnalysisWorkerLocal = vi.mocked(runAnalysisWorkerLocal);
+
+const FLAC_FIXTURE = new Uint8Array(
+  fs.readFileSync(path.resolve(__dirname, '../../workers/test/fixtures/5s-48khz-stereo.flac'))
+);
+const CAMELOT = /^([1-9]|1[0-2])[AB]$/;
+
+// jsdom has no Worker: the transport is replaced, the work (decode + Essentia) is real.
+function useRealDecodeTransport(): void {
+  mockedRunDecodeWorkerLocal.mockImplementation(
+    async (bytes, format) => (await decodeAll(bytes, format, 't', 's')) as DecodeResult
+  );
+}
+
+function useRealAnalysisTransport(gate?: Promise<void>): void {
+  mockedRunAnalysisWorkerLocal.mockImplementation(async (pcm, sampleRate) => {
+    if (gate) await gate;
+    return analyzeWithEssentia(pcm, sampleRate) as AnalysisResult;
+  });
+}
+
+function assertNoAudioUpload(fetchSpy: ReturnType<typeof vi.fn<typeof fetch>>): void {
+  expect(
+    fetchSpy.mock.calls.some(([url, init]) =>
+      String(url).includes('/api/v1/ingest') &&
+      (init?.body instanceof FormData || init?.body instanceof Blob)
+    )
+  ).toBe(false);
+}
+
+async function selectFlac(file: File): Promise<void> {
+  await screen.findByTestId('audio-upload-dropzone');
+  fireEvent.change(screen.getByLabelText('Browse audio files'), {
+    target: { files: [file] },
+  });
+}
 
 class ImmediateAudio extends EventTarget {
   readonly duration = 4.25;
@@ -64,7 +105,7 @@ function renderApp(libraryState = emptyLibraryState()): void {
 }
 
 function createFlacFile(): { file: File; bytes: Uint8Array } {
-  const bytes = new Uint8Array([0x66, 0x4c, 0x61, 0x43]);
+  const bytes = FLAC_FIXTURE;
   const file = new File([bytes], 'new-track.flac', { type: 'audio/flac' });
   const arrayBuffer = new ArrayBuffer(bytes.length);
   new Uint8Array(arrayBuffer).set(bytes);
@@ -74,21 +115,13 @@ function createFlacFile(): { file: File; bytes: Uint8Array } {
   return { file, bytes };
 }
 
-const successfulDecode: DecodeResult = {
-  ok: true,
-  value: {
-    pcm: new Float32Array(44100),
-    sampleRate: 44100,
-    sha256: 'a'.repeat(64),
-  },
-};
-
 describe('MixPlanApp catalog integration', () => {
   beforeEach(() => {
     mockedFetchTracks.mockReset();
     mockedIngestAudioMetadata.mockReset();
     mockedIngestLocal.mockClear();
     mockedRunDecodeWorkerLocal.mockReset();
+    mockedRunAnalysisWorkerLocal.mockReset();
   });
 
   afterEach(() => {
@@ -135,48 +168,142 @@ describe('MixPlanApp catalog integration', () => {
     expect(await screen.findByTestId('library-empty')).toHaveTextContent('No tracks in library');
   });
 
-  it('decodes the selected audio locally before adding it without server sync', async () => {
+  it('decodes locally, analyzes with real Essentia, and syncs only after analysis succeeds', async () => {
     mockedFetchTracks.mockResolvedValue({ items: [], next_cursor: null });
     const fetchSpy = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', fetchSpy);
     vi.stubGlobal('Audio', ImmediateAudio);
     vi.stubGlobal('URL', TestURL);
-    let finishDecode: ((result: DecodeResult) => void) | undefined;
-    mockedRunDecodeWorkerLocal.mockImplementation(
-      () => new Promise((resolve) => {
-        finishDecode = resolve;
-      })
-    );
+    useRealDecodeTransport();
+    let releaseAnalysis: () => void = () => {};
+    useRealAnalysisTransport(new Promise<void>((resolve) => { releaseAnalysis = resolve; }));
+    mockedIngestAudioMetadata.mockResolvedValue({
+      track_id: 'server-track',
+      title: 'new-track.flac',
+      bpm: 1,
+      camelot_key: '1A',
+      energy: 0.5,
+    });
     renderApp();
 
     const { file, bytes } = createFlacFile();
-    await screen.findByTestId('audio-upload-dropzone');
-    fireEvent.change(screen.getByLabelText('Browse audio files'), {
-      target: { files: [file] },
-    });
+    await selectFlac(file);
 
-    await waitFor(() => expect(mockedRunDecodeWorkerLocal).toHaveBeenCalledOnce());
+    // (a) the real FLAC is decoded locally, then handed to the analyzer
+    await waitFor(() => expect(mockedRunAnalysisWorkerLocal).toHaveBeenCalledOnce());
     expect(mockedIngestLocal).toHaveBeenCalledOnce();
     expect(mockedIngestLocal.mock.calls[0]?.[0]).toMatchObject({
       filename: file.name,
       durationSeconds: 4.25,
     });
     expect(Array.from(mockedIngestLocal.mock.calls[0]?.[0].bytes ?? [])).toEqual(Array.from(bytes));
-    expect(screen.queryByText(file.name)).not.toBeInTheDocument();
+    const analyzedPcm = mockedRunAnalysisWorkerLocal.mock.calls[0]?.[0];
+    expect(analyzedPcm?.length).toBeGreaterThan(44100 * 4);
+    expect(mockedRunAnalysisWorkerLocal.mock.calls[0]?.[1]).toBe(44100);
 
-    if (!finishDecode) throw new Error('Decode worker was not started');
-    finishDecode(successfulDecode);
-
+    // (e) no sync while analysis is still running
     expect(await screen.findByText(file.name)).toBeInTheDocument();
     expect(mockedIngestAudioMetadata).not.toHaveBeenCalled();
-    expect(
-      fetchSpy.mock.calls.some(([url, init]) =>
-        String(url).includes('/api/v1/ingest') &&
-        (init?.body instanceof FormData || init?.body instanceof Blob)
-      )
-    ).toBe(false);
+
+    releaseAnalysis();
+    await waitFor(() => expect(mockedIngestAudioMetadata).toHaveBeenCalledOnce());
+
+    // (b)(c)(d) real values, not the old mock constants
+    const payload = mockedIngestAudioMetadata.mock.calls[0]?.[0];
+    expect(payload).toMatchObject({
+      filename: file.name,
+      title: file.name,
+      size_bytes: file.size,
+    });
+    expect(Number.isFinite(payload?.bpm)).toBe(true);
+    expect(payload?.bpm).toBeGreaterThan(0);
+    expect(payload?.bpm).not.toBe(120);
+    expect(payload?.camelot_key).toMatch(CAMELOT);
+    expect(payload?.camelot_key).not.toBe('8');
+    expect(Number.isFinite(payload?.energy)).toBe(true);
+    expect(payload?.energy).toBeGreaterThanOrEqual(0);
+    expect(payload?.energy).toBeLessThanOrEqual(1);
+    expect(payload?.energy).not.toBe(4.5);
+    expect(mockedRunAnalysisWorkerLocal.mock.invocationCallOrder[0]).toBeLessThan(
+      mockedIngestAudioMetadata.mock.invocationCallOrder[0] ?? 0
+    );
+
+    // The library row shows the analyzed values instead of the placeholders.
+    expect(await screen.findByTestId(/^bpm-local-/)).toHaveTextContent(`${payload?.bpm.toFixed(1)} BPM`);
+    expect(screen.getByTestId(/^key-local-/)).toHaveTextContent(payload?.camelot_key ?? 'missing');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // (g) audio bytes never reach /api/v1/ingest
+    assertNoAudioUpload(fetchSpy);
     expect(mockedFetchTracks).toHaveBeenCalledOnce();
-  });
+  }, 30000);
+
+  it('keeps the local track and surfaces a separate sync error when metadata sync fails', async () => {
+    mockedFetchTracks.mockResolvedValue({ items: [], next_cursor: null });
+    const fetchSpy = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchSpy);
+    vi.stubGlobal('Audio', ImmediateAudio);
+    vi.stubGlobal('URL', TestURL);
+    useRealDecodeTransport();
+    useRealAnalysisTransport();
+    mockedIngestAudioMetadata.mockRejectedValue(new Error('Metadata ingest failed: HTTP 503'));
+    renderApp();
+
+    const { file } = createFlacFile();
+    await selectFlac(file);
+
+    // (f) sync error is its own alert, distinct from decode/analysis errors
+    expect(await screen.findByTestId('sync-error')).toHaveTextContent('HTTP 503');
+    expect(screen.queryByTestId('analysis-error')).not.toBeInTheDocument();
+    expect(screen.getByText(file.name)).toBeInTheDocument();
+    const syncedPayload = mockedIngestAudioMetadata.mock.calls[0]?.[0];
+    expect(screen.getByTestId(/^bpm-local-/)).toHaveTextContent(`${syncedPayload?.bpm.toFixed(1)} BPM`);
+    expect(screen.getByTestId(/^key-local-/)).toHaveTextContent(syncedPayload?.camelot_key ?? 'missing');
+    assertNoAudioUpload(fetchSpy);
+  }, 30000);
+
+  it('keeps the local track, skips sync and shows an analysis error when analysis fails', async () => {
+    mockedFetchTracks.mockResolvedValue({ items: [], next_cursor: null });
+    const fetchSpy = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchSpy);
+    vi.stubGlobal('Audio', ImmediateAudio);
+    vi.stubGlobal('URL', TestURL);
+    useRealDecodeTransport();
+    mockedRunAnalysisWorkerLocal.mockResolvedValue({
+      ok: false,
+      error: { code: 'ANALYSIS_FAILED', message: 'Essentia returned no usable tempo' },
+    });
+    renderApp();
+
+    const { file } = createFlacFile();
+    await selectFlac(file);
+
+    expect(await screen.findByTestId('analysis-error')).toHaveTextContent('ANALYSIS_FAILED');
+    expect(screen.queryByTestId('sync-error')).not.toBeInTheDocument();
+    expect(screen.getByText(file.name)).toBeInTheDocument();
+    expect(mockedIngestAudioMetadata).not.toHaveBeenCalled();
+    assertNoAudioUpload(fetchSpy);
+  }, 30000);
+
+  it('does not sync analysis values that violate the metadata contract', async () => {
+    mockedFetchTracks.mockResolvedValue({ items: [], next_cursor: null });
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>());
+    vi.stubGlobal('Audio', ImmediateAudio);
+    vi.stubGlobal('URL', TestURL);
+    useRealDecodeTransport();
+    mockedRunAnalysisWorkerLocal.mockResolvedValue({
+      ok: true,
+      value: { bpm: 128, camelotKey: '13A', energy: 0.5 },
+    });
+    renderApp();
+
+    const { file } = createFlacFile();
+    await selectFlac(file);
+
+    expect(await screen.findByTestId('analysis-error')).toHaveTextContent('outside the metadata contract');
+    expect(mockedIngestAudioMetadata).not.toHaveBeenCalled();
+  }, 30000);
+
 
   it('shows decode errors and does not add a track when local decoding fails', async () => {
     mockedFetchTracks.mockResolvedValue({ items: [], next_cursor: null });
@@ -202,13 +329,9 @@ describe('MixPlanApp catalog integration', () => {
     );
     expect(mockedIngestLocal).toHaveBeenCalledOnce();
     expect(screen.queryByText(file.name)).not.toBeInTheDocument();
+    expect(mockedRunAnalysisWorkerLocal).not.toHaveBeenCalled();
     expect(mockedIngestAudioMetadata).not.toHaveBeenCalled();
-    expect(
-      fetchSpy.mock.calls.some(([url, init]) =>
-        String(url).includes('/api/v1/ingest') &&
-        (init?.body instanceof FormData || init?.body instanceof Blob)
-      )
-    ).toBe(false);
+    assertNoAudioUpload(fetchSpy);
   });
 
   it('shows an error when the API request fails', async () => {

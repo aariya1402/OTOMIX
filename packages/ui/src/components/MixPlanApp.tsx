@@ -11,15 +11,16 @@ import type { QueueState } from '../state/queue';
 import type { LibraryState } from '../state/library';
 import { addTracks, emptyLibraryState, selectAllTracks, selectSelectableIds } from '../state/library';
 import { selectQueueIds, selectStarterTrack } from '../state/queue';
-import { fetchTracks } from '../api/client';
+import { fetchTracks, ingestAudioMetadata } from '../api/client';
 import { AudioPlayerProvider, useAudioPlayer } from '../audio/AudioPlayerContext';
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
+import { computeStars, getAnalysisConfig } from '@otomix/core';
 import { checkLimitsForLocal } from '../../../adapter/src/ingest/limits';
 import { extractTagsForLocal } from '../../../adapter/src/ingest/tags';
 import { sniffForLocal } from '../../../adapter/src/ingest/sniff';
 import { ingestLocal, LocalIngestError } from '../../../adapter/src/ingest/ingest-local';
-import { runDecodeWorkerLocal } from '../../../adapter/src/ingest/decode-worker';
-import type { DecodeFormat } from '../../../adapter/src/ingest/decode-worker';
+import { runAnalysisWorkerLocal, runDecodeWorkerLocal } from '../../../adapter/src/ingest/decode-worker';
+import type { AnalysisFeatures, DecodeFormat } from '../../../adapter/src/ingest/decode-worker';
 import decodeWorkerUrl from '../../../workers/src/browser.ts?worker&url';
 
 export interface MixPlanAppProps {
@@ -107,6 +108,18 @@ function getLocalIngestErrorMessage(error: unknown): string {
   return 'Unknown local audio processing error';
 }
 
+// Metadata is only published when every analysis value satisfies the gateway contract.
+function isPublishableAnalysis(features: AnalysisFeatures): boolean {
+  return (
+    Number.isFinite(features.bpm) &&
+    features.bpm > 0 &&
+    /^([1-9]|1[0-2])[AB]$/.test(features.camelotKey) &&
+    Number.isFinite(features.energy) &&
+    features.energy >= 0 &&
+    features.energy <= 1
+  );
+}
+
 export function MixPlanApp({
   ...props
 }: MixPlanAppProps): React.ReactElement {
@@ -133,6 +146,8 @@ function MixPlanAppContent({
   const [apiLoading, setApiLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
   const [localIngestError, setLocalIngestError] = useState<string | null>(null);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const localUrls = useRef(new Set<string>());
 
   useEffect(() => {
@@ -263,8 +278,12 @@ function MixPlanAppContent({
 
   const handleUploadFiles = useCallback(async (files: readonly File[]) => {
     setLocalIngestError(null);
+    setAnalysisError(null);
+    setSyncError(null);
     for (const file of files) {
       let localUrl: string | undefined;
+      let localTrack: LibraryTrack;
+      let analysisInput: { pcm: Float32Array; sampleRate: number; durationMs: number };
       try {
         localUrl = URL.createObjectURL(file);
         const durationSeconds = await getAudioDuration(localUrl);
@@ -310,7 +329,7 @@ function MixPlanAppContent({
         );
 
         const taggedTitle = result.displayMetadata.title;
-        const localTrack: LibraryTrack = {
+        localTrack = {
           trackId: createLocalTrackId(),
           title: typeof taggedTitle === 'string' && taggedTitle.length > 0 ? taggedTitle : file.name,
           localUrl,
@@ -320,11 +339,57 @@ function MixPlanAppContent({
           mixability: 0,
           isWildcard: false,
         };
+        analysisInput = {
+          pcm: result.pcm,
+          sampleRate: result.sampleRate,
+          durationMs: result.durationMs,
+        };
         localUrls.current.add(localUrl);
         setLocalTracks((current) => [...current, localTrack]);
       } catch (error: unknown) {
         if (localUrl) URL.revokeObjectURL(localUrl);
         setLocalIngestError(getLocalIngestErrorMessage(error));
+        continue;
+      }
+
+      // The local track is already playable; analysis and sync failures never remove it.
+      const analysis = await runAnalysisWorkerLocal(
+        analysisInput.pcm,
+        analysisInput.sampleRate,
+        decodeWorkerUrl
+      );
+      if (!analysis.ok || !isPublishableAnalysis(analysis.value)) {
+        setAnalysisError(
+          analysis.ok
+            ? `${file.name}: analysis returned values outside the metadata contract`
+            : `${file.name}: ${analysis.error.code}: ${analysis.error.message}`
+        );
+        continue;
+      }
+
+      const { bpm, camelotKey, energy } = analysis.value;
+      const analyzedTrack: LibraryTrack = {
+        ...localTrack,
+        bpm,
+        camelotKey,
+        energyStars: computeStars(energy, getAnalysisConfig().energy.stars),
+      };
+      setLocalTracks((current) =>
+        current.map((track) => (track.trackId === analyzedTrack.trackId ? analyzedTrack : track))
+      );
+
+      try {
+        await ingestAudioMetadata({
+          filename: file.name,
+          duration_ms: analysisInput.durationMs,
+          size_bytes: file.size,
+          title: localTrack.title,
+          bpm,
+          camelot_key: camelotKey,
+          energy,
+        });
+      } catch (error: unknown) {
+        setSyncError(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
   }, []);
@@ -358,6 +423,16 @@ function MixPlanAppContent({
           {localIngestError && (
             <p className="api-error" role="alert">
               Unable to process local audio: {localIngestError}
+            </p>
+          )}
+          {analysisError && (
+            <p className="api-error" role="alert" data-testid="analysis-error">
+              Analysis failed (track kept locally, not synced): {analysisError}
+            </p>
+          )}
+          {syncError && (
+            <p className="api-error" role="alert" data-testid="sync-error">
+              Metadata sync failed (track kept locally): {syncError}
             </p>
           )}
           <LibraryColumn
