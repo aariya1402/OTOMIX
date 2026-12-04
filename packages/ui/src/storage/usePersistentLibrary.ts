@@ -6,12 +6,15 @@
 // marked 'needsFile', never deleted. A persisted analysis config fingerprint that differs from
 // the current one marks the track 'staleAnalysis' ("re-analysis recommended"), never re-run.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AudioMetadataPayload } from '../api/client';
 import type { LibraryTrack, PartialFactor } from '../state/library';
 import { currentAnalysisConfigVersion } from './analysis-version';
 import { reattachHandle } from './file-handles';
 import type { FileHandleLike } from './file-handles';
 import { isIndexedDbAvailable, openIndexedDbLibraryStore } from './indexed-db';
 import type { LibraryStore, PersistedPartialFactor, PersistedTrack } from './library-store';
+import { drainSyncQueue } from './sync-queue';
+import type { SendMetadata } from './sync-queue';
 
 export interface PersistenceOptions {
   /** undefined: open the default IndexedDB when available; null: persistence disabled. */
@@ -19,6 +22,10 @@ export interface PersistenceOptions {
   /** Creates (and tracks for revocation) a blob URL for a re-attached file. */
   readonly createObjectUrl: (file: File) => string;
   readonly onStorageError: (message: string) => void;
+  /** Gateway backup call (POST /api/v1/ingest-metadata). Never receives audio bytes. */
+  readonly sendMetadata: SendMetadata;
+  /** A queue item the gateway rejected for good (or after the retry cap). */
+  readonly onSyncFailure: (message: string) => void;
 }
 
 export interface PersistAnalyzedInput {
@@ -27,6 +34,8 @@ export interface PersistAnalyzedInput {
   readonly sizeBytes: number;
   readonly durationMs: number;
   readonly handle?: FileHandleLike | undefined;
+  /** JSON metadata queued for the gateway backup. */
+  readonly payload: AudioMetadataPayload;
 }
 
 export type AttachPickedResult =
@@ -61,10 +70,70 @@ export function usePersistentLibrary(options: PersistenceOptions) {
   const [needsFileIds, setNeedsFileIds] = useState<ReadonlySet<string>>(new Set());
   const [staleIds, setStaleIds] = useState<ReadonlySet<string>>(new Set());
   const [serverTrackIds, setServerTrackIds] = useState<ReadonlySet<string>>(new Set());
+  const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
+  const [failedIds, setFailedIds] = useState<ReadonlySet<string>>(new Set());
   const storeRef = useRef<LibraryStore | null>(null);
   const recordsRef = useRef(new Map<string, PersistedTrack>());
   const optionsRef = useRef(options);
   optionsRef.current = options;
+  const mountedRef = useRef(true);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const drainChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const drainRef = useRef<(ignoreBackoff: boolean) => Promise<void>>(async () => {});
+
+  const refreshQueueMarkers = useCallback(async (store: LibraryStore): Promise<void> => {
+    const queue = await store.listQueue();
+    if (!mountedRef.current) return;
+    setPendingIds(new Set(queue.filter((item) => item.status === 'pending').map((item) => item.trackId)));
+    setFailedIds(new Set(queue.filter((item) => item.status === 'failed').map((item) => item.trackId)));
+  }, []);
+
+  // Drains are serialised so a write, the 'online' event and a retry timer never overlap.
+  const drainOnce = useCallback(async (ignoreBackoff: boolean): Promise<void> => {
+    const store = storeRef.current;
+    if (!store) return;
+    try {
+      const result = await drainSyncQueue(store, (payload) => optionsRef.current.sendMetadata(payload), {
+        ignoreBackoff,
+      });
+      if (!mountedRef.current) return;
+      if (result.synced.length > 0) {
+        setServerTrackIds((current) => new Set([...current, ...result.synced.map((entry) => entry.serverTrackId)]));
+      }
+      for (const failure of result.failed) {
+        optionsRef.current.onSyncFailure(`${failure.trackId}: ${failure.message}`);
+      }
+      await refreshQueueMarkers(store);
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      retryTimerRef.current =
+        result.retryAt === null
+          ? null
+          : setTimeout(() => void drainRef.current(false), Math.max(0, result.retryAt - Date.now()));
+    } catch (error: unknown) {
+      if (mountedRef.current) optionsRef.current.onStorageError(`Sync queue unavailable: ${errorMessage(error)}`);
+    }
+  }, [refreshQueueMarkers]);
+
+  const drain = useCallback(
+    (ignoreBackoff: boolean): Promise<void> => {
+      const next = drainChainRef.current.then(() => drainOnce(ignoreBackoff));
+      drainChainRef.current = next.catch(() => undefined);
+      return next;
+    },
+    [drainOnce]
+  );
+  drainRef.current = drain;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const onOnline = (): void => void drainRef.current(true);
+    window.addEventListener('online', onOnline);
+    return () => {
+      mountedRef.current = false;
+      window.removeEventListener('online', onOnline);
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -107,6 +176,7 @@ export function usePersistentLibrary(options: PersistenceOptions) {
       setNeedsFileIds(needsFile);
       setStaleIds(stale);
       setServerTrackIds(serverIds);
+      await refreshQueueMarkers(store);
     };
 
     void hydrate()
@@ -114,7 +184,10 @@ export function usePersistentLibrary(options: PersistenceOptions) {
         if (!cancelled) optionsRef.current.onStorageError(`Local library unavailable: ${errorMessage(error)}`);
       })
       .finally(() => {
-        if (!cancelled) setHydrating(false);
+        if (cancelled) return;
+        setHydrating(false);
+        // App start: items left over from a previous session are retried immediately.
+        void drainRef.current(true);
       });
 
     return () => {
@@ -122,9 +195,12 @@ export function usePersistentLibrary(options: PersistenceOptions) {
       storeRef.current = null;
       owned?.close();
     };
-  }, [options.store]);
+  }, [options.store, refreshQueueMarkers]);
 
-  /** Writes the analysed track to IndexedDB. Returns false when there is no usable store. */
+  /**
+   * Writes the analysed track to IndexedDB first, then queues its metadata and attempts an
+   * immediate drain. Returns false when there is no usable store (the caller syncs directly).
+   */
   const persistAnalyzed = useCallback(async (input: PersistAnalyzedInput): Promise<boolean> => {
     const store = storeRef.current;
     if (!store) return false;
@@ -150,12 +226,23 @@ export function usePersistentLibrary(options: PersistenceOptions) {
     try {
       await store.putTrack(record);
       recordsRef.current.set(record.trackId, record);
-      return true;
+      await store.putQueueItem({
+        trackId: record.trackId,
+        payload: input.payload,
+        status: 'pending',
+        attempts: 0,
+        serverFailures: 0,
+        nextAttemptAt: 0,
+        createdAt: record.createdAt,
+      });
+      await refreshQueueMarkers(store);
     } catch (error: unknown) {
       optionsRef.current.onStorageError(`Could not save "${record.title}" locally: ${errorMessage(error)}`);
       return false;
     }
-  }, []);
+    await drain(true);
+    return true;
+  }, [drain, refreshQueueMarkers]);
 
   const clearNeedsFile = useCallback((trackId: string) => {
     setNeedsFileIds((current) => {
@@ -197,8 +284,10 @@ export function usePersistentLibrary(options: PersistenceOptions) {
     (trackId: string): readonly PartialFactor[] => [
       ...(needsFileIds.has(trackId) ? (['needsFile'] as const) : []),
       ...(staleIds.has(trackId) ? (['staleAnalysis'] as const) : []),
+      ...(pendingIds.has(trackId) ? (['syncPending'] as const) : []),
+      ...(failedIds.has(trackId) ? (['syncFailed'] as const) : []),
     ],
-    [needsFileIds, staleIds]
+    [needsFileIds, staleIds, pendingIds, failedIds]
   );
 
   return {

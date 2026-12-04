@@ -12,6 +12,7 @@ import type { LibraryState } from '../state/library';
 import { addTracks, emptyLibraryState, selectAllTracks, selectSelectableIds } from '../state/library';
 import { selectQueueIds, selectStarterTrack } from '../state/queue';
 import { fetchTracks, ingestAudioMetadata } from '../api/client';
+import type { AudioMetadataPayload } from '../api/client';
 import { AudioPlayerProvider, useAudioPlayer } from '../audio/AudioPlayerContext';
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
 import { computeStars, getAnalysisConfig } from '@otomix/core';
@@ -168,6 +169,8 @@ function MixPlanAppContent({
     ...(store !== undefined ? { store } : {}),
     createObjectUrl,
     onStorageError: setStorageError,
+    sendMetadata: (payload) => ingestAudioMetadata(payload),
+    onSyncFailure: setSyncError,
   });
   const { hydratedTracks, serverTrackIds, markersFor, persistAnalyzed, restoreAccess, attachPickedFile } = persistence;
 
@@ -462,25 +465,31 @@ function MixPlanAppContent({
         current.map((track) => (track.trackId === analyzedTrack.trackId ? analyzedTrack : track))
       );
 
-      // IndexedDB is the source of truth: the analysed track is saved before any gateway sync.
-      await persistAnalyzed({
+      const payload: AudioMetadataPayload = {
+        filename: file.name,
+        duration_ms: analysisInput.durationMs,
+        size_bytes: file.size,
+        title: localTrack.title,
+        bpm,
+        camelot_key: camelotKey,
+        energy,
+      };
+
+      // IndexedDB is the source of truth: the track is saved and queued before any gateway sync.
+      // A failed sync leaves it queued (badge) and never removes the track.
+      const persisted = await persistAnalyzed({
         track: analyzedTrack,
         fileName: file.name,
         sizeBytes: file.size,
         durationMs: analysisInput.durationMs,
         handle: handles?.[fileIndex],
+        payload,
       });
+      if (persisted) continue;
 
+      // No usable local store: sync directly, as before persistence existed.
       try {
-        await ingestAudioMetadata({
-          filename: file.name,
-          duration_ms: analysisInput.durationMs,
-          size_bytes: file.size,
-          title: localTrack.title,
-          bpm,
-          camelot_key: camelotKey,
-          energy,
-        });
+        await ingestAudioMetadata(payload);
       } catch (error: unknown) {
         setSyncError(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
       }

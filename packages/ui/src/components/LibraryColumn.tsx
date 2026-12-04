@@ -105,6 +105,24 @@ function TrackRow({
             re-analysis recommended
           </span>
         )}
+        {isPartial(track, 'syncPending') && (
+          <span
+            className="partial-badge"
+            data-testid={`sync-pending-badge-${track.trackId}`}
+            title="Saved on this device. Backup to the server is waiting for a connection."
+          >
+            sync pending
+          </span>
+        )}
+        {isPartial(track, 'syncFailed') && (
+          <span
+            className="partial-badge"
+            data-testid={`sync-failed-badge-${track.trackId}`}
+            title="The server rejected the metadata backup. The track is kept on this device."
+          >
+            sync failed
+          </span>
+        )}
       </div>
       <div className="cell bpm" data-testid={`bpm-${track.trackId}`}>
         {track.bpm.toFixed(1)} BPM

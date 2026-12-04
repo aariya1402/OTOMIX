@@ -14,8 +14,16 @@ export const UNMIXABLE_THRESHOLD = 0.4;
 // that passed ingest with File QC warnings (KI-A10). The numeric field holds no real value
 // for mixability/energy, so the UI shows "partial" instead of a score. Item 6 adds two runtime
 // markers derived on every load: 'needsFile' (the on-disk file could not be re-opened) and
-// 'staleAnalysis' (analysed under a different analysis config, re-analysis recommended).
-export type PartialFactor = 'mixability' | 'energy' | 'fileQc' | 'needsFile' | 'staleAnalysis';
+// 'staleAnalysis' (analysed under a different analysis config, re-analysis recommended), plus
+// 'syncPending' / 'syncFailed' for the gateway backup queue.
+export type PartialFactor =
+  | 'mixability'
+  | 'energy'
+  | 'fileQc'
+  | 'needsFile'
+  | 'staleAnalysis'
+  | 'syncPending'
+  | 'syncFailed';
 
 export function isPartial(track: LibraryTrack, factor: PartialFactor): boolean {
   return track.partialFactors?.includes(factor) ?? false;
