@@ -2,9 +2,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import Essentia from 'essentia.js/dist/essentia.js-core.es.js';
+import { EssentiaWASM } from 'essentia.js/dist/essentia-wasm.es.js';
 import { decodeAll } from '../src/decode';
 import type { DecodeFormat } from '../src/decode';
-import { analyzePcm, toCamelot } from '../src/analyze';
+import { analyzePcm, detectHasKick, ticksToT0Beats, toCamelot } from '../src/analyze';
 import type { EssentiaEngine } from '../src/analyze';
 import { analyzeWithEssentia } from '../src/essentia-browser';
 
@@ -19,6 +21,26 @@ async function decodeFixture(name: string, format: DecodeFormat): Promise<Float3
   return decoded.value.pcm;
 }
 
+function firstBeatTick(pcm: Float32Array): { bpm: number; tickSeconds: number } {
+  const engine = new Essentia(EssentiaWASM) as EssentiaEngine;
+  const signal = engine.arrayToVector(pcm);
+  try {
+    const rhythm = engine.RhythmExtractor2013(signal, 200, 'multifeature', 60);
+    try {
+      return { bpm: rhythm.bpm, tickSeconds: rhythm.ticks.get(0) };
+    } finally {
+      for (const value of Object.values(rhythm)) {
+        if (value !== null && typeof value === 'object' && typeof (value as { delete?: unknown }).delete === 'function') {
+          (value as { delete: () => void }).delete();
+        }
+      }
+    }
+  } finally {
+    signal.delete?.();
+    engine.shutdown();
+  }
+}
+
 describe('analyzeWithEssentia on real decoded fixtures', () => {
   for (const [name, format] of [
     ['5s-48khz-stereo.flac', 'flac'],
@@ -30,7 +52,7 @@ describe('analyzeWithEssentia on real decoded fixtures', () => {
       const result = analyzeWithEssentia(pcm, 44100);
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      const { bpm, camelotKey, energy } = result.value;
+      const { bpm, camelotKey, energy, T0Beats, hasKick } = result.value;
       expect(Number.isFinite(bpm)).toBe(true);
       expect(bpm).toBeGreaterThan(0);
       expect(bpm).not.toBe(120);
@@ -40,6 +62,9 @@ describe('analyzeWithEssentia on real decoded fixtures', () => {
       expect(energy).toBeGreaterThanOrEqual(0);
       expect(energy).toBeLessThanOrEqual(1);
       expect(energy).not.toBe(4.5);
+      expect(Number.isFinite(T0Beats)).toBe(true);
+      expect(T0Beats).toBeGreaterThanOrEqual(0);
+      expect(typeof hasKick).toBe('boolean');
     });
   }
 
@@ -96,6 +121,45 @@ describe('analyzeWithEssentia on real decoded fixtures', () => {
     if (!result.ok) return;
     expect(Math.abs(result.value.bpm - 128)).toBeLessThan(3);
     expect(['8B', '8A']).toContain(result.value.camelotKey);
+    expect(result.value.T0Beats).toBeGreaterThanOrEqual(0);
+    expect(result.value.hasKick).toBe(true);
+  });
+
+  it('(a) real kick and ambient FLAC fixtures produce different measured hasKick values', async () => {
+    const kickPcm = await decodeFixture('24s-kick-128bpm.flac', 'flac');
+    const ambientPcm = await decodeFixture('12s-ambient.flac', 'flac');
+    const kickResult = analyzeWithEssentia(kickPcm, 44100);
+    const ambientResult = analyzeWithEssentia(ambientPcm, 44100);
+
+    expect(kickResult.ok).toBe(true);
+    expect(ambientResult.ok).toBe(true);
+    if (!kickResult.ok || !ambientResult.ok) return;
+    expect(kickResult.value.hasKick).toBe(true);
+    expect(ambientResult.value.hasKick).toBe(false);
+    expect(kickResult.value.hasKick).not.toBe(ambientResult.value.hasKick);
+  });
+
+  it('(b) T0Beats converts the first real Essentia tick back to the same tick within one sample', async () => {
+    const pcm = await decodeFixture('24s-kick-128bpm.flac', 'flac');
+    const analyzed = analyzeWithEssentia(pcm, 44100);
+    expect(analyzed.ok).toBe(true);
+    if (!analyzed.ok) return;
+
+    const tick = firstBeatTick(pcm);
+    expect(tick.bpm).toBe(analyzed.value.bpm);
+    expect(Math.abs((analyzed.value.T0Beats / analyzed.value.bpm) * 60 - tick.tickSeconds))
+      .toBeLessThanOrEqual(1 / 44100);
+  });
+});
+
+describe('beat-grid helpers', () => {
+  it('converts the first Essentia tick from seconds to track-own beats', () => {
+    const ticks = {
+      size: () => 3,
+      get: (index: number) => [0.5, 0.96875, 1.4375][index]!,
+      delete: vi.fn(),
+    };
+    expect(ticksToT0Beats(ticks, 128)).toBeCloseTo(0.5 * 128 / 60, 6);
   });
 });
 

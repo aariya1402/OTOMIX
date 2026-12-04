@@ -19,6 +19,8 @@ export interface AnalysisFeatures {
   bpm: number;
   camelotKey: string;
   energy: number;
+  T0Beats: number;
+  hasKick: boolean;
 }
 
 export type AnalysisResult =
@@ -33,6 +35,7 @@ export interface EssentiaEngine {
   arrayToVector(input: Float32Array): Disposable;
   RhythmExtractor2013(signal: unknown, maxTempo: number, method: string, minTempo: number): {
     bpm: number;
+    ticks: EssentiaFloatVector;
   } & Record<string, unknown>;
   KeyExtractor(
     audio: unknown,
@@ -56,6 +59,11 @@ export interface EssentiaEngine {
   Danceability(signal: unknown): { danceability: number } & Record<string, unknown>;
   DynamicComplexity(signal: unknown): { dynamicComplexity: number } & Record<string, unknown>;
   shutdown(): void;
+}
+
+interface EssentiaFloatVector extends Disposable {
+  size(): number;
+  get(index: number): number;
 }
 
 const PITCH_CLASS: Readonly<Record<string, number>> = {
@@ -97,6 +105,67 @@ function isUsablePcm(pcm: Float32Array): boolean {
     if (!Number.isFinite(pcm[index])) return false;
   }
   return true;
+}
+
+export function ticksToT0Beats(ticks: EssentiaFloatVector, bpm: number): number | undefined {
+  if (!Number.isFinite(bpm) || bpm <= 0 || ticks.size() === 0) return undefined;
+  const firstTick = ticks.get(0);
+  if (!Number.isFinite(firstTick) || firstTick < 0) return undefined;
+  return firstTick * bpm / 60;
+}
+
+/** Detects repeated low-frequency transients without inventing kick data at the UI or DB boundary. */
+export function detectHasKick(pcm: Float32Array, sampleRate: number): boolean {
+  if (!isUsablePcm(pcm) || sampleRate <= 0 || pcm.length < 441) return false;
+
+  const frameSize = Math.max(1, Math.round(sampleRate * 0.01));
+  const cutoff = 150;
+  const alpha = (2 * Math.PI * cutoff) / (sampleRate + 2 * Math.PI * cutoff);
+  let low = 0;
+  let lowFiltered = 0;
+  let blockStart = 0;
+  let blockSum = 0;
+  const frameRms: number[] = [];
+
+  for (let index = 0; index < pcm.length; index += 1) {
+    const value = pcm[index] ?? 0;
+    low += alpha * (value - low);
+    lowFiltered += alpha * (low - lowFiltered);
+    blockSum += lowFiltered * lowFiltered;
+    if (index - blockStart + 1 === frameSize || index === pcm.length - 1) {
+      frameRms.push(Math.sqrt(blockSum / (index - blockStart + 1)));
+      blockSum = 0;
+      blockStart = index + 1;
+    }
+  }
+
+  if (frameRms.length < 20) return false;
+  const baselineFrames = [...frameRms].sort((a, b) => a - b);
+  const median = baselineFrames[Math.floor(baselineFrames.length / 2)] ?? 0;
+  if (!(median >= 0)) return false;
+  const threshold = median * 2.25 + 1e-5;
+  const transientFrames: number[] = [];
+
+  for (let index = 1; index < frameRms.length - 1; index += 1) {
+    const value = frameRms[index] ?? 0;
+    if (
+      value >= threshold &&
+      value >= (frameRms[index - 1] ?? 0) &&
+      value >= (frameRms[index + 1] ?? 0)
+    ) {
+      transientFrames.push(index);
+    }
+  }
+
+  if (transientFrames.length === 0) return false;
+  const clusters: number[] = [];
+  for (const frame of transientFrames) {
+    const previous = clusters[clusters.length - 1];
+    if (previous === undefined || frame - previous >= Math.max(8, Math.round(sampleRate / frameSize / 10))) {
+      clusters.push(frame);
+    }
+  }
+  return clusters.length >= 2;
 }
 
 function collectDisposables(into: Disposable[], output: Record<string, unknown>): void {
@@ -166,7 +235,13 @@ export function analyzePcm(
       return failure('ANALYSIS_FAILED', `Energy score out of range (${energy})`);
     }
 
-    return { ok: true, value: { bpm, camelotKey, energy } };
+    const T0Beats = ticksToT0Beats(rhythm.ticks, bpm);
+    if (T0Beats === undefined) {
+      return failure('ANALYSIS_FAILED', 'Essentia returned no usable beat tick for T0');
+    }
+    const hasKick = detectHasKick(pcm, sampleRate);
+
+    return { ok: true, value: { bpm, camelotKey, energy, T0Beats, hasKick } };
   } catch (error: unknown) {
     return failure('ANALYSIS_FAILED', error instanceof Error ? error.message : String(error));
   } finally {

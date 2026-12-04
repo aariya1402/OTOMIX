@@ -14,6 +14,8 @@ export interface AnalysisFeatures {
   bpm: number;
   camelotKey: string;
   energy: number;
+  T0Beats: number;
+  hasKick: boolean;
 }
 export type AnalysisResult =
   | { ok: true; value: AnalysisFeatures }
