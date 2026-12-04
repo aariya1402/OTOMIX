@@ -390,7 +390,7 @@ Adapter policy tests: `packages/adapter/test/ingest-local-qc.spec.ts`. UI tests 
 10. Native-only differences between the stub and a real `BiquadFilterNode` are covered by the KI-A12 probe, not by vitest.
 11. FLAC took more than one iteration on a new test while it was being written (test-API and scaling misreads of the wasm decoder, plus one real encoder fix: the sample-rate code in the frame header). It was not a blind retry loop. For MP3, two test-harness mistakes were fixed (the global `fetch` stub broke the library's data-URL read, then my captured real `fetch` was captured after the stub), and the Chrome probe needed one window alignment for the encoder delay; none changed the encoder.
 
-### KI-A14 — P08 preview controller (M01) (PARTIAL: crossfade preview is real; chop and runtime observer are not)
+### KI-A14 — P08 preview controller (M01) (PARTIAL: crossfade preview is real; chop remains blocked; runtime observer is resolved in KI-A19)
 
 **Status:** PARTIAL. Pressing Play Mix on a queue now plays the mix with a compiled, schedule-driven crossfade between adjacent tracks. M01 stays `TODO` in `tasks.json` on purpose: its Independent Test ("two `playbackRate` ramps equal to the window and slice events on the `chopGrid`") is not met literally (see Boundary). Commits: `9678814f` (controller, schedule builder, duration probe, `AudioPlayerContext` orchestration, legacy shell move, tests) and `50de2ea2` (Play Mix wiring, degraded marker, `QueueColumn` local-track fix, tests). Beat-based correction: `ab9f4942` (core safety-net window, see KI-A17) and `9935f4a8` (preview schedule, probe and player use beats). KI-A15 implementation: `b5d76bd1` (Essentia T0/kick extraction) and `a48f4d6f` (IndexedDB v2, catalog metadata and real planner consumption). Docs commit: this entry.
 
@@ -419,7 +419,7 @@ Adapter policy tests: `packages/adapter/test/ingest-local-qc.spec.ts`. UI tests 
 
 **Timing limits:** tracks play through `HTMLAudioElement` and `MediaElementSource`, so a start cannot be sample-scheduled; each track start is a `setTimeout` plus `audio.play()` and can be off by tens of milliseconds. The gain ramps themselves are on the `AudioContext` clock and exact. The start of track N+1 is not locked to the start of the ramp at sample level. Replacing the elements with decoded `AudioBufferSourceNode`s would fix that and costs memory.
 
-**Boundary with M02:** M02 (runtime observer, `preview-observer.ts`) is still TODO and was not touched. The controller exposes `status`, `degraded`, `error` and `schedule` through `subscribe` and `getState`, which is what an observer can read; nothing consumes the worklet `error` message yet.
+**Boundary with M02:** M02's runtime observer is resolved in KI-A19. It subscribes to the preview controller and surfaces controller status, degraded state, preview error, schedule total beats and derived current beat. Real frame-time measurement remains deferred to KI-A19a.
 
 **M01 completion dependency:** M01 remains PARTIAL and waits on KI-A16a and KI-A16b.
 
@@ -471,6 +471,17 @@ A18.1b landed in commit `234b8de3`. The JSDoc on all three beat output fields de
 - **A18.4 (seconds contract removal): SHELVED** until a concrete consumer requires the beat fields.
 
 The three steps remain future work; do not resume them until a concrete consumer for these beat output fields exists.
+
+### KI-A19 — Runtime observer M02 (RESOLVED)
+
+**Status:** RESOLVED. The `usePreviewObserver` hook subscribes to the preview controller and surfaces `status`, `degraded`, `currentBeat`, `totalBeats` and `error`. `currentBeat` is derived from the preview handle clock and playback schedule, clamped to the schedule bounds.
+
+- **Subscription lifecycle:** subscribes on mount, updates from controller notifications, runs a 16 ms interval only while playing to derive `currentBeat`, clears the interval on idle and unsubscribes on unmount.
+- **Degraded mode:** reflects `preparePreview().isDegraded` and injected frame timing through `injectFrameTiming`; starvation marks the observer degraded.
+- **Deferred measurement:** `frameTimeMs` is currently an injection port with no production measurement caller. **KI-A19a deferred:** send measured frame timing from the worklet to the main thread and pass it to `injectFrameTiming`; no date promised.
+- **Verification:** `packages/ui/test/preview/observer.spec.tsx`, `packages/ui/test/preview/controller.spec.ts`, `packages/ui/test/MixPlanApp.catalog-grid.spec.tsx`, and `packages/ui/test/MixPlanApp.preview.spec.tsx`.
+- **Commits:** feature `c6629cf1afa5b40b3ede8a288b90517ca31a5bc0`; tests and all-workspace baseline `4430a236454240addf86705d8f5ba212fdecd354`.
+- **M01 remains PARTIAL** and blocked on KI-A16a and KI-A16b; this entry does not change M01's status.
 
 ## Appendix — Session commits
 
