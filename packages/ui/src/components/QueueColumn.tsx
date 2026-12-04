@@ -36,6 +36,10 @@ export interface QueueColumnProps {
   readonly currentTrackId?: string | null;
   readonly isPlayingMix?: boolean;
   readonly isExporting?: boolean;
+  /** True while a preview is preparing or playing (keeps Stop available before the first sample). */
+  readonly isPreviewing?: boolean;
+  /** True when the preview runs without the AudioWorklet DSP (chop windows skipped). */
+  readonly previewDegraded?: boolean;
 }
 
 function EmptyState({ onDrop, onDragOver }: { readonly onDrop: (e: React.DragEvent) => void; readonly onDragOver: (e: React.DragEvent) => void }): React.ReactElement {
@@ -201,9 +205,14 @@ export function QueueColumn({
   currentTrackId,
   isPlayingMix = false,
   isExporting = false,
+  isPreviewing = false,
+  previewDegraded = false,
 }: QueueColumnProps): React.ReactElement {
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
-  const canPlayMix = queueIds.length > 0 && queueIds.every((trackId) => Boolean(libraryTracks[trackId]?.url));
+  const canPlayMix = queueIds.length > 0 && queueIds.every((trackId) => {
+    const track = libraryTracks[trackId];
+    return Boolean(track?.url || track?.localUrl);
+  });
 
   const playbackControls = (
     <div className="queue-playback-controls">
@@ -255,10 +264,15 @@ export function QueueColumn({
           {EXPORT_STAGE_LABELS[exportStage]}
         </span>
       )}
+      {isPreviewing && previewDegraded && (
+        <span className="preview-degraded" role="status" data-testid="preview-degraded">
+          Degraded preview: AudioWorklet unavailable, chop windows skipped
+        </span>
+      )}
       <button
         className="stop-audio"
         type="button"
-        disabled={!currentTrackId}
+        disabled={!currentTrackId && !isPreviewing}
         onClick={onStopAudio}
       >
         Stop

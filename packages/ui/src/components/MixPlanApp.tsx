@@ -15,6 +15,8 @@ import { fetchTracks, ingestAudioMetadata } from '../api/client';
 import type { AudioMetadataPayload } from '../api/client';
 import { AudioPlayerProvider, useAudioPlayer } from '../audio/AudioPlayerContext';
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
+import { usePreviewController } from '../preview/controller';
+import type { PreviewTrack } from '../preview/controller';
 import { DEFAULT_EXPORT_FORMAT, computeStars, getAnalysisConfig } from '@otomix/core';
 import type { ExportFormatId } from '@otomix/core';
 import { checkLimitsForLocal } from '../../../adapter/src/ingest/limits';
@@ -149,6 +151,7 @@ function MixPlanAppContent({
   store
 }: MixPlanAppProps): React.ReactElement {
   const audioPlayer = useAudioPlayer();
+  const preview = usePreviewController(audioPlayer);
   const [exportFormat, setExportFormat] = useState<ExportFormatId>(DEFAULT_EXPORT_FORMAT);
   const [apiTracks, setApiTracks] = useState<readonly LibraryTrack[]>([]);
   const [localTracks, setLocalTracks] = useState<readonly LibraryTrack[]>([]);
@@ -274,6 +277,19 @@ function MixPlanAppContent({
       .map((track): AudioTrackSource => ({
         trackId: track.trackId,
         title: track.title,
+        ...(track.url !== undefined ? { url: track.url } : {}),
+        ...(track.localUrl ? { localUrl: track.localUrl } : {}),
+      })),
+    [libraryTracksRecord, queueIds]
+  );
+  const previewTracks = useMemo(
+    () => queueIds
+      .map((trackId) => libraryTracksRecord[trackId])
+      .filter((track): track is LibraryTrack => track !== undefined)
+      .map((track): PreviewTrack => ({
+        trackId: track.trackId,
+        title: track.title,
+        bpm: track.bpm,
         ...(track.url !== undefined ? { url: track.url } : {}),
         ...(track.localUrl ? { localUrl: track.localUrl } : {}),
       })),
@@ -499,8 +515,8 @@ function MixPlanAppContent({
   }, [persistAnalyzed]);
 
   const handlePlayMix = useCallback(
-    () => audioPlayer.playMix(queuedTracks),
-    [audioPlayer, queuedTracks]
+    () => preview.preview(previewTracks),
+    [preview, previewTracks]
   );
   const handleExportMix = useCallback(
     () => audioPlayer.exportMix(queuedTracks, { format: exportFormat }),
@@ -593,18 +609,21 @@ function MixPlanAppContent({
             onSetStarterTrack={onSetStarterTrack}
             {...(bestMixPlanTrackId ? { onGenerateMixPlan: handleGenerateMixPlan } : {})}
             onPlayTrack={audioPlayer.playTrack}
-            onStopAudio={audioPlayer.stop}
+            onStopAudio={preview.stop}
             onPlayMix={handlePlayMix}
             onExportMix={handleExportMix}
             exportFormat={exportFormat}
             onExportFormatChange={setExportFormat}
             exportStage={audioPlayer.exportStage}
             currentTrackId={audioPlayer.currentTrackId}
-            isPlayingMix={audioPlayer.isPlayingMix}
+            isPlayingMix={audioPlayer.isPlayingMix || preview.state.status !== 'idle'}
             isExporting={audioPlayer.isExporting}
+            isPreviewing={preview.state.status !== 'idle'}
+            previewDegraded={preview.state.degraded}
           />
         </div>
       </div>
+      {preview.state.error && <p className="audio-error" role="alert" data-testid="preview-error">{preview.state.error}</p>}
       {audioPlayer.error && <p className="audio-error" role="alert">{audioPlayer.error}</p>}
     </div>
   );

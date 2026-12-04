@@ -346,4 +346,44 @@ describe('QueueColumn (P08-T02-S01-M02)', () => {
       expect(screen.getByRole('button', { name: /Exporting/ })).toBeDisabled();
     });
   });
+
+  describe('preview controls (P08-T06-S01-M01)', () => {
+    const base = {
+      libraryTracks: {
+        'track-a': createTrack({ trackId: 'track-a', localUrl: 'blob:a' }),
+        'track-b': createTrack({ trackId: 'track-b', localUrl: 'blob:b' }),
+      },
+      onAddToQueue: mockOnAddToQueue,
+      onRemoveFromQueue: mockOnRemoveFromQueue,
+      onReorderQueue: mockOnReorderQueue,
+      onSetStarterTrack: mockOnSetStarterTrack,
+    };
+
+    it('enables Play Mix for local-first tracks that only have a blob URL', () => {
+      const onPlayMix = vi.fn(async () => {});
+      render(<QueueColumn {...base} queueIds={['track-a', 'track-b']} onPlayMix={onPlayMix} />);
+      const button = screen.getByRole('button', { name: 'Play Mix' });
+      expect(button).toBeEnabled();
+      fireEvent.click(button);
+      expect(onPlayMix).toHaveBeenCalledOnce();
+    });
+
+    it('(f) shows a degraded marker only while a preview is running without the AudioWorklet', () => {
+      const { rerender } = render(<QueueColumn {...base} queueIds={['track-a']} isPreviewing previewDegraded />);
+      expect(screen.getByTestId('preview-degraded')).toHaveTextContent(/chop windows skipped/);
+
+      rerender(<QueueColumn {...base} queueIds={['track-a']} isPreviewing previewDegraded={false} />);
+      expect(screen.queryByTestId('preview-degraded')).toBeNull();
+
+      rerender(<QueueColumn {...base} queueIds={['track-a']} previewDegraded />);
+      expect(screen.queryByTestId('preview-degraded')).toBeNull();
+    });
+
+    it('keeps Stop available while a preview is still preparing', () => {
+      const { rerender } = render(<QueueColumn {...base} queueIds={['track-a']} onStopAudio={vi.fn()} />);
+      expect(document.querySelector('.stop-audio')).toBeDisabled();
+      rerender(<QueueColumn {...base} queueIds={['track-a']} onStopAudio={vi.fn()} isPreviewing />);
+      expect(document.querySelector('.stop-audio')).toBeEnabled();
+    });
+  });
 });
