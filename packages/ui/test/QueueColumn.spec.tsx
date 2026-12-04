@@ -313,29 +313,29 @@ describe('QueueColumn (P08-T02-S01-M02)', () => {
       onExportMix: vi.fn(async () => {}),
     };
 
-    it('(f) lists WAV and FLAC as selectable and MP3 as disabled with the reason', () => {
+    it('(f) lists WAV, FLAC and MP3 as selectable, none disabled', () => {
       render(<QueueColumn {...base} onExportFormatChange={vi.fn()} />);
       const options = Array.from((screen.getByLabelText('Export format') as HTMLSelectElement).options);
 
       expect(options.map((option) => [option.value, option.disabled])).toEqual([
         ['wav', false],
         ['flac', false],
-        ['mp3', true],
+        ['mp3', false],
       ]);
-      expect(options[2]!.textContent).toContain('unavailable');
-      expect(options[2]!.title).toMatch(/LGPL/);
+      expect(options[2]!.textContent).toBe('MP3');
+      expect(options[2]!.textContent).not.toContain('unavailable');
     });
 
-    it('(f) selecting the deferred MP3 format does not change the format', () => {
+    it('(f) selecting MP3 changes the format', () => {
       const onExportFormatChange = vi.fn();
       render(<QueueColumn {...base} onExportFormatChange={onExportFormatChange} />);
       const select = screen.getByLabelText('Export format');
 
       fireEvent.change(select, { target: { value: 'mp3' } });
-      expect(onExportFormatChange).not.toHaveBeenCalled();
+      expect(onExportFormatChange).toHaveBeenCalledWith('mp3');
 
       fireEvent.change(select, { target: { value: 'flac' } });
-      expect(onExportFormatChange).toHaveBeenCalledWith('flac');
+      expect(onExportFormatChange).toHaveBeenLastCalledWith('flac');
     });
 
     it('shows the export stage and locks the selector while exporting', () => {

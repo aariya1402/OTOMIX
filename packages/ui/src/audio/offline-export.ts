@@ -1,6 +1,7 @@
 import { ExportFormatUnavailableError, encodeExport, getExportFormat, planMixLayout } from '@otomix/core';
 import type { AudioParamAutomation, ExportFormatId, TransitionPlan } from '@otomix/core';
 import { createDspChain } from './dsp-chain';
+import { encodeMp3 } from './mp3-encoder';
 
 export const EXPORT_SAMPLE_RATE = 44100;
 export const EXPORT_CHANNELS = 2;
@@ -132,12 +133,15 @@ export async function renderMixOffline(options: RenderMixOptions): Promise<Rende
   }
 }
 
-/** Renders the mix offline and encodes it. Throws for formats without an encoder. */
+/** Renders the mix offline and encodes it. MP3 is encoded here (lazy WASM); WAV and FLAC come from core. */
 export async function exportMixToBytes(options: ExportMixOptions): Promise<ExportedMix> {
   const format = getExportFormat(options.format);
   if (!format.available) throw new ExportFormatUnavailableError(format);
   const rendered = await renderMixOffline(options);
   options.onStage?.('encoding');
-  const bytes = encodeExport(options.format, rendered.channels, rendered.sampleRate);
+  const bytes =
+    options.format === 'mp3'
+      ? await encodeMp3(rendered.channels, rendered.sampleRate)
+      : encodeExport(options.format, rendered.channels, rendered.sampleRate);
   return { bytes, sampleRate: rendered.sampleRate, duration: rendered.duration, dspDegraded: rendered.dspDegraded };
 }

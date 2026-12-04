@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { encodeWav } from '@otomix/core';
+import { encodeWav, EXPORT_FORMATS } from '@otomix/core';
 import type { TransitionPlan } from '@otomix/core';
 import { exportMixToBytes, renderMixOffline } from '../src/audio/offline-export';
 import {
@@ -202,11 +202,18 @@ describe('exportMixToBytes', () => {
     }
   });
 
-  it('(f) refuses the deferred MP3 format before rendering anything', async () => {
-    const factory = vi.fn(createContext);
-    await expect(
-      exportMixToBytes({ sources: [wavFile(tone(0.5, 440))], createContext: factory, format: 'mp3' })
-    ).rejects.toThrow(/MP3 export is unavailable/);
-    expect(factory).not.toHaveBeenCalled();
+  it('(f) refuses a format flagged unavailable before rendering anything', async () => {
+    const mp3 = EXPORT_FORMATS.find((format) => format.id === 'mp3')!;
+    const original = { ...mp3 };
+    Object.assign(mp3, { available: false, unavailableReason: 'disabled for test' });
+    try {
+      const factory = vi.fn(createContext);
+      await expect(
+        exportMixToBytes({ sources: [wavFile(tone(0.5, 440))], createContext: factory, format: 'mp3' })
+      ).rejects.toThrow(/MP3 export is unavailable/);
+      expect(factory).not.toHaveBeenCalled();
+    } finally {
+      Object.assign(mp3, original);
+    }
   });
 });

@@ -64,20 +64,21 @@ describe('planMixLayout', () => {
 });
 
 describe('export formats', () => {
-  it('marks WAV and FLAC active and MP3 deferred with a reason', () => {
+  it('marks WAV, FLAC and MP3 all active', () => {
     expect(EXPORT_FORMATS.map((f) => [f.id, f.available])).toEqual([
       ['wav', true],
       ['flac', true],
-      ['mp3', false],
+      ['mp3', true],
     ]);
-    expect(getExportFormat('mp3').unavailableReason).toMatch(/LGPL/);
+    expect(getExportFormat('mp3').unavailableReason).toBeUndefined();
   });
 
-  it('dispatches to the right container and refuses deferred formats', () => {
+  it('dispatches WAV and FLAC in core; MP3 is encoded by the UI package, not core', () => {
     const pcm = [new Float32Array(64)];
     expect(String.fromCharCode(...encodeExport('wav', pcm, 44100).subarray(0, 4))).toBe('RIFF');
     expect(String.fromCharCode(...encodeExport('flac', pcm, 44100).subarray(0, 4))).toBe('fLaC');
-    expect(() => encodeExport('mp3', pcm, 44100)).toThrow(ExportFormatUnavailableError);
+    expect(() => encodeExport('mp3', pcm, 44100)).toThrow(/encoded by the UI package/);
+    expect(() => encodeExport('mp3', pcm, 44100)).not.toThrow(ExportFormatUnavailableError);
   });
 
   it('names files with the format extension', () => {

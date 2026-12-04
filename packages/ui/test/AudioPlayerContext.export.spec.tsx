@@ -11,6 +11,8 @@ import type { AudioTrackSource } from '../src/audio/AudioPlayerContext';
 import { StubOfflineContext, StubWorkletNode, decodeWavForTest } from './helpers/offline-audio-stub';
 
 const RATE = 44100;
+// Captured before any test stubs fetch, so the encoder's data: URL read can reach the real one.
+const realFetch = globalThis.fetch;
 
 function toneWav(seconds: number): Blob {
   const samples = new Float32Array(Math.round(seconds * RATE));
@@ -120,14 +122,24 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('(f) a deferred MP3 export shows an error and neither opens the picker nor renders', async () => {
+  it('(g) an MP3 export saves a real 320 kbps MP3 and still never touches /api/v1/ingest', async () => {
+    // The encoder inlines its WASM as a data: URL and reads it with fetch; that is local, not a network call.
+    fetchSpy.mockImplementation(async (input: unknown) =>
+      String(input).startsWith('data:') ? realFetch(String(input)) : new Response('{}')
+    );
     renderProbe('mp3');
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/MP3 export is unavailable/);
-    expect(picker).not.toHaveBeenCalled();
-    expect(StubOfflineContext.instances).toHaveLength(0);
-    expect(fetchAudioBlobMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(written).toHaveLength(1), { timeout: 5000 });
+    expect((picker.mock.calls[0]![0] as { suggestedName: string }).suggestedName).toBe('otomix-mix.mp3');
+    const file = written[0]!;
+    expect(file[0]).toBe(0xff);
+    expect(file[1]! & 0xe0).toBe(0xe0);
+    expect(file[2]! >> 4).toBe(0xe);
+    expect(String.fromCharCode(...file.subarray(0, 4))).not.toBe('RIFF');
+    expect(screen.queryByRole('alert')).toBeNull();
+    const networkCalls = fetchSpy.mock.calls.map(([input]) => String(input)).filter((url) => !url.startsWith('data:'));
+    expect(networkCalls).toEqual([]);
   });
 
   it('does nothing further when the user cancels the save dialog', async () => {
