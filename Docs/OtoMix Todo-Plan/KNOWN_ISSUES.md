@@ -421,6 +421,8 @@ Adapter policy tests: `packages/adapter/test/ingest-local-qc.spec.ts`. UI tests 
 
 **Boundary with M02:** M02 (runtime observer, `preview-observer.ts`) is still TODO and was not touched. The controller exposes `status`, `degraded`, `error` and `schedule` through `subscribe` and `getState`, which is what an observer can read; nothing consumes the worklet `error` message yet.
 
+**M01 completion dependency:** M01 remains PARTIAL and waits on KI-A16a and KI-A16b.
+
 **Legacy and removed files:**
 - `packages/ui/src/mixplan/preview-controller.ts` (an audio-less timer shell) moved with `git mv` to `packages/ui/src/preview/legacy-timer.ts` with the header `// legacy: M01 shell that was never wired to audio; superseded by controller.ts`. Its spec `packages/ui/test/preview.controller.spec.ts` only had its import changed. `preview-observer.ts` does not import the shell and stays in `mixplan/`. `verify-otomix.ps1` (a repo-root repair script) still names the old path; it was not touched.
 - `Docs/OtoMix Todo-Plan/OTOMIX_P08_DONE_Evidence.md` was deleted at the owner's request. It stated M01 was DONE while `tasks.json` said TODO and the code never called `scheduleTransition`.
@@ -437,9 +439,20 @@ Adapter policy tests: `packages/adapter/test/ingest-local-qc.spec.ts`. UI tests 
 - **Unit decision:** `TrackGridParams.T0` remains in seconds. Preview converts `T0Beats -> T0Seconds` with `beatsToSeconds(T0Beats, bpm)` immediately before `planTransition`. Duration is also passed to core as seconds via the existing API. Internal preview timing stays beats; core's existing mixed `TransitionPlan` unit names remain in scope (KI-A14).
 - **Planner result:** preview calls `planTransition` for complete grid data. Kick-less tracks can choose `RUNG_STATIC_120_GRID`; short tracks can choose `RUNG_SILENT_LOOP`. When the core returns `RUNG_NONE`, or a returned plan conflicts with the 120 BPM preview timeline, preview falls back to the 16-beat safety crossfade and does not claim a concrete lock. KI-A16 chop placement remains deferred.
 
-### KI-A16 — Chop windows are not placed in the preview (DEFERRED)
+### KI-A16a — chopGrid semantics mismatch (BLOCKED on design)
 
-The mixplan carries no chop grid or slice placement, so M01 generates no `chop.mute` automation. The worklet supports it (KI-A12). Decisions needed before it can be built: (1) which beats of a transition are muted (the start beat and length in beats per window, snapped to `chopGrid`); (2) whether placement depends on `hasKick` or the phrase structure (needs KI-A15); (3) the `chopGrid` source, since `DEFAULT_ADMIN_TUNING` is a literal (KI-A12 limit 3); (4) how chop interacts with a per-track crossfade given the master-level worklet (KI-A14 finding 1).
+- Spec §3.8 lists `chopGrid` as a note value (1/8, 1/16, 1/32).
+- Code interprets `DEFAULT_ADMIN_TUNING.chopGrid = 16` as 1/16 BEAT (= 1/64 note), 4x finer than the spec.
+- Fix scope: change `chopGrid` meaning to "note denominator" across `transition-compile.ts`, `worklet-driver.ts`, `DEFAULT_ADMIN_TUNING`, and any test that asserts the grid. This is a separate task with its own gate. Do not attempt here.
+- Concrete next step: decide if code should convert note -> beat as `beatPerSlice = 4 / chopGrid` (so `chopGrid = 16` -> 0.25 beat), or keep `chopGrid` as subdivision count and rename the constant.
+- Blocked on: owner decision on the conversion convention.
+
+### KI-A16b — chop pattern (BLOCKED on design)
+
+- Spec does not state which slices mute, how often, or whether chop applies to outgoing only or both (current shared DSP path applies to both; per-track chop needs a graph rewrite).
+- Concrete next step: decide a pattern (e.g. mute every other 1/16 note within the first 8 beats of the 16-beat window, applied to both tracks) and accept the 64-window worklet limit as the constraint.
+- Depends on: KI-A16a.
+- Blocks: M01 (Preview controller) reaching COMPLETE.
 
 ### KI-A17 — Safety-net crossfade window was the 16-bar main window (RESOLVED)
 
