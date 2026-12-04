@@ -106,6 +106,15 @@ function QueueRow({
               partial energy
             </span>
           )}
+          {isPartial(track, 'fileQc') && (
+            <span
+              className="partial-badge"
+              data-testid={`queue-qc-badge-${track.trackId}`}
+              title={`File QC: ${track.qcIssueCodes?.join(', ') ?? 'issues found'}`}
+            >
+              QC
+            </span>
+          )}
         </div>
       </div>
       <div className="track-actions">

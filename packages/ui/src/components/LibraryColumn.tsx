@@ -72,6 +72,15 @@ function TrackRow({
     >
       <div className="cell title" data-testid={`title-${track.trackId}`} title={track.title}>
         {track.title}
+        {isPartial(track, 'fileQc') && (
+          <span
+            className="partial-badge"
+            data-testid={`qc-badge-${track.trackId}`}
+            title={`File QC: ${track.qcIssueCodes?.join(', ') ?? 'issues found'}`}
+          >
+            QC
+          </span>
+        )}
       </div>
       <div className="cell bpm" data-testid={`bpm-${track.trackId}`}>
         {track.bpm.toFixed(1)} BPM

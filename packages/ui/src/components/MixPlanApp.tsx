@@ -19,7 +19,7 @@ import { checkLimitsForLocal } from '../../../adapter/src/ingest/limits';
 import { extractTagsForLocal } from '../../../adapter/src/ingest/tags';
 import { sniffForLocal } from '../../../adapter/src/ingest/sniff';
 import { ingestLocal, LocalIngestError } from '../../../adapter/src/ingest/ingest-local';
-import { runAnalysisWorkerLocal, runDecodeWorkerLocal } from '../../../adapter/src/ingest/decode-worker';
+import { runAnalysisWorkerLocal, runDecodeWorkerLocal, runQcWorkerLocal } from '../../../adapter/src/ingest/decode-worker';
 import type { AnalysisFeatures, DecodeFormat } from '../../../adapter/src/ingest/decode-worker';
 import decodeWorkerUrl from '../../../workers/src/browser.ts?worker&url';
 
@@ -283,6 +283,7 @@ function MixPlanAppContent({
     for (const file of files) {
       let localUrl: string | undefined;
       let localTrack: LibraryTrack;
+      let qcFlags: { qcIssueCodes: string[] } | undefined;
       let analysisInput: { pcm: Float32Array; sampleRate: number; durationMs: number };
       try {
         localUrl = URL.createObjectURL(file);
@@ -321,6 +322,15 @@ function MixPlanAppContent({
               }
               return { ok: true, value: decoded.value };
             },
+            // QC runs before the track exists: a reject (DISCONTINUITY_DETECTED, TRUE_PEAK_EXCEEDED
+            // above +1 dBTP) surfaces as INVALID_ARGUMENT from ingestLocal and nothing is added.
+            qc: async (pcm, sampleRate) => {
+              const report = await runQcWorkerLocal(pcm, sampleRate, decodeWorkerUrl);
+              if (!report.ok) {
+                throw new LocalIngestError('QC_FAILED', report.error.message);
+              }
+              return report.value;
+            },
             extractTags: (audioBytes, format) => {
               const tags = extractTagsForLocal(audioBytes, getDecodeFormat(format));
               return { displayMetadata: Object.fromEntries(Object.entries(tags.displayMetadata)) };
@@ -329,6 +339,8 @@ function MixPlanAppContent({
         );
 
         const taggedTitle = result.displayMetadata.title;
+        const qcIssueCodes = result.qc?.issues.map((issue) => issue.code) ?? [];
+        qcFlags = qcIssueCodes.length > 0 ? { qcIssueCodes } : undefined;
         localTrack = {
           trackId: createLocalTrackId(),
           title: typeof taggedTitle === 'string' && taggedTitle.length > 0 ? taggedTitle : file.name,
@@ -338,6 +350,7 @@ function MixPlanAppContent({
           energyStars: 0,
           mixability: 0,
           isWildcard: false,
+          ...(qcFlags ? { partialFactors: ['fileQc'] as const, qcIssueCodes: qcFlags.qcIssueCodes } : {}),
         };
         analysisInput = {
           pcm: result.pcm,
@@ -375,7 +388,7 @@ function MixPlanAppContent({
         energyStars: computeStars(energy, getAnalysisConfig().energy.stars),
         // Item 4 measures BPM, key and 4 of 9 energy factors; the six mixability
         // factors need grid/kick/vocal analysis that is not built yet (KI-A8, KI-A9).
-        partialFactors: ['mixability', 'energy'],
+        partialFactors: qcFlags ? ['mixability', 'energy', 'fileQc'] : ['mixability', 'energy'],
       };
       setLocalTracks((current) =>
         current.map((track) => (track.trackId === analyzedTrack.trackId ? analyzedTrack : track))

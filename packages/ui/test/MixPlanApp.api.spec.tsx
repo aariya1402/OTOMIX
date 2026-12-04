@@ -7,10 +7,12 @@ import { addTracks, emptyLibraryState } from '../src/state/library';
 import { emptyQueueState } from '../src/state/queue';
 import { fetchTracks, ingestAudioMetadata } from '../src/api/client';
 import { ingestLocal } from '../../adapter/src/ingest/ingest-local';
-import { runAnalysisWorkerLocal, runDecodeWorkerLocal } from '../../adapter/src/ingest/decode-worker';
-import type { AnalysisResult, DecodeResult } from '../../adapter/src/ingest/decode-worker';
+import { runAnalysisWorkerLocal, runDecodeWorkerLocal, runQcWorkerLocal } from '../../adapter/src/ingest/decode-worker';
+import type { AnalysisResult, DecodeResult, FileQcResult } from '../../adapter/src/ingest/decode-worker';
 import { decodeAll } from '../../workers/src/decode';
-import { analyzeWithEssentia } from '../../workers/src/essentia-browser';
+import { analyzeWithEssentia, runFileQcWithEssentia } from '../../workers/src/essentia-browser';
+import { hostileWav } from '../../workers/test/qc/hostile-fixtures';
+import type { HostileKind } from '../../workers/test/qc/hostile-fixtures';
 
 vi.mock('../src/api/client', () => ({
   fetchTracks: vi.fn(),
@@ -25,6 +27,7 @@ vi.mock('../../adapter/src/ingest/ingest-local', async (importOriginal) => {
 vi.mock('../../adapter/src/ingest/decode-worker', () => ({
   runDecodeWorkerLocal: vi.fn(),
   runAnalysisWorkerLocal: vi.fn(),
+  runQcWorkerLocal: vi.fn(),
 }));
 
 const mockedFetchTracks = vi.mocked(fetchTracks);
@@ -32,6 +35,7 @@ const mockedIngestAudioMetadata = vi.mocked(ingestAudioMetadata);
 const mockedIngestLocal = vi.mocked(ingestLocal);
 const mockedRunDecodeWorkerLocal = vi.mocked(runDecodeWorkerLocal);
 const mockedRunAnalysisWorkerLocal = vi.mocked(runAnalysisWorkerLocal);
+const mockedRunQcWorkerLocal = vi.mocked(runQcWorkerLocal);
 
 const FLAC_FIXTURE = new Uint8Array(
   fs.readFileSync(path.resolve(__dirname, '../../workers/test/fixtures/5s-48khz-stereo.flac'))
@@ -50,6 +54,21 @@ function useRealAnalysisTransport(gate?: Promise<void>): void {
     if (gate) await gate;
     return analyzeWithEssentia(pcm, sampleRate) as AnalysisResult;
   });
+}
+
+function useRealQcTransport(): void {
+  mockedRunQcWorkerLocal.mockImplementation(
+    async (pcm, sampleRate) => runFileQcWithEssentia(pcm, sampleRate) as FileQcResult
+  );
+}
+
+function createWavFile(kind: HostileKind): File {
+  const bytes = hostileWav(kind);
+  const file = new File([bytes], `${kind}.wav`, { type: 'audio/wav' });
+  const arrayBuffer = new ArrayBuffer(bytes.length);
+  new Uint8Array(arrayBuffer).set(bytes);
+  Object.defineProperty(file, 'arrayBuffer', { value: () => Promise.resolve(arrayBuffer) });
+  return file;
 }
 
 function assertNoAudioUpload(fetchSpy: ReturnType<typeof vi.fn<typeof fetch>>): void {
@@ -122,6 +141,8 @@ describe('MixPlanApp catalog integration', () => {
     mockedIngestLocal.mockClear();
     mockedRunDecodeWorkerLocal.mockReset();
     mockedRunAnalysisWorkerLocal.mockReset();
+    mockedRunQcWorkerLocal.mockReset();
+    useRealQcTransport();
   });
 
   afterEach(() => {
@@ -242,6 +263,10 @@ describe('MixPlanApp catalog integration', () => {
     expect(screen.getByTestId(/^energy-partial-local-/)).toBeInTheDocument();
     expect(screen.queryByText('0%')).not.toBeInTheDocument();
 
+    // (a) File QC ran on the decoded 44.1 kHz PCM and the clean FLAC carries no QC badge
+    expect(mockedRunQcWorkerLocal).toHaveBeenCalledOnce();
+    expect(mockedRunQcWorkerLocal.mock.calls[0]?.[1]).toBe(44100);
+    expect(screen.queryByTestId(/^qc-badge-/)).not.toBeInTheDocument();
     // (g) audio bytes never reach /api/v1/ingest
     assertNoAudioUpload(fetchSpy);
     expect(mockedFetchTracks).toHaveBeenCalledOnce();
@@ -313,6 +338,65 @@ describe('MixPlanApp catalog integration', () => {
     expect(mockedIngestAudioMetadata).not.toHaveBeenCalled();
   }, 30000);
 
+
+  it.each([
+    ['discontinuity', 'DISCONTINUITY_DETECTED'],
+    ['truePeakReject', 'TRUE_PEAK_EXCEEDED'],
+  ] as const)('rejects a hostile %s file with INVALID_ARGUMENT and never adds the track', async (kind, code) => {
+    mockedFetchTracks.mockResolvedValue({ items: [], next_cursor: null });
+    const fetchSpy = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchSpy);
+    vi.stubGlobal('Audio', ImmediateAudio);
+    vi.stubGlobal('URL', TestURL);
+    useRealDecodeTransport();
+    useRealAnalysisTransport();
+    renderApp();
+
+    const file = createWavFile(kind);
+    await selectFlac(file);
+
+    // (c) error names INVALID_ARGUMENT and the detector code; the track is absent
+    const alert = await screen.findByText(/Unable to process local audio/);
+    expect(alert).toHaveTextContent('INVALID_ARGUMENT');
+    expect(alert).toHaveTextContent(code);
+    expect(screen.queryByText(file.name)).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^track-row-local-/)).not.toBeInTheDocument();
+    expect(mockedRunAnalysisWorkerLocal).not.toHaveBeenCalled();
+    expect(mockedIngestAudioMetadata).not.toHaveBeenCalled();
+    // (d) no audio bytes reach /api/v1/ingest
+    assertNoAudioUpload(fetchSpy);
+  }, 30000);
+
+  it('keeps a click-flagged file as a local track with a visible QC badge (not rejected)', async () => {
+    mockedFetchTracks.mockResolvedValue({ items: [], next_cursor: null });
+    const fetchSpy = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchSpy);
+    vi.stubGlobal('Audio', ImmediateAudio);
+    vi.stubGlobal('URL', TestURL);
+    useRealDecodeTransport();
+    useRealAnalysisTransport();
+    mockedIngestAudioMetadata.mockResolvedValue({
+      track_id: 'server-track',
+      title: 'clicks.wav',
+      bpm: 1,
+      camelot_key: '1A',
+      energy: 0.5,
+    });
+    renderApp();
+
+    const file = createWavFile('clicks');
+    await selectFlac(file);
+
+    // (e) the flagged track is added, carries the QC marker, and still goes on to analysis
+    const badge = await screen.findByTestId(/^qc-badge-local-/);
+    expect(badge).toHaveAttribute('title', expect.stringContaining('CLICK_DETECTED'));
+    expect(screen.getByText(file.name)).toBeInTheDocument();
+    await waitFor(() => expect(mockedRunAnalysisWorkerLocal).toHaveBeenCalledOnce());
+    expect(screen.queryByText(/INVALID_ARGUMENT/)).not.toBeInTheDocument();
+    // the QC marker survives the analysis update of the track
+    await waitFor(() => expect(screen.getByTestId(/^qc-badge-local-/)).toBeInTheDocument());
+    assertNoAudioUpload(fetchSpy);
+  }, 30000);
 
   it('shows decode errors and does not add a track when local decoding fails', async () => {
     mockedFetchTracks.mockResolvedValue({ items: [], next_cursor: null });
