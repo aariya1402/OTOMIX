@@ -330,7 +330,7 @@ Adapter policy tests: `packages/adapter/test/ingest-local-qc.spec.ts`. UI tests 
 - Native `BiquadFilterNode`: EQ (low shelf 250 Hz, peaking 1 kHz, high shelf 4 kHz) and a lowpass filter. Driven by AudioParam ramps. Not wrapped in a worklet.
 - `AudioWorkletNode('otomix-processor')`: sample-accurate chop mute windows (raised-cosine ramps, capped at half a window) and the master gain envelope. AudioParam timing is not sample-accurate. An empty schedule is a bit-exact copy.
 - Pure functions in `packages/core/src/dsp/` (used by the worklet and by Node tests): `webAudioBiquadCoeffs`, `eqProfileToBiquadSpecs`, `filterToBiquadSpec`, `gainSegmentValue`, `sampleGainEnvelope`, `chopWindowGain`, `sampleChopWindows`, `ScheduleBuffers` / `renderScheduleBlock`, `compileTransitionSchedule`. `WorkletDspDriver` implements `DspPort`.
-- Chain: `source → trackGain → eqLow → eqMid → eqHigh → [lowpass, wired in on the first filter.cutoffHz automation] → worklet → masterGain → destination + MediaRecorder destination`. Export therefore records post-DSP audio.
+- Chain: `source → trackGain → eqLow → eqMid → eqHigh → [lowpass, wired in on the first filter.cutoffHz automation] → worklet → masterGain → destination`. Export no longer uses a recording destination (see KI-A13: it renders offline through the same chain).
 - `AudioPlayerContext` exposes `scheduleTransition({plan, automations, startDelay?})` and `isDspDegraded`. `startDelay` is an extra optional argument beyond `DspPort.scheduleTransition`.
 
 **Param-id vocabulary (new, in `transition-compile.ts`):** `gain`, `chop.mute`, `eq.low.gainDb`, `eq.mid.gainDb`, `eq.high.gainDb`, `filter.cutoffHz`. Unknown ids (for example `rate`) are returned as `ignored`. `gain` time is the arrival beat. `chop.mute` time is the start beat and `targetValue` is the length in beats, both snapped to the admin `chopGrid`. A schedule with more than 64 gain segments or chop windows is rejected: the worklet clears it and posts `{type:'error'}`.
@@ -351,6 +351,47 @@ Adapter policy tests: `packages/adapter/test/ingest-local-qc.spec.ts`. UI tests 
 9. **Test flake (pre-existing, not Item 7):** `persistence.sync.spec.tsx` waits 1 s (`findByTestId` default) for a badge while real Essentia analysis takes about 0.8 to 1.0 s. It failed 3 tests in one full-suite run under parallel load and passed in isolation and in the next full run. Next step: raise the `findBy` timeout in that spec.
 
 **Handoff to P08 (still TODO, out of scope):** `P08-T06-S01-M01` (preview controller, `packages/ui/src/preview/controller.ts`) must call `AudioPlayerContext.scheduleTransition` with a compiled plan, and `P08-T06-S01-M02` (runtime observer) must consume `isDspDegraded` and the worklet `error` message. Next step: build the controller against the `scheduleTransition` contract above.
+
+### KI-A13 — Local export via OfflineAudioContext (RESOLVED for WAV and FLAC; MP3 DEFERRED, owner decision)
+
+**Status:** RESOLVED for Item 8 except MP3. The real-time `MediaRecorder` to `audio/webm` export is removed. `exportMix` now decodes the queue locally, renders it offline through the same DSP chain as playback, encodes it and saves it to disk. Commits: `57887154` (core encoders, mix layout, format registry), `73dcc921` (offline render, save target, `exportMix`), `50d2548a` (format selector UI). This supersedes the KI-A12 chain note that export records post-DSP audio from a `MediaRecorder` destination.
+
+| Format | Status | Implementation | Licence / cost |
+|---|---|---|---|
+| WAV | ACTIVE | Pure TS, 16-bit PCM RIFF, mono or stereo, 4 GiB cap (`core/src/audio/wav-encoder.ts`) | none, no dependency |
+| FLAC | ACTIVE | Pure TS, 16-bit, 1 to 8 channels, CONSTANT / FIXED (order 0 to 4, partitioned Rice) / VERBATIM subframes, CRC-8 and CRC-16 per frame (`core/src/audio/flac-encoder.ts`) | none, no dependency |
+| MP3 | DEFERRED, shown disabled in the UI with the reason as a title | no encoder installed | see below |
+
+**Dependencies and bundle:** none added; `pnpm-lock.yaml` is unchanged. Build total 3,076,016 B against the 3,063,626 B baseline, so +12,390 B (gate: under 2 MB). The processor chunk is unchanged at 4,045 B.
+
+**Why MP3 is deferred (licence evidence from the npm registry on 2026-12-04, not guessed):**
+- `@breezystack/lamejs` 1.2.7: LGPL-3.0. This is the fork suggested in the task; it is not permissive.
+- `lamejs` 1.2.1: LGPL-3.0.
+- `wasm-media-encoders` 0.7.0: MIT wrapper, but its `mp3.wasm` is the reference LAME compiled to WASM, and LAME is LGPL. The packed `mp3.wasm` is 132,999 B raw and 66,147 B gzipped.
+- `libflacjs` 5.6.0: MIT, 8 MB unpacked. Not needed, because FLAC is implemented in TS.
+- ffmpeg.wasm was rejected up front (AGPL). The repo only contains decoders (`@wasm-audio-decoders/flac`, `mpg123-decoder`, `node-wav`) plus server-side `ffmpeg-static` and `@ffmpeg-installer`; none is an encoder.
+
+**Next step to enable MP3 (needs owner approval of an LGPL-derived component):** install `wasm-media-encoders` and load it as a lazy chunk (about 66 KB gzipped) so it is fetched only when MP3 is chosen and its WASM can be replaced by the user (LGPL relinking). Then add an `mp3` branch to `encodeExport` and set `available: true` in `EXPORT_FORMATS`. The UI, save path and tests need no other change.
+
+**Render path (`packages/ui/src/audio/offline-export.ts`):** each queued track is decoded with the browser's decoder; `planMixLayout` places tracks with the same crossfade the live player uses (fade = min(4 s, both lengths)); an `OfflineAudioContext` at 44.1 kHz stereo is built with `createDspChain` (the same graph as playback, widened to `BaseAudioContext`); per-track gain automation is scheduled; any `MixTransition` goes through `DspPort.scheduleTransition`; then `startRendering`. A 30-minute cap rejects longer mixes before allocation. Cancellation checks happen between stages.
+
+**Save path (`save-target.ts`):** `showSaveFilePicker` with the file name and mime type when present, called as the first await so the click's user activation is still valid. The user cancelling returns without error. Any other picker error, or no picker, falls back to an anchor download. File names are `otomix-mix.<ext>`. Stages (loading, rendering, encoding, saving) are shown next to the button and errors use the existing alert.
+
+**Verification:**
+- Unit: core encoder specs (header and PCM round-trip); `packages/workers/test/flac-encode.roundtrip.spec.ts` decodes real FLAC output with `@wasm-audio-decoders/flac` and compares sample-exact (an independent ffmpeg decode of the same bytes also matched with 0 mismatches during development).
+- UI: `offline-export.spec.ts` runs the real chain on a functional `OfflineAudioContext` stand-in (real `Biquad` maths and the real `OtomixProcessor`), with an independent WAV reader. Chop silence, identity, crossfade timeline, degraded mode, abort, MP3 refusal and not-WebM are asserted. `save-target.spec.tsx`, `AudioPlayerContext.export.spec.tsx` (including no request to `/api/v1/ingest` and no `MediaRecorder`) and the selector tests in `QueueColumn.spec.tsx` cover the rest.
+- Real Chrome (ad-hoc, not committed, script kept outside the repo): the real `offline-export.ts` was bundled with Vite using the app config and run on a real `OfflineAudioContext` with the built worklet. The chop window was exactly silent in the exported WAV, samples outside it were identical to the dry export (max diff 0), the file decoded natively (stereo, 44.1 kHz, 88,200 frames) and the FLAC decoded natively to the same samples as the WAV (max diff 0; 76,570 B against 352,844 B). The worklet was not degraded. This is the only check of the native render path; vitest has no native `OfflineAudioContext`.
+
+**Deviations / limits:**
+1. MP3 is deferred (above). The test-plan item (b) "MP3 frame header and duration" could not be run; the disabled-state and no-export checks replace it.
+2. The task's suggested encoder (`@breezystack/lamejs`) is LGPL-3.0, so it was not installed.
+3. My exported type is named `ExportFormatDescriptor` because `ExportFormat` already exists in `core/src/dsp/encoder.ts`.
+4. `dsp-chain.ts` types were widened from `AudioContext` to `BaseAudioContext` (type-only, 3 lines) so the same chain can be built offline. No runtime change.
+5. FLAC encoder limits: 16-bit only, no stereo decorrelation, fixed predictors only (no LPC), zero MD5 in STREAMINFO. Frames carry their own sample-rate code because decoders that read frame by frame (the wasm one) have no STREAMINFO. Files are larger than libFLAC output at high compression; upgrade path: add LPC and stereo decorrelation in `flac-encoder.ts`, or install a permissive WASM encoder such as `libflacjs` (MIT, 8 MB unpacked, lazy-load it) if size matters more than the zero-dependency design.
+6. Nothing calls `scheduleTransition` for export yet (P08), so the app exports without chop windows. The API accepts `transitions` and is tested. Worklet messages posted just before rendering can arrive late in a real browser; a 50 ms settle delay covers this (confirmed in the Chrome probe) and is not a hard guarantee.
+7. Render and encode are fully in memory (30-minute cap). `startRendering` cannot be cancelled mid-render, and the Stop button is disabled when nothing is playing, so Stop cannot cancel an export from the UI yet.
+8. Native-only differences between the stub and a real `BiquadFilterNode` are covered by the KI-A12 probe, not by vitest.
+9. FLAC took more than one iteration on a new test while it was being written (test-API and scaling misreads of the wasm decoder, plus one real encoder fix: the sample-rate code in the frame header). It was not a blind retry loop.
 
 ## Appendix — Session commits
 
