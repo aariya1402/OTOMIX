@@ -2,12 +2,21 @@
 //
 // Redux-shaped state for the track library. Keeps all tracks in a normalized
 // byId map with an allIds array for insertion order. Provides a selectableIds
-// selector that filters out unmixable tracks (mixability < 0.4).
+// selector that filters out unmixable tracks (mixability < 0.4); tracks whose
+// mixability was not measured are kept selectable and flagged as partial.
 //
 // Rule: Wildcard tracks are kept in the library but flagged; they are not
 //       selectable for normal mixing.
 
 export const UNMIXABLE_THRESHOLD = 0.4;
+
+// A factor listed here was not measured for the track (KI-A8, KI-A9). The numeric
+// field holds no real value, so the UI shows "partial" instead of a score.
+export type PartialFactor = 'mixability' | 'energy';
+
+export function isPartial(track: LibraryTrack, factor: PartialFactor): boolean {
+  return track.partialFactors?.includes(factor) ?? false;
+}
 
 export interface LibraryTrack {
   readonly trackId: string;
@@ -19,6 +28,7 @@ export interface LibraryTrack {
   readonly energyStars: number;
   readonly mixability: number;
   readonly isWildcard: boolean;
+  readonly partialFactors?: readonly PartialFactor[];
 }
 
 export interface LibraryState {
@@ -74,7 +84,9 @@ export function clearLibrary(): LibraryState {
 export function selectSelectableIds(state: LibraryState): readonly string[] {
   return state.allIds.filter((id) => {
     const track = state.byId[id];
-    return track && track.mixability >= UNMIXABLE_THRESHOLD && !track.isWildcard;
+    if (!track || track.isWildcard) return false;
+    // An unmeasured mixability is unknown, not zero, so it cannot mark the track unmixable.
+    return isPartial(track, 'mixability') || track.mixability >= UNMIXABLE_THRESHOLD;
   });
 }
 

@@ -233,6 +233,15 @@ describe('MixPlanApp catalog integration', () => {
     expect(screen.getByTestId(/^key-local-/)).toHaveTextContent(payload?.camelot_key ?? 'missing');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
+    // KI-A8/KI-A9: analyzed tracks are selectable and visibly partial instead of showing 0%.
+    const row = screen.getByTestId(/^track-row-local-/);
+    expect(row).toHaveClass('selectable');
+    expect(row).not.toHaveClass('unmixable');
+    expect(row).toHaveAttribute('draggable', 'true');
+    expect(screen.getByTestId(/^mixability-partial-local-/)).toBeInTheDocument();
+    expect(screen.getByTestId(/^energy-partial-local-/)).toBeInTheDocument();
+    expect(screen.queryByText('0%')).not.toBeInTheDocument();
+
     // (g) audio bytes never reach /api/v1/ingest
     assertNoAudioUpload(fetchSpy);
     expect(mockedFetchTracks).toHaveBeenCalledOnce();

@@ -379,6 +379,16 @@ button {
   text-align: right;
 }
 
+.partial-badge {
+  margin-left: 0.35rem;
+  padding: 0 0.35rem;
+  border: 1px solid #8a7a3a;
+  border-radius: 999px;
+  color: #e6d27a;
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
 .wildcard-badge {
   position: absolute;
   top: 0.25rem;

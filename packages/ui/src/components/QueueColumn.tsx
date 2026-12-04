@@ -5,6 +5,7 @@
 
 import React, { useState, useCallback } from 'react';
 import type { LibraryTrack } from '../state/library';
+import { isPartial } from '../state/library';
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
 
 export interface QueueColumnProps {
@@ -98,8 +99,13 @@ function QueueRow({
             {energyStars}
           </span>
           <span className="mixability" data-testid={`queue-mixability-${track.trackId}`}>
-            {mixabilityPercent}%
+            {isPartial(track, 'mixability') ? 'partial' : `${mixabilityPercent}%`}
           </span>
+          {isPartial(track, 'energy') && (
+            <span className="partial-badge" data-testid={`queue-energy-partial-${track.trackId}`}>
+              partial energy
+            </span>
+          )}
         </div>
       </div>
       <div className="track-actions">

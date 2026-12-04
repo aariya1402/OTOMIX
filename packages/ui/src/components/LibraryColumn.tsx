@@ -5,6 +5,7 @@
 
 import React, { useState } from 'react';
 import type { LibraryTrack } from '../state/library';
+import { isPartial } from '../state/library';
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
 
 export interface LibraryColumnProps {
@@ -82,15 +83,36 @@ function TrackRow({
         <span className="energy-stars" aria-label={`${track.energyStars} out of 5 energy`}>
           {energyStars}
         </span>
+        {isPartial(track, 'energy') && (
+          <span
+            className="partial-badge"
+            data-testid={`energy-partial-${track.trackId}`}
+            title="Energy uses 4 of 9 factors"
+          >
+            partial
+          </span>
+        )}
       </div>
       <div className="cell mixability" data-testid={`mixability-${track.trackId}`}>
-        <span className="mixability-bar">
+        {isPartial(track, 'mixability') ? (
           <span
-            className="mixability-fill"
-            style={{ width: `${mixabilityPercent}%` }}
-          />
-        </span>
-        <span className="mixability-value">{mixabilityPercent}%</span>
+            className="partial-badge"
+            data-testid={`mixability-partial-${track.trackId}`}
+            title="Mixability not measured yet"
+          >
+            partial
+          </span>
+        ) : (
+          <>
+            <span className="mixability-bar">
+              <span
+                className="mixability-fill"
+                style={{ width: `${mixabilityPercent}%` }}
+              />
+            </span>
+            <span className="mixability-value">{mixabilityPercent}%</span>
+          </>
+        )}
       </div>
       <button
         className="library-play"

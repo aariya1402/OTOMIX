@@ -373,6 +373,9 @@ function MixPlanAppContent({
         bpm,
         camelotKey,
         energyStars: computeStars(energy, getAnalysisConfig().energy.stars),
+        // Item 4 measures BPM, key and 4 of 9 energy factors; the six mixability
+        // factors need grid/kick/vocal analysis that is not built yet (KI-A8, KI-A9).
+        partialFactors: ['mixability', 'energy'],
       };
       setLocalTracks((current) =>
         current.map((track) => (track.trackId === analyzedTrack.trackId ? analyzedTrack : track))

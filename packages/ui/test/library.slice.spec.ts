@@ -119,6 +119,17 @@ describe('LibrarySlice - Normalized Library (P08-T01-S01-M02)', () => {
       expect(selectable).toEqual(['selectable']);
     });
 
+    it('keeps tracks with unmeasured mixability selectable, but not wildcards', () => {
+      const tracks = [
+        createTrack({ trackId: 'unmeasured', mixability: 0, partialFactors: ['mixability', 'energy'] }),
+        createTrack({ trackId: 'energy-only', mixability: 0, partialFactors: ['energy'] }),
+        createTrack({ trackId: 'partial-wildcard', mixability: 0, partialFactors: ['mixability'], isWildcard: true })
+      ];
+      const state = addTracks(emptyLibraryState(), tracks);
+
+      expect(selectSelectableIds(state)).toEqual(['unmeasured']);
+    });
+
     it('returns empty array when no tracks are selectable', () => {
       const tracks = [
         createTrack({ trackId: 'low-mix', mixability: 0.39 }),
