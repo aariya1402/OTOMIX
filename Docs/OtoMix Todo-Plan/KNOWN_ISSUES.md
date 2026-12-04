@@ -298,6 +298,30 @@ Adapter policy tests: `packages/adapter/test/ingest-local-qc.spec.ts`. UI tests 
 
 **Limitations:** QC runs on the decoded mono 44.1 kHz analysis PCM, so inter-channel true peak is underestimated by the downmix. Essentia detectors are frame-based (about 150 µs per frame-call per detector, roughly 46 s of detector time for a 10-minute track). Hostile fixtures are 44.1 kHz mono; the 48 kHz resampling path is covered by the clean repo fixtures and the 48 kHz true-peak unit tests.
 
+### KI-A11 — IndexedDB local-first persistence (RESOLVED, hybrid; real-browser check deferred)
+
+**Status:** RESOLVED in code and in tests that run the production store on an in-repo IDBFactory fake. It has not been exercised in a real browser (see Deferred). Commits: `a5b99a05` (storage adapter), `fbff47ef` (hydration and handles), `0bc0dc42` (sync queue).
+
+**Role (binding): HYBRID.** IndexedDB is the runtime source of truth. The gateway (`POST /api/v1/ingest-metadata`) is a backup target; local operation never needs it. A track is written to IndexedDB first, then queued, then drained.
+
+**Never stored:** PCM, `AudioBuffer`, Blobs or any typed array. `assertMetadataOnly` throws on any of them at `putTrack` / `putQueueItem` (test: `packages/ui/test/storage.spec.ts`). PCM is rebuilt from the on-disk file. The queue holds the same JSON that `ingestAudioMetadata` sends.
+
+**Schema (database `otomix-library`, version 1, `packages/ui/src/storage/`):** object stores `tracks` and `syncQueue`, both keyed by `trackId`. `PersistedTrack`: `trackId, title, bpm, camelotKey, energyStars, mixability, partialFactors (mixability|energy|fileQc only), qcIssueCodes, analysisConfigVersion, fileName, sizeBytes, durationMs, createdAt`, plus optional `serverTrackId` and `handle`. `SyncQueueItem`: `trackId, payload, status (pending|failed), attempts, serverFailures, nextAttemptAt, createdAt, lastError?`. Upgrade policy is additive only: a future version adds stores or fields and never rewrites or drops user data.
+
+**Hydration:** on mount the app lists the `tracks` store (rows show skeletons until it returns), re-attaches handles, and merges the result into the Library. API rows already represented by a stored `serverTrackId` are hidden so a synced track does not appear twice. Runtime markers (`needsFile`, `staleAnalysis`, `syncPending`, `syncFailed`) are derived on every load and never persisted.
+
+**FileSystemHandle policy:** handles are captured on drop (`DataTransferItem.getAsFileSystemHandle`, called synchronously inside the drop event) and through a picker button shown only when `showOpenFilePicker` exists; the plain "Browse files" input yields no handle. At load only already-granted permission is used (no prompt without a gesture). A track whose handle is missing, prompt-state, denied or gone is kept with a `needs file` badge. Clicking it requests permission (a user gesture); if that fails a re-pick prompt accepts only a file with the original byte size. A re-pick restores playback only: it does not re-analyse and does not store a new handle.
+
+**Deviation (`localUrl`):** the spec lists `localUrl (handle-backed)` as stored content. A blob URL dies with the page, so it is not persisted. The handle is the persisted equivalent and a fresh blob URL is created from it at hydration. When the handle is gone there is no blob to fall back to, so the track is kept with `needs file` and is not playable until the file is restored.
+
+**Analysis config version policy:** `packages/core/src/config/analysis-config.json` has no version field (the path in the task, `packages/core/config/`, does not exist). `analysisConfigVersion` is therefore an FNV-1a fingerprint of the canonical, key-sorted `getAnalysisConfig()` (`cfg-xxxxxxxx`). A mismatch shows `re-analysis recommended` on the track. Tracks are never deleted and never re-analysed automatically. The fingerprint is a content hash, not a semantic version: any config edit marks every track stale.
+
+**Sync queue:** drains after each write, on app start, on the window `online` event (both ignore backoff) and from a timer set to the earliest `nextAttemptAt`. Drains are serialised. Success removes the item and stores `serverTrackId`. A network failure (fetch rejected, no HTTP status) stays pending with backoff (2 s doubling to 60 s), is not counted against the cap, and shows `sync pending` with no error alert. HTTP 5xx, 408, 429, 401 and 403 stay pending, count toward the cap of 5 and then fail. Any other 4xx fails at once. A failed item shows `sync failed` plus an alert; the track stays in IndexedDB.
+
+**Tests:** `packages/ui/test/storage.spec.ts` (shape, queue policy, fingerprint, handle re-attach), `persistence.hydration.spec.tsx` (write, reload, stale marker, needs-file and re-pick), `persistence.sync.spec.tsx` (online drain, offline then `online` event, app-start retry, permanent failure, JSON-only network traffic). Test double: `fake-indexeddb` is not installed and not in `pnpm-lock.yaml`, so `packages/ui/test/helpers/fake-idb.ts` is a minimal in-repo IDBFactory (open/upgrade, transactions, put/get/getAll/delete). The production `openIndexedDbLibraryStore` runs unmodified on it; no store-level mock exists. The fake keeps `handle` by reference because Node cannot structured-clone the handle doubles.
+
+**Deferred:** (1) real-browser IndexedDB smoke test (Playwright or manual), since the fake is not validated against a real engine; (2) manual retry for `sync failed` items; (3) persist a handle for a re-picked file; (4) gateway deduplication: `ingest-metadata` has no idempotency key, so a retry after a lost response could create a duplicate catalog row, which was not verified; (5) a semantic `analysisConfigVersion` field in `analysis-config.json`.
+
 ## Appendix — Session commits
 
 | Commit | Purpose |
