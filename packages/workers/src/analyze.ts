@@ -4,7 +4,7 @@
 // browser Web Worker (ES build) and in the Node engine worker (UMD build).
 // Energy reuses the repo's computeEnergy() so the score keeps the §4.3 semantics.
 
-import { computeEnergy } from '@otomix/core/dist/features/energy.js';
+import { computeEnergy } from '@otomix/core';
 
 export const ANALYSIS_SAMPLE_RATE = 44100;
 const MIN_ANALYSIS_SAMPLES = ANALYSIS_SAMPLE_RATE * 2;
