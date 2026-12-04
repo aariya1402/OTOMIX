@@ -1,10 +1,31 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { fetchTracksMock, previewMock } = vi.hoisted(() => ({
-  fetchTracksMock: vi.fn(),
-  previewMock: vi.fn(),
-}));
+const { fetchTracksMock, previewMock, previewControllerBinding } = vi.hoisted(() => {
+  const previewMock = vi.fn();
+  const state = Object.freeze({
+    status: 'idle' as const,
+    degraded: false,
+    error: null,
+    schedule: null,
+  });
+  const controller = Object.freeze({
+    getState: () => state,
+    getCurrentBeat: () => null,
+    subscribe: vi.fn(() => () => {}),
+  });
+
+  return {
+    fetchTracksMock: vi.fn(),
+    previewMock,
+    previewControllerBinding: Object.freeze({
+      preview: previewMock,
+      stop: vi.fn(),
+      state,
+      controller,
+    }),
+  };
+});
 
 vi.mock('../src/api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/api/client')>();
@@ -12,11 +33,7 @@ vi.mock('../src/api/client', async (importOriginal) => {
 });
 
 vi.mock('../src/preview/controller', () => ({
-  usePreviewController: () => ({
-    preview: previewMock,
-    stop: vi.fn(),
-    state: { status: 'idle', degraded: false, error: null, schedule: null },
-  }),
+  usePreviewController: () => previewControllerBinding,
 }));
 
 import { MixPlanApp } from '../src/components/MixPlanApp';
