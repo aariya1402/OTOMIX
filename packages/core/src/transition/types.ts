@@ -23,11 +23,11 @@ export interface TransitionPlan {
   windowBeats: number;
   /** For RUNG_SILENT_LOOP: beats of silence padding needed (render-time). */
   paddingBeats?: number;
-  /** Incoming anchor position in beats. */
+  /** Beat position in the OUTGOING track's grid (outgoing.bpmSeed). */
   tInBeats?: number;
-  /** Outgoing anchor position in beats. */
+  /** Beat position in the OUTGOING track's grid (outgoing.bpmSeed). */
   tOutBeats?: number;
-  /** Alignment position in beats. */
+  /** Beat position in the OUTGOING track's grid (outgoing.bpmSeed). */
   alignToBeat?: number;
 }
 

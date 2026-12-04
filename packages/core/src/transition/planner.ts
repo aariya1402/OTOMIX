@@ -127,7 +127,7 @@ export function planTransition(
     return planSafetyNetCrossfade(incoming, outgoing);
   }
 
-  const tInBeats = (plan.tInSeconds * incoming.bpmSeed) / 60;
+  const tInBeats = (plan.tInSeconds * outgoing.bpmSeed) / 60;
   const tOutBeats = (plan.tOutSeconds * outgoing.bpmSeed) / 60;
   const alignToBeat = (plan.alignToSeconds * outgoing.bpmSeed) / 60;
   if (
