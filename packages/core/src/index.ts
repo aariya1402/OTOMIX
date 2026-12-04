@@ -64,6 +64,7 @@ export * from './dsp/worklet-driver.js';
 export * from './registry/worker-registry.js';
 export * from './pipeline/enrichment.js';
 export * from './selection/starter-track.js';
+export * from './features/energy.js';
 export * from './features/energy-silence.js';
 export * from './features/stars.js';
 export * from './features/cache-invalidate.js';
