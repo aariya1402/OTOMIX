@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { WorkletDspDriver } from '../src/dsp/worklet-driver';
+import { DEFAULT_ADMIN_TUNING, WorkletDspDriver } from '../src/dsp/worklet-driver';
 import type { DspMessageSink, NativeDspSink } from '../src/dsp/worklet-driver';
 import type { DspWorkletMessage } from '../src/dsp/transition-schedule';
 import type { TransitionPlan } from '../src/transition/types';
@@ -40,7 +40,8 @@ describe('WorkletDspDriver', () => {
     const message = post.mock.calls[0]![0] as Extract<DspWorkletMessage, { type: 'schedule' }>;
     expect(message.type).toBe('schedule');
     expect(message.schedule.gain[0]).toMatchObject({ startFrame: 96000, endFrame: 96000 + 48000, endGain: 0 });
-    expect(message.schedule.chops[0]).toMatchObject({ startFrame: 96000 + 24000 });
+    expect(message.schedule.chops).toHaveLength(17);
+    expect(message.schedule.chops).toContainEqual(expect.objectContaining({ startFrame: 96000 + 24000 }));
   });
 
   it('adds the start offset to the origin', () => {
@@ -62,10 +63,12 @@ describe('WorkletDspDriver', () => {
     });
   });
 
-  it('sends nothing to the worklet when only native parameters are scheduled', () => {
+  it('schedules the default chop pattern when only native parameters are scheduled', () => {
     const { driver, messages } = makeDriver();
     driver.scheduleTransition(plan, [{ paramId: 'filter.cutoffHz', targetValue: 500, time: 1, curve: 'linear' }]);
-    expect((messages as { postMessage: ReturnType<typeof vi.fn> }).postMessage).not.toHaveBeenCalled();
+    const post = (messages as { postMessage: ReturnType<typeof vi.fn> }).postMessage;
+    const message = post.mock.calls[0]![0] as Extract<DspWorkletMessage, { type: 'schedule' }>;
+    expect(message.schedule.chops).toHaveLength(16);
   });
 
   it('flush() clears the worklet schedule and resets native automation; stop() flushes', () => {
@@ -107,12 +110,20 @@ describe('WorkletDspDriver', () => {
   it('initialize() swaps the admin chop grid', () => {
     const { driver, messages } = makeDriver({ now: 0 });
     driver.initialize({
-      adminConfig: { enableLiveEffects: true, chopGrid: '1/8', crossfadeBeats: 0, rateMin: 1, rateMax: 1, swingThreshold: 0 },
+      adminConfig: {
+        ...DEFAULT_ADMIN_TUNING,
+        chopGrid: '1/8',
+        chopPattern: { ...DEFAULT_ADMIN_TUNING.chopPattern, enabled: false },
+        crossfadeBeats: 0,
+        rateMin: 1,
+        rateMax: 1,
+        swingThreshold: 0,
+      },
     } as never);
     driver.scheduleTransition(plan, [{ paramId: 'chop.mute', targetValue: 0.1, time: 0, curve: 'step' }]);
     const post = (messages as { postMessage: ReturnType<typeof vi.fn> }).postMessage;
     const chop = (post.mock.calls[0]![0] as { schedule: { chops: { startFrame: number; endFrame: number }[] } }).schedule.chops[0]!;
-    expect(chop.endFrame - chop.startFrame).toBe(3000);
+    expect(chop.endFrame - chop.startFrame).toBe(12000);
   });
 
   it('rejects a negative start offset', () => {

@@ -126,6 +126,7 @@ export function buildPreviewSchedule(timings: readonly PreviewTrackTiming[], sam
       // unit boundary: beats -> frames (the compiled worklet segments are absolute frames)
       originFrame: Math.round(offsetBeats * framesPerBeat),
       chopGrid: DEFAULT_ADMIN_TUNING.chopGrid,
+      chopPattern: { ...DEFAULT_ADMIN_TUNING.chopPattern, enabled: false },
       crossfadeBeats: DEFAULT_ADMIN_TUNING.crossfadeBeats,
     };
     const out = compileTransitionSchedule(

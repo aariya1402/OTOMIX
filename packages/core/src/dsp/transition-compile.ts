@@ -4,7 +4,7 @@ import type { ChopWindow } from './chop-window.js';
 import type { GainSegment } from './gain-envelope.js';
 import { MAX_CHOP_WINDOWS, MAX_GAIN_SEGMENTS } from './transition-schedule.js';
 import type { TransitionSchedule } from './transition-schedule.js';
-import type { ChopGrid } from '../config/transition-config.js';
+import type { ChopGrid, ChopPatternConfig } from '../config/transition-config.js';
 
 /**
  * Parameter ids understood by the real DSP driver.
@@ -48,6 +48,7 @@ export interface CompileOptions {
   /** Absolute context frame of beat 0 of the transition. */
   readonly originFrame: number;
   readonly chopGrid: ChopGrid;
+  readonly chopPattern: ChopPatternConfig;
   readonly crossfadeBeats: number;
   /** Degraded mode runs a plain crossfade: chop windows are dropped. */
   readonly degraded?: boolean;
@@ -67,6 +68,32 @@ function requireFinite(value: number, what: string): void {
   if (!Number.isFinite(value)) throw new RangeError(`${what} must be a finite number`);
 }
 
+function gridDenominator(grid: ChopGrid): number {
+  if (grid !== '1/8' && grid !== '1/16' && grid !== '1/32') {
+    throw new RangeError(`CHOP_GRID_UNSUPPORTED: ${grid}`);
+  }
+  return Number(grid.slice(2));
+}
+
+function validateChopPattern(pattern: ChopPatternConfig): number | null {
+  if (pattern.applyTo !== 'both') throw new RangeError('CHOP_APPLY_TO_UNSUPPORTED');
+  if (typeof pattern.enabled !== 'boolean') throw new RangeError('CHOP_PATTERN_ENABLED_INVALID');
+  if (!pattern.enabled) return null;
+  if (!Number.isFinite(pattern.windowBeats) || pattern.windowBeats < 0 || pattern.windowBeats > 64) {
+    throw new RangeError('CHOP_PATTERN_WINDOW_INVALID');
+  }
+  if (pattern.density !== 2 && pattern.density !== 3 && pattern.density !== 4) {
+    throw new RangeError('CHOP_PATTERN_DENSITY_INVALID');
+  }
+
+  const beatPerSlice = 4 / gridDenominator(pattern.grid);
+  const muteWindowCount = pattern.windowBeats / beatPerSlice / pattern.density;
+  if (muteWindowCount > MAX_CHOP_WINDOWS) {
+    throw new RangeError(`CHOP_PATTERN_OVER_CAPACITY: ${muteWindowCount}`);
+  }
+  return beatPerSlice;
+}
+
 /**
  * Turns a plan and its automations into worklet events (absolute frames) and native-node
  * automations (seconds). Pure and deterministic: beats become frames only here.
@@ -76,14 +103,10 @@ export function compileTransitionSchedule(
   automations: readonly AudioParamAutomation[],
   options: CompileOptions
 ): CompiledTransition {
-  const { sampleRate, originFrame, chopGrid, crossfadeBeats } = options;
+  const { sampleRate, originFrame, chopGrid, chopPattern, crossfadeBeats } = options;
   if (!(sampleRate > 0)) throw new RangeError('sampleRate must be > 0');
   if (!(plan.mappedBpm > 0)) throw new RangeError('plan.mappedBpm must be > 0');
-  const gridDenominator = Number(chopGrid.slice(2));
-  if (!Number.isFinite(gridDenominator) || !['1/8', '1/16', '1/32'].includes(chopGrid)) {
-    throw new RangeError('chopGrid must be 1/8, 1/16, or 1/32');
-  }
-  const beatPerSlice = 4 / gridDenominator;
+  const beatPerSlice = 4 / gridDenominator(chopGrid);
   requireFinite(originFrame, 'originFrame');
 
   const secondsPerBeat = 60 / plan.mappedBpm;
@@ -93,6 +116,25 @@ export function compileTransitionSchedule(
   const chops: ChopWindow[] = [];
   const native: NativeAutomation[] = [];
   const ignored: string[] = [];
+
+  const patternBeatPerSlice = validateChopPattern(chopPattern);
+  if (!options.degraded && patternBeatPerSlice !== null) {
+    const windowBeats = Math.min(chopPattern.windowBeats, plan.windowBeats);
+    const sliceCount = Math.ceil(windowBeats / patternBeatPerSlice);
+    for (let sliceIndex = chopPattern.density - 1; sliceIndex < sliceCount; sliceIndex += chopPattern.density) {
+      const startBeat = sliceIndex * patternBeatPerSlice;
+      const endBeat = Math.min(startBeat + patternBeatPerSlice, windowBeats);
+      if (endBeat <= startBeat) continue;
+
+      const startFrame = originFrame + Math.round(startBeat * framesPerBeat);
+      const endFrame = originFrame + Math.round(endBeat * framesPerBeat);
+      const ramp = Math.min(
+        Math.round(crossfadeBeats * framesPerBeat),
+        Math.floor((endFrame - startFrame) / 2)
+      );
+      chops.push({ startFrame, endFrame, rampFrames: Math.max(0, ramp) });
+    }
+  }
 
   for (const automation of automations) {
     requireFinite(automation.time, `${automation.paramId} time`);

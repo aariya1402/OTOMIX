@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { sampleChopWindows } from '../src/dsp/chop-window';
 import { sampleGainEnvelope } from '../src/dsp/gain-envelope';
 import { compileTransitionSchedule, DSP_PARAM_IDS } from '../src/dsp/transition-compile';
+import { DEFAULT_ADMIN_TUNING } from '../src/dsp/worklet-driver';
+import type { ChopPatternConfig } from '../src/config/transition-config';
 import {
   MAX_CHOP_WINDOWS,
   ScheduleBuffers,
@@ -49,6 +51,7 @@ const plan: TransitionPlan = {
   mappedBpm: 120,
   windowBeats: 8,
 };
+const longPlan: TransitionPlan = { ...plan, windowBeats: 64 };
 
 describe('chop window selector', () => {
   it('(c) mutes exactly the window and leaves every other sample unchanged', () => {
@@ -184,7 +187,13 @@ describe('renderScheduleBlock', () => {
 });
 
 describe('compileTransitionSchedule', () => {
-  const options = { sampleRate: FS, originFrame: 48000, chopGrid: '1/16' as const, crossfadeBeats: 0.015625 };
+  const options = {
+    sampleRate: FS,
+    originFrame: 48000,
+    chopGrid: '1/16' as const,
+    chopPattern: { ...DEFAULT_ADMIN_TUNING.chopPattern, enabled: false },
+    crossfadeBeats: 0.015625,
+  };
 
   it('maps beats to frames at the plan BPM (120 bpm, 48 kHz = 24000 frames per beat)', () => {
     const { schedule } = compileTransitionSchedule(
@@ -260,6 +269,69 @@ describe('compileTransitionSchedule', () => {
     );
     expect(schedule.chops).toHaveLength(0);
     expect(schedule.gain).toHaveLength(1);
+  });
+
+  it('creates 16 default mute windows in the first eight beats of a 64-beat plan', () => {
+    const { schedule } = compileTransitionSchedule(longPlan, [], {
+      ...options,
+      originFrame: 0,
+      chopPattern: DEFAULT_ADMIN_TUNING.chopPattern,
+    });
+    expect(schedule.chops).toHaveLength(16);
+    expect(schedule.chops.map((window) => window.startFrame / 24000)).toEqual(
+      Array.from({ length: 16 }, (_, index) => 0.25 + index * 0.5)
+    );
+  });
+
+  it('mutes every other sixteenth-note slice sample-exactly on both channels', () => {
+    const { schedule } = compileTransitionSchedule(longPlan, [], {
+      ...options,
+      originFrame: 0,
+      chopPattern: DEFAULT_ADMIN_TUNING.chopPattern,
+      crossfadeBeats: 0,
+    });
+    const reference = tone(8 * 24000);
+    const expected = reference.slice();
+    for (const window of schedule.chops) expected.fill(0, window.startFrame, window.endFrame);
+
+    const [left, right] = render(schedule, [reference, reference]);
+    expect(left!.every((sample, index) => sample === expected[index])).toBe(true);
+    expect(right!.every((sample, index) => sample === expected[index])).toBe(true);
+  });
+
+  it('supports 32 mute windows for a 16-beat pattern window', () => {
+    const { schedule } = compileTransitionSchedule(longPlan, [], {
+      ...options,
+      chopPattern: { ...DEFAULT_ADMIN_TUNING.chopPattern, windowBeats: 16 },
+    });
+    expect(schedule.chops).toHaveLength(32);
+  });
+
+  it('rejects a 128-window pattern before exceeding worklet capacity', () => {
+    expect(() =>
+      compileTransitionSchedule(longPlan, [], {
+        ...options,
+        chopPattern: { ...DEFAULT_ADMIN_TUNING.chopPattern, windowBeats: 64 },
+      })
+    ).toThrow('CHOP_PATTERN_OVER_CAPACITY: 128');
+  });
+
+  it('rejects chop patterns that are not applied to both tracks', () => {
+    const unsupportedPattern = {
+      ...DEFAULT_ADMIN_TUNING.chopPattern,
+      applyTo: 'incoming',
+    } as ChopPatternConfig;
+    expect(() =>
+      compileTransitionSchedule(longPlan, [], { ...options, chopPattern: unsupportedPattern })
+    ).toThrow('CHOP_APPLY_TO_UNSUPPORTED');
+  });
+
+  it('creates no mute windows when the pattern is disabled', () => {
+    const { schedule } = compileTransitionSchedule(plan, [], {
+      ...options,
+      chopPattern: { ...DEFAULT_ADMIN_TUNING.chopPattern, enabled: false },
+    });
+    expect(schedule.chops).toHaveLength(0);
   });
 
   it('rejects invalid input instead of scheduling garbage', () => {

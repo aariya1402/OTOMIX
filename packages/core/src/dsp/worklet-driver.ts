@@ -1,4 +1,4 @@
-import type { AdminTuningConfig, DspEngineConfig } from '../config/transition-config.js';
+import type { AdminTuningConfig, ChopPatternConfig, DspEngineConfig } from '../config/transition-config.js';
 import type { TransitionPlan } from '../transition/types.js';
 import type { AudioParamAutomation, DspPort } from './port.js';
 import { compileTransitionSchedule } from './transition-compile.js';
@@ -32,9 +32,16 @@ export interface WorkletDspDriverOptions {
 }
 
 /** Values used until `initialize()` supplies the admin config. */
-export const DEFAULT_ADMIN_TUNING: AdminTuningConfig = {
+export const DEFAULT_ADMIN_TUNING: AdminTuningConfig & { chopPattern: ChopPatternConfig } = {
   enableLiveEffects: true,
   chopGrid: '1/16',
+  chopPattern: {
+    enabled: true,
+    grid: '1/16',
+    windowBeats: 8,
+    density: 2,
+    applyTo: 'both',
+  },
   crossfadeBeats: 0.015625,
   rateMin: 0.98,
   rateMax: 1.02,
@@ -100,6 +107,7 @@ export class WorkletDspDriver implements DspPort {
       sampleRate,
       originFrame: Math.round(originTime * sampleRate),
       chopGrid: this.adminConfig.chopGrid,
+      chopPattern: this.adminConfig.chopPattern ?? DEFAULT_ADMIN_TUNING.chopPattern,
       crossfadeBeats: this.adminConfig.crossfadeBeats,
       degraded: this.degradedFlag,
     });
