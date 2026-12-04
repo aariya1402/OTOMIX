@@ -9,10 +9,10 @@ import { QueueColumn } from './QueueColumn';
 import type { LibraryTrack } from '../state/library';
 import type { QueueState } from '../state/queue';
 import type { LibraryState } from '../state/library';
-import { addTracks, emptyLibraryState, selectAllTracks, selectSelectableIds } from '../state/library';
+import { addTracks, emptyLibraryState, isPartial, selectAllTracks, selectSelectableIds } from '../state/library';
 import { selectQueueIds, selectStarterTrack } from '../state/queue';
 import { fetchTracks, ingestAudioMetadata } from '../api/client';
-import type { AudioMetadataPayload } from '../api/client';
+import type { AudioMetadataPayload, CatalogFeature } from '../api/client';
 import { AudioPlayerProvider, useAudioPlayer } from '../audio/AudioPlayerContext';
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
 import { usePreviewController } from '../preview/controller';
@@ -29,6 +29,7 @@ import decodeWorkerUrl from '../../../workers/src/browser.ts?worker&url';
 import { usePersistentLibrary } from '../storage/usePersistentLibrary';
 import type { LibraryStore } from '../storage/library-store';
 import type { FileHandleLike } from '../storage/file-handles';
+import { beatsToSeconds, secondsToBeats } from '../audio/beat-time';
 
 export interface MixPlanAppProps {
   readonly libraryState: LibraryState;
@@ -100,6 +101,28 @@ function createLocalTrackId(): string {
     : `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+function catalogGridAnalysis(track: CatalogFeature): { T0Beats: number; hasKick: boolean; partialFactors?: readonly ('T0' | 'hasKick')[] } {
+  const grid = track.registry_json.grid;
+  if (typeof grid !== 'object' || grid === null || Array.isArray(grid)) {
+    return { T0Beats: Number.NaN, hasKick: false, partialFactors: ['T0', 'hasKick'] };
+  }
+  const record = grid as Record<string, unknown>;
+  const t0Seconds = record.t0_seconds;
+  const hasKick = record.has_kick;
+  const missing: ('T0' | 'hasKick')[] = [];
+  // unit boundary: seconds -> beats (the registry stores physical T0 in seconds)
+  const T0Beats = typeof t0Seconds === 'number' && Number.isFinite(t0Seconds) && t0Seconds >= 0
+    ? secondsToBeats(t0Seconds, track.bpm)
+    : (missing.push('T0'), Number.NaN);
+  const measuredKick = typeof hasKick === 'boolean';
+  if (!measuredKick) missing.push('hasKick');
+  return {
+    T0Beats,
+    hasKick: typeof hasKick === 'boolean' ? hasKick : false,
+    ...(missing.length > 0 ? { partialFactors: missing } : {}),
+  };
+}
+
 function getDecodeFormat(format: string): Exclude<DecodeFormat, 'unknown'> {
   if (format === 'mp3' || format === 'wav' || format === 'flac') {
     return format;
@@ -125,7 +148,10 @@ function isPublishableAnalysis(features: AnalysisFeatures): boolean {
     /^([1-9]|1[0-2])[AB]$/.test(features.camelotKey) &&
     Number.isFinite(features.energy) &&
     features.energy >= 0 &&
-    features.energy <= 1
+    features.energy <= 1 &&
+    Number.isFinite(features.T0Beats) &&
+    features.T0Beats >= 0 &&
+    typeof features.hasKick === 'boolean'
   );
 }
 
@@ -197,6 +223,7 @@ function MixPlanAppContent({
         if (!active) return;
         const tracksById = new Map<string, LibraryTrack>();
         for (const track of items) {
+          const gridAnalysis = catalogGridAnalysis(track);
           tracksById.set(track.track_id, {
             trackId: track.track_id,
             title: track.title,
@@ -206,6 +233,9 @@ function MixPlanAppContent({
             energyStars: track.energy_stars,
             mixability: track.mixability,
             isWildcard: false,
+            T0Beats: gridAnalysis.T0Beats,
+            hasKick: gridAnalysis.hasKick,
+            ...(gridAnalysis.partialFactors ? { partialFactors: gridAnalysis.partialFactors } : {}),
           });
         }
         setApiTracks([...tracksById.values()]);
@@ -290,6 +320,9 @@ function MixPlanAppContent({
         trackId: track.trackId,
         title: track.title,
         bpm: track.bpm,
+        ...(!isPartial(track, 'T0') && !isPartial(track, 'hasKick')
+          ? { T0Beats: track.T0Beats, hasKick: track.hasKick }
+          : {}),
         ...(track.url !== undefined ? { url: track.url } : {}),
         ...(track.localUrl ? { localUrl: track.localUrl } : {}),
       })),
@@ -439,7 +472,11 @@ function MixPlanAppContent({
           energyStars: 0,
           mixability: 0,
           isWildcard: false,
-          ...(qcFlags ? { partialFactors: ['fileQc'] as const, qcIssueCodes: qcFlags.qcIssueCodes } : {}),
+          T0Beats: Number.NaN,
+          hasKick: false,
+          ...(qcFlags
+            ? { partialFactors: ['fileQc', 'T0', 'hasKick'] as const, qcIssueCodes: qcFlags.qcIssueCodes }
+            : { partialFactors: ['T0', 'hasKick'] as const }),
         };
         analysisInput = {
           pcm: result.pcm,
@@ -469,12 +506,14 @@ function MixPlanAppContent({
         continue;
       }
 
-      const { bpm, camelotKey, energy } = analysis.value;
+      const { bpm, camelotKey, energy, T0Beats, hasKick } = analysis.value;
       const analyzedTrack: LibraryTrack = {
         ...localTrack,
         bpm,
         camelotKey,
         energyStars: computeStars(energy, getAnalysisConfig().energy.stars),
+        T0Beats,
+        hasKick,
         // Item 4 measures BPM, key and 4 of 9 energy factors; the six mixability
         // factors need grid/kick/vocal analysis that is not built yet (KI-A8, KI-A9).
         partialFactors: qcFlags ? ['mixability', 'energy', 'fileQc'] : ['mixability', 'energy'],
@@ -491,6 +530,9 @@ function MixPlanAppContent({
         bpm,
         camelot_key: camelotKey,
         energy,
+        // unit boundary: beats -> seconds (server registry stores the core's physical T0)
+        t0_seconds: beatsToSeconds(T0Beats, bpm),
+        has_kick: hasKick,
       };
 
       // IndexedDB is the source of truth: the track is saved and queued before any gateway sync.

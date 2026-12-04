@@ -13,6 +13,8 @@ const createTrack = (overrides: Partial<LibraryTrack> = {}): LibraryTrack => ({
   energyStars: 3,
   mixability: 0.8,
   isWildcard: false,
+  T0Beats: 0,
+  hasKick: false,
   ...overrides
 });
 

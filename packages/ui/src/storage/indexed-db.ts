@@ -28,11 +28,28 @@ function transactionDone(transaction: IDBTransaction): Promise<void> {
   });
 }
 
-function upgrade(database: IDBDatabase, oldVersion: number): void {
+function upgrade(database: IDBDatabase, oldVersion: number, transaction: IDBTransaction): void {
   // Policy: additive migrations only. Each future version adds a guarded block below.
   if (oldVersion < 1) {
     database.createObjectStore(TRACKS, { keyPath: 'trackId' });
     database.createObjectStore(SYNC_QUEUE, { keyPath: 'trackId' });
+  }
+  if (oldVersion >= 1 && oldVersion < LIBRARY_DB_VERSION) {
+    const store = transaction.objectStore(TRACKS);
+    const request = store.getAll();
+    request.onsuccess = () => {
+      for (const record of request.result as PersistedTrack[]) {
+        const hasT0 = typeof record.T0Beats === 'number' && Number.isFinite(record.T0Beats) && record.T0Beats >= 0;
+        const hasKick = typeof record.hasKick === 'boolean';
+        if (hasT0 && hasKick) continue;
+        const partialFactors = Array.from(new Set([
+          ...(record.partialFactors ?? []),
+          ...(!hasT0 ? ['T0'] : []),
+          ...(!hasKick ? ['hasKick'] : []),
+        ]));
+        store.put({ ...record, partialFactors });
+      }
+    };
   }
 }
 
@@ -44,7 +61,13 @@ export function openIndexedDbLibraryStore(
 
   return new Promise((resolve, reject) => {
     const openRequest = factory.open(name, LIBRARY_DB_VERSION);
-    openRequest.onupgradeneeded = (event) => upgrade(openRequest.result, event.oldVersion);
+    openRequest.onupgradeneeded = (event) => {
+      if (!openRequest.transaction) {
+        reject(new Error('IndexedDB upgrade has no version-change transaction'));
+        return;
+      }
+      upgrade(openRequest.result, event.oldVersion, openRequest.transaction);
+    };
     openRequest.onerror = () => reject(openRequest.error ?? new Error('Unable to open IndexedDB'));
     openRequest.onblocked = () => reject(new Error('IndexedDB upgrade is blocked by another tab'));
     openRequest.onsuccess = () => {

@@ -23,6 +23,8 @@ function track(overrides: Partial<PersistedTrack> = {}): PersistedTrack {
     camelotKey: '8A',
     energyStars: 3,
     mixability: 0,
+    T0Beats: 10,
+    hasKick: true,
     partialFactors: ['mixability', 'energy'],
     qcIssueCodes: [],
     analysisConfigVersion: 'cfg-test',
@@ -71,7 +73,7 @@ describe('IndexedDB library store', () => {
     expect(Object.keys(stored ?? {}).sort()).toEqual(
       [
         'analysisConfigVersion', 'bpm', 'camelotKey', 'createdAt', 'durationMs', 'energyStars',
-        'fileName', 'mixability', 'partialFactors', 'qcIssueCodes', 'sizeBytes', 'title', 'trackId',
+        'fileName', 'hasKick', 'mixability', 'partialFactors', 'qcIssueCodes', 'sizeBytes', 'T0Beats', 'title', 'trackId',
       ].sort()
     );
     expect(stored).toMatchObject({ bpm: 128, camelotKey: '8A', partialFactors: ['mixability', 'energy'] });
@@ -89,6 +91,47 @@ describe('IndexedDB library store', () => {
     expect((await second.getTrack('a'))?.title).toBe('Track One');
     await second.deleteTrack('a');
     expect(await second.getTrack('a')).toBeUndefined();
+  });
+
+  it('(c) v1 records stay present and are marked for re-analysis without invented grid values', async () => {
+    const factory = createFakeIndexedDb();
+    const oldRequest = factory.open(LIBRARY_DB_NAME, 1);
+    const oldDatabase = await new Promise<typeof oldRequest.result>((resolve) => {
+      oldRequest.onsuccess = () => resolve(oldRequest.result);
+    });
+    oldDatabase.createObjectStore('tracks', { keyPath: 'trackId' });
+    oldDatabase.createObjectStore('syncQueue', { keyPath: 'trackId' });
+    const oldTrack = {
+      trackId: 'v1-track',
+      title: 'Legacy track',
+      bpm: 120,
+      camelotKey: '8A',
+      energyStars: 3,
+      mixability: 0,
+      partialFactors: ['mixability', 'energy'],
+      qcIssueCodes: [],
+      analysisConfigVersion: 'cfg-test',
+      fileName: 'legacy.flac',
+      sizeBytes: 1234,
+      durationMs: 5000,
+      createdAt: 1,
+    };
+    const seedRequest = oldDatabase.transaction('tracks', 'readwrite')
+      .objectStore('tracks')
+      .put(oldTrack);
+    await new Promise<void>((resolve) => {
+      seedRequest.onsuccess = () => resolve();
+    });
+    oldDatabase.close();
+
+    const migratedStore = await openIndexedDbLibraryStore(factory);
+    const migrated = await migratedStore.getTrack('v1-track');
+    const raw = factory.dump(LIBRARY_DB_NAME, 'tracks')[0];
+
+    expect(migrated?.trackId).toBe('v1-track');
+    expect(migrated?.partialFactors).toEqual(['mixability', 'energy', 'T0', 'hasKick']);
+    expect(raw).not.toHaveProperty('T0Beats');
+    expect(raw).not.toHaveProperty('hasKick');
   });
 
   it('keeps a file handle on the record by reference', async () => {

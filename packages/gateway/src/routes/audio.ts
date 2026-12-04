@@ -21,6 +21,8 @@ interface AudioMetadataPayload {
   bpm: number;
   camelot_key: string;
   energy: number;
+  t0_seconds?: number;
+  has_kick?: boolean;
   format: 'mp3' | 'wav' | 'flac';
 }
 
@@ -72,6 +74,14 @@ function parseAudioMetadata(value: unknown): AudioMetadataPayload | null {
   const title = body.title.trim();
   if (!title || title.length > 255 || title.includes('\0')) return null;
 
+  if (body.t0_seconds !== undefined &&
+      (typeof body.t0_seconds !== 'number' || !Number.isFinite(body.t0_seconds) || body.t0_seconds < 0)) {
+    return null;
+  }
+  if (body.has_kick !== undefined && typeof body.has_kick !== 'boolean') {
+    return null;
+  }
+
   const extension = /\.([^.]+)$/.exec(filename)?.[1]?.toLowerCase();
   if (extension !== 'mp3' && extension !== 'wav' && extension !== 'flac') return null;
 
@@ -83,6 +93,8 @@ function parseAudioMetadata(value: unknown): AudioMetadataPayload | null {
     bpm: body.bpm,
     camelot_key: body.camelot_key,
     energy: body.energy,
+    ...(typeof body.t0_seconds === 'number' ? { t0_seconds: body.t0_seconds } : {}),
+    ...(typeof body.has_kick === 'boolean' ? { has_kick: body.has_kick } : {}),
     format: extension,
   };
 }
@@ -174,6 +186,8 @@ async function handleMetadataIngest(
       bpm: metadata.bpm,
       camelotKey: metadata.camelot_key,
       energyScalar: metadata.energy,
+      ...(metadata.t0_seconds !== undefined ? { t0Seconds: metadata.t0_seconds } : {}),
+      ...(metadata.has_kick !== undefined ? { hasKick: metadata.has_kick } : {}),
     });
     await client.query('COMMIT');
     transactionStarted = false;

@@ -47,6 +47,8 @@ function seedRecord(overrides: Partial<PersistedTrack> = {}): PersistedTrack {
     camelotKey: '8A',
     energyStars: 4,
     mixability: 0,
+    T0Beats: 10,
+    hasKick: true,
     partialFactors: ['mixability', 'energy'],
     qcIssueCodes: [],
     analysisConfigVersion: currentAnalysisConfigVersion(),
@@ -116,6 +118,8 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
     });
     expect(stored?.bpm).toBeGreaterThan(0);
     expect(stored?.camelotKey).toMatch(/^([1-9]|1[0-2])[AB]$/);
+    expect(Number.isFinite(stored?.T0Beats)).toBe(true);
+    expect(typeof stored?.hasKick).toBe('boolean');
     expect(stored?.handle).toBe(handle);
     expect(stored).not.toHaveProperty('localUrl');
     const hasBinary = (value: unknown): boolean =>
@@ -138,6 +142,47 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
     expect(mockedFetchTracks).toHaveBeenCalledTimes(2);
     // Hydration never re-runs analysis.
     expect(vi.mocked(runAnalysisWorkerLocal)).toHaveBeenCalledTimes(1);
+  });
+
+  it('(c) keeps a migrated v1 track selectable and does not invent grid values', async () => {
+    const factory = createFakeIndexedDb();
+    const oldRequest = factory.open(LIBRARY_DB_NAME, 1);
+    const oldDatabase = await new Promise<typeof oldRequest.result>((resolve) => {
+      oldRequest.onsuccess = () => resolve(oldRequest.result);
+    });
+    oldDatabase.createObjectStore('tracks', { keyPath: 'trackId' });
+    oldDatabase.createObjectStore('syncQueue', { keyPath: 'trackId' });
+    const oldRecord = {
+      trackId: 'local-v1',
+      title: 'Legacy track',
+      bpm: 120,
+      camelotKey: '8A',
+      energyStars: 3,
+      mixability: 0,
+      partialFactors: ['mixability', 'energy'],
+      qcIssueCodes: [],
+      analysisConfigVersion: currentAnalysisConfigVersion(),
+      fileName: 'legacy.flac',
+      sizeBytes: 1234,
+      durationMs: 5000,
+      createdAt: 1,
+    };
+    const seedRequest = oldDatabase.transaction('tracks', 'readwrite')
+      .objectStore('tracks')
+      .put(oldRecord);
+    await new Promise<void>((resolve) => {
+      seedRequest.onsuccess = () => resolve();
+    });
+    oldDatabase.close();
+
+    renderApp(await openIndexedDbLibraryStore(factory));
+
+    const row = await screen.findByTestId('track-row-local-v1');
+    expect(row).toHaveAttribute('draggable', 'true');
+    const migrated = factory.dump(LIBRARY_DB_NAME, 'tracks')[0];
+    expect(migrated).toMatchObject({ partialFactors: ['mixability', 'energy', 'T0', 'hasKick'] });
+    expect(migrated).not.toHaveProperty('T0Beats');
+    expect(migrated).not.toHaveProperty('hasKick');
   });
 
   it('(e) marks tracks stale when the analysis config fingerprint changed, without deleting them', async () => {

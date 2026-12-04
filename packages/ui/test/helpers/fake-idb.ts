@@ -148,9 +148,13 @@ export class FakeIDBFactory {
       request.result = database;
       if (version > oldVersion) {
         data.version = version;
+        request.transaction = new FakeTransaction(data, [...data.stores.keys()]);
         request.onupgradeneeded?.({ oldVersion, newVersion: version, target: request });
+        request.transaction.oncomplete = () => request.onsuccess?.({ target: request });
+        request.transaction.onerror = () => request.onerror?.({ target: request });
+      } else {
+        request.onsuccess?.({ target: request });
       }
-      request.onsuccess?.({ target: request });
     }, 0);
     return request;
   }
@@ -164,6 +168,7 @@ export class FakeIDBFactory {
 
 export class FakeOpenRequest {
   result!: FakeDatabase;
+  transaction: FakeTransaction | null = null;
   error: DOMException | null = null;
   onupgradeneeded: ((event: { oldVersion: number; newVersion: number; target: unknown }) => void) | null = null;
   onsuccess: Listener<unknown> = null;

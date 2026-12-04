@@ -30,6 +30,8 @@ export interface AudioMetadataPayload {
   readonly bpm: number;
   readonly camelot_key: string;
   readonly energy: number;
+  readonly t0_seconds?: number;
+  readonly has_kick?: boolean;
 }
 
 export interface AudioMetadataResult {

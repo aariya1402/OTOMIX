@@ -245,6 +245,9 @@ describe('MixPlanApp catalog integration', () => {
     expect(payload?.energy).toBeGreaterThanOrEqual(0);
     expect(payload?.energy).toBeLessThanOrEqual(1);
     expect(payload?.energy).not.toBe(4.5);
+    expect(Number.isFinite(payload?.t0_seconds)).toBe(true);
+    expect(payload?.t0_seconds).toBeGreaterThanOrEqual(0);
+    expect(typeof payload?.has_kick).toBe('boolean');
     expect(mockedRunAnalysisWorkerLocal.mock.invocationCallOrder[0]).toBeLessThan(
       mockedIngestAudioMetadata.mock.invocationCallOrder[0] ?? 0
     );
@@ -327,7 +330,7 @@ describe('MixPlanApp catalog integration', () => {
     useRealDecodeTransport();
     mockedRunAnalysisWorkerLocal.mockResolvedValue({
       ok: true,
-      value: { bpm: 128, camelotKey: '13A', energy: 0.5 },
+      value: { bpm: 128, camelotKey: '13A', energy: 0.5, T0Beats: 0, hasKick: false },
     });
     renderApp();
 
@@ -437,6 +440,8 @@ describe('MixPlanApp catalog integration', () => {
       energyStars: 3,
       mixability: 0.75,
       isWildcard: false,
+      T0Beats: 0,
+      hasKick: false,
     }]);
 
     renderApp(staleLibraryState);

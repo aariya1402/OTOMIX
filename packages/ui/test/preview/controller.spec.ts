@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SAFETY_XFADE_BEATS, gainSegmentValue, planSafetyNetCrossfade } from '@otomix/core';
+import { SAFETY_XFADE_BEATS, gainSegmentValue, planSafetyNetCrossfade, planTransition } from '@otomix/core';
 import { createPreviewController } from '../../src/preview/controller';
 import type { PreviewPlayer, PreviewTrack } from '../../src/preview/controller';
 import { buildPreviewSchedule } from '../../src/preview/schedule';
@@ -178,6 +178,64 @@ describe('preview controller (P08-T06-S01-M01)', () => {
   it('(d) the safety-net window is 16 beats (4 bars), not the 64-beat main window', () => {
     expect(planSafetyNetCrossfade({ T0: 0, bpmSeed: 120, duration: 100 }, { T0: 0, bpmSeed: 120, duration: 100 }).windowBeats).toBe(16);
     expect(SAFETY_XFADE_BEATS).toBe(16);
+  });
+
+  it('(d)(e) sends measured beat grids to planTransition at its seconds boundary', () => {
+    const schedule = buildPreviewSchedule(
+      [
+        { bpm: 120, durationBeats: 200, T0Beats: 4, hasKick: true },
+        { bpm: 120, durationBeats: 200, T0Beats: 2, hasKick: false },
+      ],
+      SAMPLE_RATE
+    );
+    const transition = schedule.transitions[0]!;
+    const planned = planTransition(
+      { T0: 1, bpmSeed: 120, duration: 100, hasKick: false },
+      { T0: 2, bpmSeed: 120, duration: 100, hasKick: true }
+    );
+
+    expect(transition.plan.rung).toBe(planned.rung);
+    expect(transition.plan.rung).toBe('RUNG_STATIC_120_GRID');
+    expect(transition.plan.reason).toContain('Incoming track has no kick');
+    expect(transition.plan.tInSeconds).toBe(1);
+    expect(transition.plan.tOutSeconds).toBe(70);
+    expect(schedule.trackStartsBeats).toEqual([0, 136]);
+    expect(transition.fadeBeats).toBe(64);
+    expect(schedule.totalBeats).toBe(336);
+  });
+
+  it('(d) safely falls back when a measured kick-present pair remains RUNG_NONE', () => {
+    const incoming = { T0: 1.5, bpmSeed: 120, duration: 100, hasKick: true };
+    const outgoing = { T0: 0.5, bpmSeed: 120, duration: 100, hasKick: true };
+    expect(planTransition(incoming, outgoing).rung).toBe('RUNG_NONE');
+
+    const schedule = buildPreviewSchedule(
+      [
+        { bpm: 120, durationBeats: 200, T0Beats: 1, hasKick: true },
+        { bpm: 120, durationBeats: 200, T0Beats: 3, hasKick: true },
+      ],
+      SAMPLE_RATE
+    );
+    expect(schedule.transitions[0]?.plan.rung).toBe('RUNG_FOUR_BAR_CROSSFADE');
+    expect(schedule.transitions[0]?.plan.reason).toBe('Safety net: grid-independent 4-bar crossfade');
+    expect(schedule.trackStartsBeats).toEqual([0, 184]);
+    expect(schedule.totalBeats).toBe(384);
+  });
+
+  it('uses the beat-preserving safety net when a short-track planner rung maps a non-120 BPM', () => {
+    const schedule = buildPreviewSchedule(
+      [
+        { bpm: 120, durationBeats: 16, T0Beats: 0, hasKick: true },
+        { bpm: 128, durationBeats: 80, T0Beats: 1, hasKick: false },
+      ],
+      SAMPLE_RATE
+    );
+
+    expect(schedule.transitions[0]?.plan.rung).toBe('RUNG_FOUR_BAR_CROSSFADE');
+    expect(schedule.transitions[0]?.fadeBeats).toBe(8);
+    expect(schedule.bpm).toBe(120);
+    expect(schedule.trackStartsBeats).toHaveLength(2);
+    expect(Number.isFinite(schedule.totalBeats)).toBe(true);
   });
 
   it('uses a track-provided durationBeats instead of probing', async () => {

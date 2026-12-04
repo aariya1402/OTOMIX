@@ -7,13 +7,13 @@ import type { AudioMetadataPayload } from '../api/client';
 import type { FileHandleLike } from './file-handles';
 
 export const LIBRARY_DB_NAME = 'otomix-library';
-// v1: `tracks` (key trackId) and `syncQueue` (key trackId). A bump must add a case to the
-// upgrade handler in indexed-db.ts; it may add stores or backfill, never drop `tracks`.
-export const LIBRARY_DB_VERSION = 1;
+// v1: `tracks` and `syncQueue`; v2 marks old tracks for T0/hasKick re-analysis without backfilling values.
+// A bump must add a case to indexed-db.ts; migrations may be additive but never drop `tracks`.
+export const LIBRARY_DB_VERSION = 2;
 
 // Markers that describe the analysis itself and therefore survive a reload. Runtime-only
 // markers (needs file, stale, sync pending/failed) are derived on every load, not persisted.
-export type PersistedPartialFactor = 'mixability' | 'energy' | 'fileQc';
+export type PersistedPartialFactor = 'mixability' | 'energy' | 'fileQc' | 'T0' | 'hasKick';
 
 export interface PersistedTrack {
   readonly trackId: string;
@@ -22,6 +22,10 @@ export interface PersistedTrack {
   readonly camelotKey: string;
   readonly energyStars: number;
   readonly mixability: number;
+  /** First downbeat position in beats of the track's own tempo. */
+  readonly T0Beats: number;
+  /** Low-frequency kick presence measured during local analysis. */
+  readonly hasKick: boolean;
   readonly partialFactors: readonly PersistedPartialFactor[];
   readonly qcIssueCodes: readonly string[];
   readonly analysisConfigVersion: string;

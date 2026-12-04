@@ -20,6 +20,8 @@ export type PartialFactor =
   | 'mixability'
   | 'energy'
   | 'fileQc'
+  | 'T0'
+  | 'hasKick'
   | 'needsFile'
   | 'staleAnalysis'
   | 'syncPending'
@@ -39,6 +41,10 @@ export interface LibraryTrack {
   readonly energyStars: number;
   readonly mixability: number;
   readonly isWildcard: boolean;
+  /** First downbeat position in beats of the track's own tempo. */
+  readonly T0Beats: number;
+  /** Whether Essentia/PCM analysis found low-frequency kick transients. */
+  readonly hasKick: boolean;
   readonly partialFactors?: readonly PartialFactor[];
   /** File QC issue codes behind a 'fileQc' marker, shown in the badge tooltip. */
   readonly qcIssueCodes?: readonly string[];

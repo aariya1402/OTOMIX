@@ -42,9 +42,19 @@ export type AttachPickedResult =
   | { readonly ok: true; readonly url: string }
   | { readonly ok: false; readonly message: string };
 
-const PERSISTED_FACTORS: readonly PartialFactor[] = ['mixability', 'energy', 'fileQc'];
+const PERSISTED_FACTORS: readonly PartialFactor[] = ['mixability', 'energy', 'fileQc', 'T0', 'hasKick'];
 
 function toLibraryTrack(record: PersistedTrack, localUrl: string | undefined): LibraryTrack {
+  const measuredT0 =
+    typeof (record as Partial<PersistedTrack>).T0Beats === 'number' &&
+    Number.isFinite((record as Partial<PersistedTrack>).T0Beats) &&
+    (record as Partial<PersistedTrack>).T0Beats! >= 0;
+  const measuredKick = typeof (record as Partial<PersistedTrack>).hasKick === 'boolean';
+  const partialFactors = [
+    ...(record.partialFactors ?? []),
+    ...(!measuredT0 ? ['T0'] : []),
+    ...(!measuredKick ? ['hasKick'] : []),
+  ];
   return {
     trackId: record.trackId,
     title: record.title,
@@ -52,8 +62,11 @@ function toLibraryTrack(record: PersistedTrack, localUrl: string | undefined): L
     camelotKey: record.camelotKey,
     energyStars: record.energyStars,
     mixability: record.mixability,
+    // The required UI field uses NaN only as a marked-missing sentinel for v1 records.
+    T0Beats: measuredT0 ? (record as Partial<PersistedTrack>).T0Beats! : Number.NaN,
+    hasKick: measuredKick ? (record as Partial<PersistedTrack>).hasKick! : false,
     isWildcard: false,
-    partialFactors: record.partialFactors,
+    partialFactors: Array.from(new Set(partialFactors)) as readonly PartialFactor[],
     ...(record.qcIssueCodes.length > 0 ? { qcIssueCodes: record.qcIssueCodes } : {}),
     ...(localUrl ? { localUrl } : {}),
   };
@@ -212,6 +225,8 @@ export function usePersistentLibrary(options: PersistenceOptions) {
       camelotKey: input.track.camelotKey,
       energyStars: input.track.energyStars,
       mixability: input.track.mixability,
+      T0Beats: input.track.T0Beats,
+      hasKick: input.track.hasKick,
       partialFactors: (input.track.partialFactors ?? []).filter((factor): factor is PersistedPartialFactor =>
         PERSISTED_FACTORS.includes(factor)
       ),

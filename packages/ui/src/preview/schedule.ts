@@ -1,4 +1,4 @@
-import { DEFAULT_ADMIN_TUNING, DSP_PARAM_IDS, STATIC_GRID_BPM, compileTransitionSchedule, planSafetyNetCrossfade } from '@otomix/core';
+import { DEFAULT_ADMIN_TUNING, DSP_PARAM_IDS, STATIC_GRID_BPM, compileTransitionSchedule, planSafetyNetCrossfade, planTransition } from '@otomix/core';
 import type { AudioParamAutomation, GainSegment, TransitionPlan } from '@otomix/core';
 import { beatsToSeconds } from '../audio/beat-time';
 import type { PlaybackGainRamp } from '../audio/playback-schedule';
@@ -7,6 +7,10 @@ export interface PreviewTrackTiming {
   readonly bpm: number;
   /** Length of the track in its own beats (`seconds * bpm / 60`, derived once by the probe). */
   readonly durationBeats: number;
+  /** First downbeat in beats of the track's own tempo. */
+  readonly T0Beats?: number;
+  /** Low-frequency kick presence measured by Essentia/PCM analysis. */
+  readonly hasKick?: boolean;
 }
 
 export interface PreviewTransition {
@@ -46,8 +50,8 @@ function requirePositive(value: number, what: string): void {
  * Builds the preview timeline for a queue, in beats: one crossfade per adjacent pair, compiled with
  * `compileTransitionSchedule` so frames match what the DSP port would produce.
  *
- * Tracks carry no T0 or hasKick yet (KI-A15), so every pair uses the grid-independent
- * RUNG_FOUR_BAR_CROSSFADE plan (16 beats). Tracks play at their native rate (no tempo glide yet), so
+ * Tracks with measured T0/hasKick use planTransition; incomplete legacy records and RUNG_NONE
+ * results fall back to the grid-independent safety net. Tracks play at their native rate (no tempo glide yet), so
  * a track of `n` own beats at `bpm` occupies `n * PREVIEW_TIMELINE_BPM / bpm` timeline beats. Each
  * fade is at most half of the shorter track, so a track's fade-in and fade-out never overlap.
  */
@@ -71,12 +75,46 @@ export function buildPreviewSchedule(timings: readonly PreviewTrackTiming[], sam
     const fromIndex = toIndex - 1;
     const outgoing = timings[fromIndex]!;
     const incoming = timings[toIndex]!;
-    // M01: T0 unknown; safety-net rung only
-    // TrackGridParams.duration is seconds (analysis boundary); the safety net ignores it.
-    const base = planSafetyNetCrossfade(
-      { T0: 0, bpmSeed: incoming.bpm, duration: beatsToSeconds(incoming.durationBeats, incoming.bpm) },
-      { T0: 0, bpmSeed: outgoing.bpm, duration: beatsToSeconds(outgoing.durationBeats, outgoing.bpm) }
-    );
+    const incomingT0Beats = incoming.T0Beats;
+    const outgoingT0Beats = outgoing.T0Beats;
+    const gridDataComplete =
+      typeof incomingT0Beats === 'number' && Number.isFinite(incomingT0Beats) && incomingT0Beats >= 0 &&
+      typeof outgoingT0Beats === 'number' && Number.isFinite(outgoingT0Beats) && outgoingT0Beats >= 0 &&
+      typeof incoming.hasKick === 'boolean' &&
+      typeof outgoing.hasKick === 'boolean';
+
+    let base: TransitionPlan;
+    if (gridDataComplete) {
+      // unit boundary: beats -> seconds (TrackGridParams.T0 and duration are core physical-time inputs)
+      const incomingParams = {
+        T0: beatsToSeconds(incomingT0Beats, incoming.bpm),
+        bpmSeed: incoming.bpm,
+        duration: beatsToSeconds(incoming.durationBeats, incoming.bpm),
+        hasKick: incoming.hasKick,
+      };
+      const outgoingParams = {
+        T0: beatsToSeconds(outgoingT0Beats, outgoing.bpm),
+        bpmSeed: outgoing.bpm,
+        duration: beatsToSeconds(outgoing.durationBeats, outgoing.bpm),
+        hasKick: outgoing.hasKick,
+      };
+      const planned = planTransition(incomingParams, outgoingParams);
+      if (planned.rung === 'RUNG_NONE') {
+        // Kick-present long pairs remain RUNG_NONE until the core has a concrete locked rung.
+        base = planSafetyNetCrossfade(incomingParams, outgoingParams);
+      } else if (planned.mappedBpm !== bpm) {
+        // RUNG_SILENT_LOOP keeps the incoming BPM; this preview timeline is fixed at 120 BPM.
+        base = planSafetyNetCrossfade(incomingParams, outgoingParams);
+      } else {
+        base = planned;
+      }
+    } else {
+      // KI-A15 migration/legacy tracks have no measured T0 or hasKick; use the 4-bar safety net.
+      base = planSafetyNetCrossfade(
+        { T0: Number.NaN, bpmSeed: incoming.bpm, duration: beatsToSeconds(incoming.durationBeats, incoming.bpm) },
+        { T0: Number.NaN, bpmSeed: outgoing.bpm, duration: beatsToSeconds(outgoing.durationBeats, outgoing.bpm) }
+      );
+    }
     if (base.mappedBpm !== bpm) throw new RangeError(`plan.mappedBpm ${base.mappedBpm} does not match the preview timeline ${bpm}`);
 
     const fadeBeats = Math.min(base.windowBeats, Math.min(lengthsBeats[fromIndex]!, lengthsBeats[toIndex]!) / 2);

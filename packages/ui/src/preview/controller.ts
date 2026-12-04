@@ -8,6 +8,10 @@ import type { PreviewSchedule } from './schedule';
 
 export interface PreviewTrack extends AudioTrackSource {
   readonly bpm: number;
+  /** First downbeat in beats of the track's own tempo. */
+  readonly T0Beats?: number;
+  /** Low-frequency kick presence measured by Essentia/PCM analysis. */
+  readonly hasKick?: boolean;
   /** Length in the track's own beats. When absent the controller probes it from the file. */
   readonly durationBeats?: number;
 }
@@ -105,7 +109,12 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
       if (!isCurrent()) return;
 
       const schedule = buildPreviewSchedule(
-        tracks.map((track, index) => ({ bpm: track.bpm, durationBeats: durationsBeats[index]! })),
+        tracks.map((track, index) => ({
+          bpm: track.bpm,
+          durationBeats: durationsBeats[index]!,
+          ...(track.T0Beats !== undefined ? { T0Beats: track.T0Beats } : {}),
+          ...(track.hasKick !== undefined ? { hasKick: track.hasKick } : {}),
+        })),
         handle.sampleRate
       );
       // unit boundary: beats -> seconds (the AudioContext clock)

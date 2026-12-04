@@ -15,6 +15,8 @@ describe('LibraryColumn integration', () => {
       registryJson: { grid: { t0_seconds: 0.5, bpm_seed: 120, grooveMode: 'straight' } },
       analyzedAt: '2026-11-27T00:00:00Z',
       isWildcard: false,
+      T0Beats: 1,
+      hasKick: true,
     },
     {
       trackId: 'track-2',
@@ -27,6 +29,8 @@ describe('LibraryColumn integration', () => {
       registryJson: { grid: { t0_seconds: 1.0, bpm_seed: 124, grooveMode: 'straight' } },
       analyzedAt: '2026-11-27T00:00:00Z',
       isWildcard: false,
+      T0Beats: 2,
+      hasKick: false,
     },
   ];
 
