@@ -1,5 +1,6 @@
 ﻿// OTOMIX Â§4.9 Â· Preview Controller (P08-T06-S01-M01)
 //
+// legacy: M01 shell that was never wired to audio; superseded by controller.ts
 // Manages playback state and transition events for mix plan preview.
 
 // Polyfill for requestAnimationFrame in test environment

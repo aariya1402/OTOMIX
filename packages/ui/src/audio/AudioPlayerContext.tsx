@@ -12,8 +12,10 @@ import type { DspChain } from './dsp-chain';
 import { exportMixToBytes } from './offline-export';
 import type { ExportStage, MixTransition } from './offline-export';
 import { openSaveTarget } from './save-target';
+import type { PlaybackSchedule, PlayMixOptions, PreviewHandle } from './playback-schedule';
 
 export type { ExportStage, MixTransition } from './offline-export';
+export type { PlaybackGainRamp, PlaybackSchedule, PlayMixOptions, PreviewHandle } from './playback-schedule';
 
 export interface AudioTrackSource {
   readonly trackId: string;
@@ -45,7 +47,12 @@ interface AudioPlayerValue {
   /** True when the AudioWorklet DSP is unavailable (chop windows are skipped, gain/EQ/filter still apply). */
   readonly isDspDegraded: boolean;
   readonly playTrack: (track: AudioTrackSource) => Promise<void>;
-  readonly playMix: (tracks: readonly AudioTrackSource[]) => Promise<void>;
+  /** With `options.schedule` the schedule owns track starts and gains; the promise resolves on end or `stop()`. */
+  readonly playMix: (tracks: readonly AudioTrackSource[], options?: PlayMixOptions) => Promise<void>;
+  /** Creates the audio engine without starting playback, so a transition can be scheduled first. */
+  readonly preparePreview: () => Promise<PreviewHandle>;
+  /** Drops scheduled worklet events and resets native EQ/filter automation. */
+  readonly clearSchedule: () => void;
   /** Renders the queue offline, encodes it and saves it to disk. Call directly from a click handler. */
   readonly exportMix: (tracks: readonly AudioTrackSource[], request?: ExportMixRequest) => Promise<void>;
   readonly stop: () => void;
@@ -206,6 +213,8 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
   }, []);
 
   const disposeSession = useCallback((session: AudioSession) => {
+    // A disposed session is already flushed; flushing again could wipe a schedule applied since.
+    const alreadyDisposed = session.controller.signal.aborted;
     session.controller.abort();
     for (const audio of session.audios) {
       audio.pause();
@@ -219,7 +228,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     session.sources.clear();
     session.gains.clear();
     session.objectUrls.clear();
-    engineRef.current?.dsp.driver.flush();
+    if (!alreadyDisposed) engineRef.current?.dsp.driver.flush();
   }, []);
 
   const prepareAudio = useCallback(async (
@@ -262,7 +271,37 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     setCurrentTrackId(prepared.track.trackId);
   }, []);
 
-  const runPlayback = useCallback(async (tracks: readonly AudioTrackSource[]): Promise<void> => {
+  /** Starts each track at its scheduled context time; per-track gain ramps come from the schedule only. */
+  const playScheduled = useCallback(async (
+    tracks: readonly AudioTrackSource[],
+    schedule: PlaybackSchedule,
+    session: AudioSession,
+    engine: AudioEngine
+  ): Promise<void> => {
+    if (schedule.trackStarts.length !== tracks.length) {
+      throw new Error('Preview schedule does not match the queued tracks');
+    }
+    const { context } = engine;
+    let lastEnded: Promise<void> = Promise.resolve();
+    for (const [index, track] of tracks.entries()) {
+      const prepared = await prepareAudio(track, session, engine, index === 0 ? 1 : 0);
+      for (const ramp of schedule.gainRamps) {
+        if (ramp.trackIndex !== index) continue;
+        prepared.gain.gain.setValueAtTime(ramp.startGain, schedule.startAt + ramp.startTime);
+        prepared.gain.gain.linearRampToValueAtTime(ramp.endGain, schedule.startAt + ramp.endTime);
+      }
+      await waitFor(schedule.startAt + schedule.trackStarts[index]! - context.currentTime, session.controller.signal);
+      await playPrepared(prepared);
+      // Only the last track is awaited: earlier ones end inside their fade-out and are paused on dispose.
+      if (index === tracks.length - 1) lastEnded = waitForEnded(prepared.audio, session.controller.signal);
+    }
+    await lastEnded;
+  }, [prepareAudio]);
+
+  const runPlayback = useCallback(async (
+    tracks: readonly AudioTrackSource[],
+    schedule?: PlaybackSchedule
+  ): Promise<void> => {
     setError(null);
     if (tracks.length === 0) {
       setError('Add audio tracks to the Queue before playing a mix');
@@ -283,6 +322,11 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     try {
       const engine = await getEngine();
       await engine.context.resume();
+
+      if (schedule) {
+        await playScheduled(tracks, schedule, session, engine);
+        return;
+      }
 
       let current = await prepareAudio(tracks[0]!, session, engine, 1);
       await playPrepared(current);
@@ -321,10 +365,28 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
         setIsPlayingMix(false);
       }
     }
-  }, [disposeSession, getEngine, playPrepared, prepareAudio]);
+  }, [disposeSession, getEngine, playPrepared, playScheduled, prepareAudio]);
 
   const playTrack = useCallback((track: AudioTrackSource) => runPlayback([track]), [runPlayback]);
-  const playMix = useCallback((tracks: readonly AudioTrackSource[]) => runPlayback(tracks), [runPlayback]);
+  const playMix = useCallback(
+    (tracks: readonly AudioTrackSource[], options: PlayMixOptions = {}) => runPlayback(tracks, options.schedule),
+    [runPlayback]
+  );
+
+  const preparePreview = useCallback(async (): Promise<PreviewHandle> => {
+    setError(null);
+    const engine = await getEngine();
+    await engine.context.resume();
+    return {
+      sampleRate: engine.context.sampleRate,
+      isDegraded: engine.dsp.driver.isDegraded(),
+      now: () => engine.context.currentTime,
+    };
+  }, [getEngine]);
+
+  const clearSchedule = useCallback(() => {
+    engineRef.current?.dsp.driver.flush();
+  }, []);
 
   const exportMix = useCallback(
     async (tracks: readonly AudioTrackSource[], request: ExportMixRequest = {}): Promise<void> => {
@@ -432,6 +494,8 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     isDspDegraded,
     playTrack,
     playMix,
+    preparePreview,
+    clearSchedule,
     exportMix,
     stop,
     scheduleTransition,

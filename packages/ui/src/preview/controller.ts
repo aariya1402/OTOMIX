@@ -1,0 +1,177 @@
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import type { AudioTrackSource, ScheduleTransitionRequest } from '../audio/AudioPlayerContext';
+import type { PlayMixOptions, PreviewHandle } from '../audio/playback-schedule';
+import { probeTrackDuration } from './probe';
+import { buildPreviewSchedule } from './schedule';
+import type { PreviewSchedule } from './schedule';
+
+export interface PreviewTrack extends AudioTrackSource {
+  readonly bpm: number;
+}
+
+/** The slice of the audio player the preview drives (all of it exists on `useAudioPlayer()`). */
+export interface PreviewPlayer {
+  preparePreview(): Promise<PreviewHandle>;
+  scheduleTransition(request: ScheduleTransitionRequest): void;
+  playMix(tracks: readonly AudioTrackSource[], options?: PlayMixOptions): Promise<void>;
+  stop(): void;
+  clearSchedule(): void;
+}
+
+export type PreviewStatus = 'idle' | 'preparing' | 'playing';
+
+export interface PreviewState {
+  readonly status: PreviewStatus;
+  /** True when the AudioWorklet DSP is unavailable: gain ramps still apply, chop windows are skipped. */
+  readonly degraded: boolean;
+  readonly error: string | null;
+  readonly schedule: PreviewSchedule | null;
+}
+
+export interface PreviewControllerDeps {
+  readonly player: PreviewPlayer;
+  readonly probeDuration?: (track: AudioTrackSource, signal: AbortSignal) => Promise<number>;
+  /** Head start between pressing Preview and the first sample, so the schedule is in place first. */
+  readonly leadSeconds?: number;
+}
+
+export interface PreviewController {
+  /** Resolves when the preview ends, is stopped, or fails. */
+  preview(tracks: readonly PreviewTrack[]): Promise<void>;
+  stop(): void;
+  /** Aborts a pending preview without touching the player (unmount). */
+  dispose(): void;
+  getState(): PreviewState;
+  subscribe(listener: () => void): () => void;
+}
+
+const DEFAULT_LEAD_SECONDS = 0.5;
+const IDLE_STATE: PreviewState = { status: 'idle', degraded: false, error: null, schedule: null };
+
+function messageOf(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : 'Preview failed';
+}
+
+/**
+ * Plays the queue with its transitions: probe durations, compile the crossfade schedule, apply it
+ * to the DSP port (`scheduleTransition`), then start playback on the same clock. Any failure
+ * before playback leaves nothing scheduled and nothing playing.
+ */
+export function createPreviewController(deps: PreviewControllerDeps): PreviewController {
+  const { player } = deps;
+  const probeDuration = deps.probeDuration ?? probeTrackDuration;
+  const lead = deps.leadSeconds ?? DEFAULT_LEAD_SECONDS;
+  const listeners = new Set<() => void>();
+  let state: PreviewState = IDLE_STATE;
+  let current: AbortController | null = null;
+
+  function setState(next: Partial<PreviewState>): void {
+    state = { ...state, ...next };
+    for (const listener of listeners) listener();
+  }
+
+  function stop(): void {
+    const run = current;
+    current = null;
+    run?.abort();
+    player.stop();
+    player.clearSchedule();
+    setState({ status: 'idle', schedule: null });
+  }
+
+  async function preview(tracks: readonly PreviewTrack[]): Promise<void> {
+    if (current) stop();
+    if (tracks.length === 0) {
+      setState({ ...IDLE_STATE, error: 'Add audio tracks to the Queue before previewing a mix' });
+      return;
+    }
+
+    const run = new AbortController();
+    current = run;
+    const isCurrent = () => current === run && !run.signal.aborted;
+    let scheduled = false;
+    setState({ status: 'preparing', degraded: false, error: null, schedule: null });
+
+    try {
+      const handle = await player.preparePreview();
+      if (!isCurrent()) return;
+      const durations = await Promise.all(tracks.map((track) => probeDuration(track, run.signal)));
+      if (!isCurrent()) return;
+
+      const schedule = buildPreviewSchedule(
+        tracks.map((track, index) => ({ bpm: track.bpm, duration: durations[index]! })),
+        handle.sampleRate
+      );
+      const startAt = handle.now() + lead;
+      scheduled = true;
+      for (const transition of schedule.transitions) {
+        player.scheduleTransition({
+          plan: transition.plan,
+          automations: transition.automations,
+          startDelay: lead + transition.offset,
+        });
+      }
+
+      setState({ status: 'playing', degraded: handle.isDegraded, schedule });
+      await player.playMix(tracks, {
+        schedule: { startAt, trackStarts: schedule.trackStarts, gainRamps: schedule.gainRamps },
+      });
+    } catch (previewError) {
+      run.abort();
+      if (current === run) {
+        current = null;
+        if (scheduled) player.clearSchedule();
+        setState({ status: 'idle', schedule: null, error: messageOf(previewError) });
+      }
+    } finally {
+      if (current === run) {
+        current = null;
+        setState({ status: 'idle', schedule: null });
+      }
+    }
+  }
+
+  return {
+    preview,
+    stop,
+    dispose: () => {
+      current?.abort();
+      current = null;
+    },
+    getState: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
+export interface UsePreviewController {
+  readonly preview: PreviewController['preview'];
+  readonly stop: PreviewController['stop'];
+  readonly state: PreviewState;
+}
+
+/** React binding. `player` may change identity every render; the controller keeps a stable facade. */
+export function usePreviewController(player: PreviewPlayer): UsePreviewController {
+  const playerRef = useRef(player);
+  useEffect(() => {
+    playerRef.current = player;
+  });
+  const controller = useMemo(
+    () =>
+      createPreviewController({
+        player: {
+          preparePreview: () => playerRef.current.preparePreview(),
+          scheduleTransition: (request) => playerRef.current.scheduleTransition(request),
+          playMix: (tracks, options) => playerRef.current.playMix(tracks, options),
+          stop: () => playerRef.current.stop(),
+          clearSchedule: () => playerRef.current.clearSchedule(),
+        },
+      }),
+    []
+  );
+  const state = useSyncExternalStore(controller.subscribe, controller.getState);
+  useEffect(() => () => controller.dispose(), [controller]);
+  return { preview: controller.preview, stop: controller.stop, state };
+}

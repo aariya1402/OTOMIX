@@ -1,7 +1,7 @@
 // OTOMIX §4.9 · Preview Controller Tests (P08-T06-S01-M01)
 
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { createPreviewController, type PreviewController, type PreviewState } from '../src/mixplan/preview-controller';
+import { createPreviewController, type PreviewController, type PreviewState } from '../src/preview/legacy-timer';
 
 describe('Preview Controller (P08-T06-S01-M01)', () => {
   let controller: PreviewController;

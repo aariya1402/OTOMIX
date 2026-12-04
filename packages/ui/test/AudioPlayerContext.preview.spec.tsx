@@ -1,0 +1,298 @@
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { fetchAudioBlobMock } = vi.hoisted(() => ({ fetchAudioBlobMock: vi.fn() }));
+vi.mock('../src/api/client', () => ({ fetchAudioBlob: fetchAudioBlobMock }));
+
+import { AudioPlayerProvider, useAudioPlayer } from '../src/audio/AudioPlayerContext';
+import type { PlaybackSchedule } from '../src/audio/playback-schedule';
+import { createPreviewController } from '../src/preview/controller';
+import { buildPreviewSchedule } from '../src/preview/schedule';
+
+const CONTEXT_TIME = 10;
+const SAMPLE_RATE = 48000;
+
+const tracks = [
+  { trackId: 'a', title: 'Track A', localUrl: 'blob:a' },
+  { trackId: 'b', title: 'Track B', localUrl: 'blob:b' },
+];
+
+class FakeParam {
+  value: number;
+  setValueAtTime = vi.fn();
+  cancelScheduledValues = vi.fn();
+  linearRampToValueAtTime = vi.fn();
+  exponentialRampToValueAtTime = vi.fn();
+  constructor(value = 0) {
+    this.value = value;
+  }
+}
+
+class FakeNode {
+  connect = vi.fn();
+  disconnect = vi.fn();
+}
+
+class FakeGain extends FakeNode {
+  readonly gain = new FakeParam(1);
+}
+
+class FakeBiquad extends FakeNode {
+  type = '';
+  readonly frequency = new FakeParam();
+  readonly gain = new FakeParam();
+  readonly Q = new FakeParam();
+}
+
+class FakeWorkletNode extends FakeNode {
+  static instances: FakeWorkletNode[] = [];
+  readonly port = { postMessage: vi.fn(), onmessage: null as unknown };
+  constructor() {
+    super();
+    FakeWorkletNode.instances.push(this);
+  }
+}
+
+class FakeAudio extends EventTarget {
+  static instances: FakeAudio[] = [];
+  readonly duration = 1;
+  readonly readyState = 1;
+  readonly currentSrc = 'blob:audio';
+  src = '';
+  preload = '';
+  paused = true;
+  ended = false;
+  play = vi.fn(async () => {
+    this.paused = false;
+  });
+  pause = vi.fn();
+  load = vi.fn();
+  removeAttribute = vi.fn();
+  constructor() {
+    super();
+    FakeAudio.instances.push(this);
+  }
+}
+
+let withWorklet = true;
+
+class FakeAudioContext {
+  static instances: FakeAudioContext[] = [];
+  readonly currentTime = CONTEXT_TIME;
+  readonly sampleRate = SAMPLE_RATE;
+  readonly destination = new FakeNode();
+  readonly state = 'running';
+  readonly gains: FakeGain[] = [];
+  readonly audioWorklet: { addModule: ReturnType<typeof vi.fn> } | undefined;
+  resume = vi.fn(async () => {});
+  close = vi.fn(async () => {});
+  createGain = vi.fn(() => {
+    const gain = new FakeGain();
+    this.gains.push(gain);
+    return gain;
+  });
+  createBiquadFilter = vi.fn(() => new FakeBiquad());
+  createMediaStreamDestination = vi.fn(() => Object.assign(new FakeNode(), { stream: {} }));
+  createMediaElementSource = vi.fn(() => new FakeNode());
+
+  constructor() {
+    this.audioWorklet = withWorklet ? { addModule: vi.fn(async () => {}) } : undefined;
+    FakeAudioContext.instances.push(this);
+  }
+}
+
+let api: ReturnType<typeof useAudioPlayer>;
+
+function Probe(): React.ReactElement {
+  api = useAudioPlayer();
+  return <div>{api.error && <p role="alert">{api.error}</p>}</div>;
+}
+
+function renderPlayer() {
+  render(
+    <AudioPlayerProvider>
+      <Probe />
+    </AudioPlayerProvider>
+  );
+}
+
+/** A real compiled schedule over two very short tracks so the starts stay within a few ms. */
+function shortSchedule(): PlaybackSchedule {
+  const compiled = buildPreviewSchedule(
+    [
+      { bpm: 120, duration: 0.2 },
+      { bpm: 120, duration: 0.2 },
+    ],
+    SAMPLE_RATE
+  );
+  return { startAt: CONTEXT_TIME, trackStarts: compiled.trackStarts, gainRamps: compiled.gainRamps };
+}
+
+function endAudio(index: number): void {
+  const audio = FakeAudio.instances[index]!;
+  audio.ended = true;
+  audio.dispatchEvent(new Event('ended'));
+}
+
+describe('AudioPlayerContext scheduled playback (P08-T06-S01-M01)', () => {
+  beforeEach(() => {
+    withWorklet = true;
+    FakeAudio.instances = [];
+    FakeAudioContext.instances = [];
+    FakeWorkletNode.instances = [];
+    fetchAudioBlobMock.mockReset();
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    vi.stubGlobal('AudioWorkletNode', FakeWorkletNode);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('preparePreview builds the engine without starting playback and reports the clock', async () => {
+    renderPlayer();
+    const handle = await act(() => api.preparePreview());
+    expect(handle.sampleRate).toBe(SAMPLE_RATE);
+    expect(handle.now()).toBe(CONTEXT_TIME);
+    expect(handle.isDegraded).toBe(false);
+    expect(FakeAudio.instances).toHaveLength(0);
+    expect(FakeAudioContext.instances).toHaveLength(1);
+  });
+
+  it('(f) preparePreview reports degraded when the AudioWorklet is unavailable', async () => {
+    withWorklet = false;
+    renderPlayer();
+    const handle = await act(() => api.preparePreview());
+    expect(handle.isDegraded).toBe(true);
+  });
+
+  it('plays each track at its scheduled start, applies the schedule ramps and skips the built-in 4 s ramp', async () => {
+    renderPlayer();
+    const schedule = shortSchedule();
+    let finished = false;
+    const playing = act(async () => {
+      void api.playMix(tracks, { schedule }).then(() => {
+        finished = true;
+      });
+    });
+    await playing;
+
+    await waitFor(() => expect(FakeAudio.instances[1]?.play).toHaveBeenCalledOnce());
+    expect(FakeAudio.instances[0]!.play).toHaveBeenCalledOnce();
+
+    const context = FakeAudioContext.instances[0]!;
+    // gains[0] is the master gain; gains[1] and gains[2] are the per-track gains.
+    const [, gainA, gainB] = context.gains as [FakeGain, FakeGain, FakeGain];
+    const [rampA, rampB] = schedule.gainRamps;
+    expect(gainA.gain.setValueAtTime).toHaveBeenCalledWith(1, CONTEXT_TIME);
+    expect(gainA.gain.setValueAtTime).toHaveBeenCalledWith(rampA!.startGain, CONTEXT_TIME + rampA!.startTime);
+    expect(gainA.gain.linearRampToValueAtTime.mock.calls).toEqual([[rampA!.endGain, CONTEXT_TIME + rampA!.endTime]]);
+    expect(gainB.gain.setValueAtTime).toHaveBeenCalledWith(0, CONTEXT_TIME);
+    expect(gainB.gain.linearRampToValueAtTime.mock.calls).toEqual([[rampB!.endGain, CONTEXT_TIME + rampB!.endTime]]);
+    // The legacy path would ramp over CROSSFADE_SECONDS (4 s) from "now".
+    for (const gain of [gainA, gainB]) {
+      expect(gain.gain.cancelScheduledValues).not.toHaveBeenCalled();
+      expect(gain.gain.linearRampToValueAtTime).not.toHaveBeenCalledWith(expect.anything(), CONTEXT_TIME + 4);
+    }
+
+    expect(finished).toBe(false);
+    await act(async () => endAudio(1));
+    await waitFor(() => expect(finished).toBe(true));
+  });
+
+  it('(f) without an AudioWorklet the gain ramps still apply to the native track gains', async () => {
+    withWorklet = false;
+    renderPlayer();
+    const schedule = shortSchedule();
+    await act(async () => {
+      void api.playMix(tracks, { schedule });
+    });
+    await waitFor(() => expect(FakeAudio.instances[1]?.play).toHaveBeenCalledOnce());
+
+    expect(FakeWorkletNode.instances).toHaveLength(0);
+    const context = FakeAudioContext.instances[0]!;
+    const [, gainA, gainB] = context.gains as [FakeGain, FakeGain, FakeGain];
+    expect(gainA.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, CONTEXT_TIME + schedule.gainRamps[0]!.endTime);
+    expect(gainB.gain.linearRampToValueAtTime).toHaveBeenCalledWith(1, CONTEXT_TIME + schedule.gainRamps[1]!.endTime);
+    await act(async () => endAudio(1));
+  });
+
+  it('(e) stop resolves a scheduled playMix, clears the worklet schedule and leaves no pending timer', async () => {
+    const pending = new Set<number>();
+    const realSet = window.setTimeout.bind(window);
+    const realClear = window.clearTimeout.bind(window);
+    vi.spyOn(window, 'setTimeout').mockImplementation(((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+      const id = realSet(handler as () => void, delay, ...args);
+      if ((delay ?? 0) >= 30_000) pending.add(id);
+      return id;
+    }) as typeof window.setTimeout);
+    vi.spyOn(window, 'clearTimeout').mockImplementation(((id?: number) => {
+      if (id !== undefined) pending.delete(id);
+      realClear(id);
+    }) as typeof window.clearTimeout);
+
+    renderPlayer();
+    let finished = false;
+    await act(async () => {
+      void api.playMix(tracks, { schedule: { startAt: CONTEXT_TIME, trackStarts: [0, 60], gainRamps: [] } }).then(() => {
+        finished = true;
+      });
+    });
+    await waitFor(() => expect(FakeAudio.instances[0]?.play).toHaveBeenCalledOnce());
+    await waitFor(() => expect(pending.size).toBe(1));
+
+    await act(async () => api.stop());
+    await waitFor(() => expect(finished).toBe(true));
+
+    expect(pending.size).toBe(0);
+    expect(FakeAudio.instances[1]?.play).not.toHaveBeenCalled();
+    expect(FakeWorkletNode.instances[0]!.port.postMessage).toHaveBeenLastCalledWith({ type: 'clear' });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('clearSchedule flushes the worklet without touching playback', async () => {
+    renderPlayer();
+    await act(() => api.preparePreview());
+    api.clearSchedule();
+    expect(FakeWorkletNode.instances[0]!.port.postMessage).toHaveBeenLastCalledWith({ type: 'clear' });
+  });
+
+  it('rejects a schedule that does not match the queue instead of playing part of it', async () => {
+    renderPlayer();
+    await act(async () => {
+      void api.playMix(tracks, { schedule: { startAt: CONTEXT_TIME, trackStarts: [0], gainRamps: [] } });
+    });
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Preview schedule does not match'));
+    expect(FakeAudio.instances.every((audio) => audio.play.mock.calls.length === 0)).toBe(true);
+  });
+
+  it('the real controller drives the real player end to end without sending audio to /api/v1/ingest', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network must not be used'));
+    renderPlayer();
+    const controller = createPreviewController({
+      player: api,
+      probeDuration: async () => 0.2,
+      leadSeconds: 0,
+    });
+
+    const running = controller.preview(tracks.map((track) => ({ ...track, bpm: 120 })));
+    await waitFor(() => expect(FakeAudio.instances[1]?.play).toHaveBeenCalledOnce());
+
+    const worklet = FakeWorkletNode.instances[0]!;
+    const posted = worklet.port.postMessage.mock.calls.map(([message]) => (message as { type: string }).type);    // The worklet gain is a master gain: the per-track crossfade must never reach it, and with no
+    // chop automations (KI-A16) the driver posts nothing, so the master stays at unity.
+    expect(posted).not.toContain('schedule');
+    expect(controller.getState()).toMatchObject({ status: 'playing', degraded: false });
+
+    await act(async () => endAudio(1));
+    await running;
+    expect(controller.getState().status).toBe('idle');
+    expect(fetchSpy.mock.calls.filter(([input]) => String(input).includes('/api/v1/ingest'))).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchAudioBlobMock).not.toHaveBeenCalled();
+  });
+});
