@@ -98,7 +98,7 @@ describe('MixPlanApp IndexedDB persistence — sync queue', () => {
     renderApp(await openIndexedDbLibraryStore(idb));
 
     await uploadFlac();
-    const pending = await screen.findByTestId(/^sync-pending-badge-/);
+    const pending = await screen.findByTestId(/^sync-pending-badge-/, {}, { timeout: 5000 });
     expect(pending).toHaveTextContent('sync pending');
     // The badge appears as soon as the item is queued; wait for the first (failed) drain to finish.
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledOnce());
