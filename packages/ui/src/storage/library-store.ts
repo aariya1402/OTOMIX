@@ -1,0 +1,87 @@
+// OTOMIX Item 6 · Library store contract (hybrid storage role).
+//
+// IndexedDB is the runtime source of truth for the library; the gateway is a backup/sync
+// target fed through a write queue. The store holds metadata only: PCM, AudioBuffers and any
+// other decoded audio bytes are reconstructible from the on-disk file and are rejected here.
+import type { AudioMetadataPayload } from '../api/client';
+import type { FileHandleLike } from './file-handles';
+
+export const LIBRARY_DB_NAME = 'otomix-library';
+// v1: `tracks` (key trackId) and `syncQueue` (key trackId). A bump must add a case to the
+// upgrade handler in indexed-db.ts; it may add stores or backfill, never drop `tracks`.
+export const LIBRARY_DB_VERSION = 1;
+
+// Markers that describe the analysis itself and therefore survive a reload. Runtime-only
+// markers (needs file, stale, sync pending/failed) are derived on every load, not persisted.
+export type PersistedPartialFactor = 'mixability' | 'energy' | 'fileQc';
+
+export interface PersistedTrack {
+  readonly trackId: string;
+  readonly title: string;
+  readonly bpm: number;
+  readonly camelotKey: string;
+  readonly energyStars: number;
+  readonly mixability: number;
+  readonly partialFactors: readonly PersistedPartialFactor[];
+  readonly qcIssueCodes: readonly string[];
+  readonly analysisConfigVersion: string;
+  readonly fileName: string;
+  readonly sizeBytes: number;
+  readonly durationMs: number;
+  readonly createdAt: number;
+  /** Set once the gateway acknowledged the metadata; hides the duplicate catalog row. */
+  readonly serverTrackId?: string;
+  /** Present only where the File System Access API produced a handle. */
+  readonly handle?: FileHandleLike;
+}
+
+export type SyncStatus = 'pending' | 'failed';
+
+export interface SyncQueueItem {
+  readonly trackId: string;
+  readonly payload: AudioMetadataPayload;
+  readonly status: SyncStatus;
+  /** Every failed attempt; drives the backoff delay. */
+  readonly attempts: number;
+  /** Failed attempts that reached the server (5xx/429/401...). Offline failures are not counted. */
+  readonly serverFailures: number;
+  readonly nextAttemptAt: number;
+  readonly createdAt: number;
+  readonly lastError?: string;
+}
+
+export interface LibraryStore {
+  putTrack(track: PersistedTrack): Promise<void>;
+  getTrack(trackId: string): Promise<PersistedTrack | undefined>;
+  deleteTrack(trackId: string): Promise<void>;
+  listTracks(): Promise<PersistedTrack[]>;
+  putQueueItem(item: SyncQueueItem): Promise<void>;
+  listQueue(): Promise<SyncQueueItem[]>;
+  removeQueueItem(trackId: string): Promise<void>;
+  close(): void;
+}
+
+function isAudioBytes(value: unknown): boolean {
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return true;
+  if (typeof Blob !== 'undefined' && value instanceof Blob) return true;
+  const audioBufferCtor = (globalThis as unknown as { AudioBuffer?: abstract new (...args: never[]) => unknown })
+    .AudioBuffer;
+  return typeof audioBufferCtor === 'function' && value instanceof audioBufferCtor;
+}
+
+/** Throws when a record would carry PCM, an AudioBuffer, a Blob or any binary payload. */
+export function assertMetadataOnly(value: unknown, path = 'record'): void {
+  if (isAudioBytes(value)) {
+    throw new TypeError(`Refusing to persist audio bytes at ${path}: the library store is metadata-only`);
+  }
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) => assertMetadataOnly(entry, `${path}[${index}]`));
+    return;
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const [key, entry] of Object.entries(value)) {
+      if (key === 'handle') continue;
+      assertMetadataOnly(entry, `${path}.${key}`);
+    }
+  }
+}
