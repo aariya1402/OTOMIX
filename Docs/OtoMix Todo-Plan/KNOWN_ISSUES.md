@@ -275,6 +275,29 @@ Do not pop without explicit owner instruction.
 
 **Next step:** (1) owner defines `spectral_density`; (2) extend `analyzePcm` with framewise `SpectralCentroidTime`, `EnergyBandRatio`, `BeatsLoudness` and `LoudnessEBUR128`, after confirming they exist in the build; (3) drop `'energy'` from `partialFactors` in `MixPlanApp.tsx`; (4) add a fixture test asserting energy can exceed 0.6.
 
+### KI-A10 — File QC in local ingestion (RESOLVED, with deviation)
+
+**Status:** RESOLVED with one addendum deviation (true-peak). Commits: `4bc447aa` (workers), `5aa29c1b` (adapter), `99e247ed` (UI).
+
+**Where it runs:** a separate `qc` message to the browser worker (`packages/workers/src/browser.ts`), called by `ingestLocal` after decode and before the track is created. `analyze.ts` and the BPM/key/energy math are untouched. A reject becomes `LocalIngestError('INVALID_ARGUMENT', 'File QC rejected the file: CODE ...')` and no track is added. A flag keeps the track and adds `'fileQc'` to `partialFactors` plus `qcIssueCodes` (library and queue show a QC badge). No audio bytes are sent to the server.
+
+| Detector | Library | Parameters | Severity | Test |
+|---|---|---|---|---|
+| `CLICK_DETECTED` | essentia.js 0.1.3 `ClickDetector` | frame 512, hop 256, threshold 30, order 12, powerEstimationThreshold 10, silenceThreshold -50 dB | flag | `packages/workers/test/qc/file-qc.spec.ts` |
+| `SATURATION_DETECTED` | essentia.js 0.1.3 `SaturationDetector` | frame 512, hop 256, differentialThreshold 0.001, energyThreshold -1 dB, minimumDuration 1 ms | flag | `packages/workers/test/qc/file-qc.spec.ts` |
+| `DISCONTINUITY_DETECTED` | essentia.js 0.1.3 `DiscontinuityDetector` | frame 512, hop 256, threshold 12, energyThreshold -60 dB, kernelSize 7, order 3, silenceThreshold -50 dB, subFrameSize 32 | reject | `packages/workers/test/qc/file-qc.spec.ts` |
+| `TRUE_PEAK_EXCEEDED` | TypeScript (`packages/workers/src/qc/true-peak.ts`) | 4x polyphase FIR (2x at 96 kHz or above), 48 taps per phase, Blackman-windowed sinc | flag above 0 dBTP, reject above +1.0 dBTP | `packages/workers/test/qc/true-peak.spec.ts`, `file-qc.spec.ts` |
+
+Adapter policy tests: `packages/adapter/test/ingest-local-qc.spec.ts`. UI tests (reject, flag badge, no upload): `packages/ui/test/MixPlanApp.api.spec.tsx`.
+
+**Tuning evidence:** DiscontinuityDetector fires on clean material at threshold 8-11 (324 frames at 8, 4 on a clean tone at 11). At threshold 12 the clean wav, flac, mp3 and tone give 0, and a DC step of 0.1, 0.25 or 0.5 gives exactly 1. Saturation `minimumDuration` 0.005 gave 330 false positives on a non-clipped step signal; 1 gives 0. Digital-zero edges are trimmed before QC because the FLAC fixture has 352 trailing exact-zero samples (decoder tail), which otherwise raise 1 click in the last frame.
+
+**Deviation (Addendum §2, TruePeakDetector):** essentia.js 0.1.3 `TruePeakDetector` throws a raw C++ exception pointer (a number such as `6623648`) on every call, for every parameter combination, even on silence. The exact call: `es.TruePeakDetector(vec, false, false, 4, 1, 44100, -0.0002, 4)`. It is replaced by a TypeScript ITU-R BS.1770-4 style 4x oversampling meter. **Next step:** upgrade essentia.js and retry that call; if it still throws, file an upstream bug. If it works, swap it in behind `runFileQc` and keep `true-peak.spec.ts` as a cross-check.
+
+**Hostile fixtures (real WAV bytes, no mocked detectors):** `packages/workers/test/qc/hostile-fixtures.ts` generates 44.1 kHz mono 16-bit WAV: `clicks` (12 impulses on a tone), `saturation` (gain 2.0 then clamp), `discontinuity` (+0.3 FS step at the midpoint), `truePeakFlag` (fs/4 at 45 degrees, amplitude 1.1, about +0.8 dBTP) and `truePeakReject` (amplitude 1.3, about +2.3 dBTP). A -1 dBFS tone at fs/4 cannot exceed 0 dBTP, so the true-peak fixtures use amplitudes above 1 with sample peaks below full scale.
+
+**Limitations:** QC runs on the decoded mono 44.1 kHz analysis PCM, so inter-channel true peak is underestimated by the downmix. Essentia detectors are frame-based (about 150 µs per frame-call per detector, roughly 46 s of detector time for a 10-minute track). Hostile fixtures are 44.1 kHz mono; the 48 kHz resampling path is covered by the clean repo fixtures and the 48 kHz true-peak unit tests.
+
 ## Appendix — Session commits
 
 | Commit | Purpose |
