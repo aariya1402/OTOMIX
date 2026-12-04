@@ -2,7 +2,7 @@
 import { computeTransitionAnchors } from './anchors.js';
 import type { TrackGridParams } from './anchors.js';
 import type { TransitionPlan, TransitionRung } from './types.js';
-import { STATIC_GRID_BPM } from '../constants/grid.js';
+import { SAFETY_XFADE_BEATS, STATIC_GRID_BPM } from '../constants/grid.js';
 import { resolveTransitionWindow } from './window.js';
 
 function isOutgoingShort(outgoing: TrackGridParams): boolean {
@@ -51,7 +51,8 @@ export function planSafetyNetCrossfade(
     outBeatIndex: 1,
     alignToSeconds: 0,
     mappedBpm: STATIC_GRID_BPM,
-    windowBeats: resolveTransitionWindow(),
+    // 4 bars, not the 16-bar main window (resolveTransitionWindow): this rung is a short fallback fade.
+    windowBeats: SAFETY_XFADE_BEATS,
   };
 }
 

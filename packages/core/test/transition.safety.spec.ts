@@ -34,6 +34,10 @@ describe('planSafetyNetCrossfade — RUNG_FOUR_BAR_CROSSFADE (P03-T06-S01-M04)',
     expect(plan.rung).toBe('RUNG_FOUR_BAR_CROSSFADE');
     expect(plan.mappedBpm).toBe(STATIC_GRID_BPM);
     expect(plan.mappedBpm).toBe(120);
+    // The window is 4 bars (16 beats), not the 16-bar main transition window (64 beats).
+    expect(plan.windowBeats).toBe(SAFETY_XFADE_BEATS);
+    expect(plan.windowBeats).toBe(16);
+    expect((plan.windowBeats * 60) / plan.mappedBpm).toBe(expectedDuration);
   });
 
   it('returns valid TransitionPlan structure with all required fields', () => {
@@ -64,6 +68,7 @@ describe('planSafetyNetCrossfade — RUNG_FOUR_BAR_CROSSFADE (P03-T06-S01-M04)',
       const plan = planSafetyNetCrossfade(incoming, validOutgoing);
       expect(plan.rung).toBe('RUNG_FOUR_BAR_CROSSFADE');
       expect(plan.mappedBpm).toBe(120);
+      expect(plan.windowBeats).toBe(16);
       expect(plan.tInSeconds).toBe(0);
       expect(plan.tOutSeconds).toBe(0);
       expect(plan.alignToSeconds).toBe(0);
