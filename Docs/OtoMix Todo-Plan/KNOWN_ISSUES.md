@@ -447,11 +447,17 @@ The mixplan carries no chop grid or slice placement, so M01 generates no `chop.m
 
 ### KI-A18 — Transition timing migration to beat-based fields (IN PROGRESS)
 
-**Status:** A18.1 complete; A18.2 (gateway migration) is next.
+**Status:** A18.1 and A18.1b complete; A18.2, A18.3, and A18.4 are SHELVED pending a concrete consumer for the beat output fields.
 
 A18.1 landed in commit `f90fbb4a` and adds optional `tInBeats`, `tOutBeats`, and `alignToBeat` fields to `TransitionPlan`, plus optional `T0Beats` and `durationBeats` to `TrackGridParams` through the type augmentation in `packages/core/src/transition/types.ts`. `packages/core/src/transition/planner.ts` normalizes beat-only inputs for the existing seconds-based anchor calculation and returns both timing forms. The existing required seconds fields and consumers remain unchanged. **`packages/core/src/transition/anchors.ts` was not modified.**
 
-Remaining steps: A18.2 migrates the gateway adapter, A18.3 migrates the UI preview/audio timing, and A18.4 removes the legacy seconds contract after those consumers have moved. The architecture is not yet fully beat-only.
+A18.1b landed in commit `234b8de3`. The JSDoc on all three beat output fields defines them as “Beat position in the OUTGOING track's grid (outgoing.bpmSeed).” `tInBeats`, `tOutBeats`, and `alignToBeat` now all use the outgoing grid, independently of `incoming.bpmSeed` and `mappedBpm`.
+
+- **A18.2 (gateway migration): SHELVED.** The gateway has no current consumer of the beat output fields.
+- **A18.3 (UI migration): SHELVED.** The UI has no `/api/v1/mixplan` consumer and `preview/schedule.ts` builds its own plan through the local core planner; it does not read `tInBeats`, `tOutBeats`, or `alignToBeat`.
+- **A18.4 (seconds contract removal): SHELVED** until a concrete consumer requires the beat fields.
+
+The three steps remain future work; do not resume them until a concrete consumer for these beat output fields exists.
 
 ## Appendix — Session commits
 
