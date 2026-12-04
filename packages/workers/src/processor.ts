@@ -1,13 +1,24 @@
 // @rt-safe
 /**
- * P04-T03-S01-M01 - AudioWorkletProcessor skeleton.
- * Pre-allocates all buffers in the constructor. Zero allocation in process().
- * All DSP tunables come from WorkletConfig (D9 - no hardcoded values).
+ * Real-time DSP worklet: sample-accurate gain envelope + chop (mute) windows.
+ *
+ * The per-sample math lives in @otomix/core (transition-schedule / chop-window /
+ * gain-envelope) so Node tests exercise the exact code that runs here. EQ and
+ * filter are native BiquadFilterNodes in the playback chain, not worklet code.
+ *
+ * All buffers are pre-allocated (ScheduleBuffers); process() does not allocate.
+ * Messages: { type: 'schedule', schedule } | { type: 'clear' }. With no schedule
+ * loaded the output is a bit-exact copy of the input.
  */
+import {
+  ScheduleBuffers,
+  renderScheduleBlock,
+} from '@otomix/core/dist/dsp/transition-schedule.js';
+import type { DspWorkletMessage } from '@otomix/core/dist/dsp/transition-schedule.js';
 
 interface WorkletPort {
   postMessage: (msg: unknown) => void;
-  onmessage: ((ev: unknown) => void) | null;
+  onmessage: ((ev: { data: unknown }) => void) | null;
 }
 
 interface AudioWorkletProcessorInstance {
@@ -19,6 +30,7 @@ type AudioWorkletProcessorCtor = new (...args: never[]) => AudioWorkletProcessor
 const globalRef = globalThis as unknown as {
   AudioWorkletProcessor?: AudioWorkletProcessorCtor;
   registerProcessor?: (name: string, ctor: AudioWorkletProcessorCtor) => void;
+  currentFrame?: number;
 };
 
 const FallbackBase: AudioWorkletProcessorCtor = class {
@@ -31,31 +43,26 @@ const FallbackBase: AudioWorkletProcessorCtor = class {
 const AudioWorkletProcessorBase: AudioWorkletProcessorCtor =
   globalRef.AudioWorkletProcessor ?? FallbackBase;
 
-export interface WorkletConfig {
-  readonly chopGrid: number;
-  readonly crossfadeBeats: number;
-  readonly rateMin: number;
-  readonly rateMax: number;
-  readonly swingThreshold: number;
-  readonly entryBeat: number;
-  readonly exitBeat: number;
-  readonly transitionLengthBeats: number;
-}
-
 export class OtomixProcessor extends AudioWorkletProcessorBase {
-  private readonly config: WorkletConfig;
-  private readonly sliceBuffer: Float32Array;
-  private readonly gridState: Float32Array;
-  private readonly smoothingState: Float32Array;
-  private readonly outputScratch: Float32Array;
+  private readonly buffers = new ScheduleBuffers();
+  private localFrame = 0;
 
-  constructor(config: WorkletConfig, bufferSize: number = 128) {
+  constructor() {
     super();
-    this.config = config;
-    this.sliceBuffer = new Float32Array(bufferSize);
-    this.gridState = new Float32Array(32);
-    this.smoothingState = new Float32Array(8);
-    this.outputScratch = new Float32Array(bufferSize);
+    this.port.onmessage = (ev) => this.handleMessage(ev.data as DspWorkletMessage);
+  }
+
+  private handleMessage(message: DspWorkletMessage): void {
+    if (message.type === 'schedule') {
+      try {
+        this.buffers.load(message.schedule);
+      } catch (error) {
+        this.buffers.clear();
+        this.port.postMessage({ type: 'error', message: (error as Error).message });
+      }
+    } else if (message.type === 'clear') {
+      this.buffers.clear();
+    }
   }
 
   public process(
@@ -63,24 +70,20 @@ export class OtomixProcessor extends AudioWorkletProcessorBase {
     outputs: Float32Array[][],
     _parameters?: Record<string, Float32Array>
   ): boolean {
-    const input = inputs[0] && inputs[0][0];
-    const output = outputs[0] && outputs[0][0];
-    if (!input || !output) {
+    const input = inputs[0];
+    const output = outputs[0];
+    const first = output?.[0];
+    if (!input || !output || !first) {
       return true;
     }
-    const n = Math.min(input.length, output.length, this.outputScratch.length);
-    if (n <= 0) {
+    const frames = first.length;
+    const startFrame =
+      typeof globalRef.currentFrame === 'number' ? globalRef.currentFrame : this.localFrame;
+    this.localFrame += frames;
+    if (input.length === 0) {
       return true;
     }
-    this.sliceBuffer[0] = input[0] ?? 0;
-    this.gridState[0] = this.config.chopGrid;
-    this.smoothingState[0] = this.outputScratch[0] ?? 0;
-    for (let i = 0; i < n; i++) {
-      this.outputScratch[i] = input[i] ?? 0;
-    }
-    for (let i = 0; i < n; i++) {
-      output[i] = this.outputScratch[i] ?? 0;
-    }
+    renderScheduleBlock(this.buffers, startFrame, input, output, frames);
     return true;
   }
 }
