@@ -4,6 +4,12 @@ import Essentia from 'essentia.js/dist/essentia.js-core.es.js';
 import { EssentiaWASM } from 'essentia.js/dist/essentia-wasm.es.js';
 import { analyzePcm } from './analyze.js';
 import type { AnalysisResult, EssentiaEngine } from './analyze.js';
+import { runFileQc } from './qc/file-qc.js';
+import type { FileQcResult, QcEngine } from './qc/file-qc.js';
+
+export function runFileQcWithEssentia(pcm: Float32Array, sampleRate: number): FileQcResult {
+  return runFileQc(pcm, sampleRate, () => new Essentia(EssentiaWASM) as QcEngine);
+}
 
 export function analyzeWithEssentia(pcm: Float32Array, sampleRate: number): AnalysisResult {
   return analyzePcm(pcm, sampleRate, () => new Essentia(EssentiaWASM) as EssentiaEngine);

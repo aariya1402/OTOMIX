@@ -1,11 +1,13 @@
 import { decodeAll } from './decode.js';
 import type { DecodeFormat, DecodeResult } from './decode.js';
 import type { AnalysisResult } from './analyze.js';
+import type { FileQcResult } from './qc/file-qc.js';
 
 export { decodeAll };
 export type { DecodeFormat, DecodeResult, DecodeValue } from './decode.js';
 
 export type { AnalysisErrorCode, AnalysisFeatures, AnalysisResult } from './analyze.js';
+export type { FileQcReport, FileQcResult, QcIssue, QcIssueCode, QcSeverity } from './qc/file-qc.js';
 
 interface DecodeWorkerRequest {
   bytes: Uint8Array;
@@ -18,16 +20,45 @@ interface AnalyzeWorkerRequest {
   sampleRate: number;
 }
 
-type WorkerRequest = DecodeWorkerRequest | AnalyzeWorkerRequest;
+interface QcWorkerRequest {
+  type: 'qc';
+  pcm: Float32Array;
+  sampleRate: number;
+}
+
+type WorkerRequest = DecodeWorkerRequest | AnalyzeWorkerRequest | QcWorkerRequest;
 
 interface DecodeWorkerScope {
   readonly document?: Document;
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
-  postMessage(message: DecodeResult | AnalysisResult, transfer?: Transferable[]): void;
+  postMessage(message: DecodeResult | AnalysisResult | FileQcResult, transfer?: Transferable[]): void;
 }
 
 function isAnalyzeRequest(request: WorkerRequest): request is AnalyzeWorkerRequest {
   return (request as AnalyzeWorkerRequest).type === 'analyze';
+}
+
+function isQcRequest(request: WorkerRequest): request is QcWorkerRequest {
+  return (request as QcWorkerRequest).type === 'qc';
+}
+
+async function handleQc(request: QcWorkerRequest): Promise<FileQcResult> {
+  if (!(request.pcm instanceof Float32Array) || typeof request.sampleRate !== 'number') {
+    return {
+      ok: false,
+      error: { code: 'INVALID_PCM', message: 'qc requires a Float32Array and sampleRate' },
+    };
+  }
+  try {
+    // Same lazy Essentia chunk as analysis; decode-only sessions never download it.
+    const { runFileQcWithEssentia } = await import('./essentia-browser.js');
+    return runFileQcWithEssentia(request.pcm, request.sampleRate);
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: { code: 'QC_FAILED', message: error instanceof Error ? error.message : String(error) },
+    };
+  }
 }
 
 async function handleAnalyze(request: AnalyzeWorkerRequest): Promise<AnalysisResult> {
@@ -57,6 +88,10 @@ if (typeof workerScope.document === 'undefined' && typeof workerScope.postMessag
   workerScope.onmessage = (event) => {
     if (isAnalyzeRequest(event.data)) {
       void handleAnalyze(event.data).then((result) => workerScope.postMessage(result));
+      return;
+    }
+    if (isQcRequest(event.data)) {
+      void handleQc(event.data).then((result) => workerScope.postMessage(result));
       return;
     }
     void decodeAll(event.data.bytes, event.data.format, 'local', 'decode').then(
