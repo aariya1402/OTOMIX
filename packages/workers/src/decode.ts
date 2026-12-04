@@ -143,38 +143,42 @@ function parseWav(bytes: Uint8Array): RawDecoded | null {
 }
 
 async function decodeMp3(bytes: Uint8Array): Promise<RawDecoded | null> {
+  let dec: any = null;
   try {
     const mod: any = await import('mpg123-decoder');
     const Ctor = mod.MPEGDecoder || mod.Mp3Decoder || mod.default;
     if (!Ctor) return null;
-    const dec = new Ctor();
+    dec = new Ctor();
     if (dec.ready) await dec.ready;
     const fn = dec.decode || dec.decodeMp3 || dec.decodeMP3;
     if (!fn) return null;
     let res = fn.call(dec, bytes);
     if (res && typeof res.then === 'function') res = await res;
-    if (dec.free) dec.free();
     if (!res || !res.channelData) return null;
     return { channelData: res.channelData as Float32Array[], sampleRate: res.sampleRate as number };
   } catch {
     return null;
+  } finally {
+    if (dec && dec.free) {
+      try { dec.free(); } catch { /* ignore cleanup errors */ }
+    }
   }
 }
 
 async function decodeFlac(bytes: Uint8Array): Promise<RawDecoded | null> {
   const declaredTotal = readFlacTotalSamples(bytes);
   const DEBUG = typeof process !== 'undefined' && (process as any)?.env?.OTOMIX_DEBUG_FLAC === '1';
+  let dec: any = null;
   try {
     const mod: any = await import('@wasm-audio-decoders/flac');
     const Ctor = mod.FLACDecoder || mod.default;
     if (!Ctor) return null;
-    const dec = new Ctor();
+    dec = new Ctor();
     if (dec.ready) await dec.ready;
     const fn = dec.decode || dec.decodeFlac || dec.decodeFLAC;
     if (!fn) return null;
     let res = fn.call(dec, bytes);
     if (res && typeof res.then === 'function') res = await res;
-    if (dec.free) dec.free();
     if (!res) return null;
 
     if (DEBUG) {
@@ -245,6 +249,10 @@ async function decodeFlac(bytes: Uint8Array): Promise<RawDecoded | null> {
   } catch (err) {
     if (DEBUG) console.error('[FLAC] error=', err);
     return null;
+  } finally {
+    if (dec && dec.free) {
+      try { dec.free(); } catch { /* ignore cleanup errors */ }
+    }
   }
 }
 
@@ -279,8 +287,12 @@ export async function decodeAll(
   }
   if (!raw) return { ok: false, error: 'DECODE_FAILED', message: `could not decode ${format}` };
 
-  const pcm = normalizeChannels(raw.channelData, raw.sampleRate, true);
-  const view = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-  const sha256 = await sha256Hex(view);
-  return { ok: true, value: { pcm, sampleRate: TARGET_SAMPLE_RATE, sha256 } };
+  try {
+    const pcm = normalizeChannels(raw.channelData, raw.sampleRate, true);
+    const view = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+    const sha256 = await sha256Hex(view);
+    return { ok: true, value: { pcm, sampleRate: TARGET_SAMPLE_RATE, sha256 } };
+  } catch (err) {
+    return { ok: false, error: 'DECODE_FAILED', message: (err as Error)?.message ?? 'normalization failed' };
+  }
 }

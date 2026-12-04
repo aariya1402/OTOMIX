@@ -86,29 +86,40 @@ async function handleAnalyze(request: AnalyzeWorkerRequest): Promise<AnalysisRes
 const workerScope = globalThis as unknown as DecodeWorkerScope;
 if (typeof workerScope.document === 'undefined' && typeof workerScope.postMessage === 'function') {
   workerScope.onmessage = (event) => {
-    if (isAnalyzeRequest(event.data)) {
-      void handleAnalyze(event.data).then((result) => workerScope.postMessage(result));
+    const request = event.data;
+    if (isAnalyzeRequest(request)) {
+      void handleAnalyze(request).then((result) => workerScope.postMessage(result));
       return;
     }
-    if (isQcRequest(event.data)) {
-      void handleQc(event.data).then((result) => workerScope.postMessage(result));
+    if (isQcRequest(request)) {
+      void handleQc(request).then((result) => workerScope.postMessage(result));
       return;
     }
-    void decodeAll(event.data.bytes, event.data.format, 'local', 'decode').then(
-      (result) => {
-        if (result.ok && result.value.pcm.buffer instanceof ArrayBuffer) {
-          workerScope.postMessage(result, [result.value.pcm.buffer]);
-        } else {
-          workerScope.postMessage(result);
+    // Decode request - wrap in try/catch to prevent worker crash
+    try {
+      void decodeAll(request.bytes, request.format, 'local', 'decode').then(
+        (result) => {
+          if (result.ok && result.value.pcm.buffer instanceof ArrayBuffer) {
+            workerScope.postMessage(result, [result.value.pcm.buffer]);
+          } else {
+            workerScope.postMessage(result);
+          }
+        },
+        (error: unknown) => {
+          workerScope.postMessage({
+            ok: false,
+            error: 'DECODE_FAILED',
+            message: error instanceof Error ? error.message : String(error),
+          });
         }
-      },
-      (error: unknown) => {
-        workerScope.postMessage({
-          ok: false,
-          error: 'DECODE_FAILED',
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
-    );
+      );
+    } catch (error: unknown) {
+      // Catch synchronous errors during decodeAll call
+      workerScope.postMessage({
+        ok: false,
+        error: 'DECODE_FAILED',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   };
 }
