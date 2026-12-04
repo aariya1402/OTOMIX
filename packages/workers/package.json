@@ -31,6 +31,7 @@
         "@otomix/contracts": "workspace:*",
         "@otomix/core": "workspace:*",
         "@wasm-audio-decoders/flac": "^0.2.0",
+        "essentia.js": "^0.1.3",
         "mpg123-decoder": "^1.0.0"
     },
     "devDependencies": {
