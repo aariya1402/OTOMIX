@@ -322,6 +322,36 @@ Adapter policy tests: `packages/adapter/test/ingest-local-qc.spec.ts`. UI tests 
 
 **Deferred:** (1) real-browser IndexedDB smoke test (Playwright or manual), since the fake is not validated against a real engine; (2) manual retry for `sync failed` items; (3) persist a handle for a re-picked file; (4) gateway deduplication: `ingest-metadata` has no idempotency key, so a retry after a lost response could create a duplicate catalog row, which was not verified; (5) a semantic `analysisConfigVersion` field in `analysis-config.json`.
 
+### KI-A12 — AudioWorklet DSP wired to playback (RESOLVED at master level; P08 controller and observer remain TODO)
+
+**Status:** RESOLVED for Item 7. The pass-through worklet is replaced by real DSP and the playback path uses it. Commits: `3edac4f4` (core pure DSP), `c11b9313` (worklet processor), `aa51fecc` (UI wiring, plus the `.gitignore` fix below).
+
+**Native vs worklet split (addendum §3: "Web Audio API and AudioWorklet"):**
+- Native `BiquadFilterNode`: EQ (low shelf 250 Hz, peaking 1 kHz, high shelf 4 kHz) and a lowpass filter. Driven by AudioParam ramps. Not wrapped in a worklet.
+- `AudioWorkletNode('otomix-processor')`: sample-accurate chop mute windows (raised-cosine ramps, capped at half a window) and the master gain envelope. AudioParam timing is not sample-accurate. An empty schedule is a bit-exact copy.
+- Pure functions in `packages/core/src/dsp/` (used by the worklet and by Node tests): `webAudioBiquadCoeffs`, `eqProfileToBiquadSpecs`, `filterToBiquadSpec`, `gainSegmentValue`, `sampleGainEnvelope`, `chopWindowGain`, `sampleChopWindows`, `ScheduleBuffers` / `renderScheduleBlock`, `compileTransitionSchedule`. `WorkletDspDriver` implements `DspPort`.
+- Chain: `source → trackGain → eqLow → eqMid → eqHigh → [lowpass, wired in on the first filter.cutoffHz automation] → worklet → masterGain → destination + MediaRecorder destination`. Export therefore records post-DSP audio.
+- `AudioPlayerContext` exposes `scheduleTransition({plan, automations, startDelay?})` and `isDspDegraded`. `startDelay` is an extra optional argument beyond `DspPort.scheduleTransition`.
+
+**Param-id vocabulary (new, in `transition-compile.ts`):** `gain`, `chop.mute`, `eq.low.gainDb`, `eq.mid.gainDb`, `eq.high.gainDb`, `filter.cutoffHz`. Unknown ids (for example `rate`) are returned as `ignored`. `gain` time is the arrival beat. `chop.mute` time is the start beat and `targetValue` is the length in beats, both snapped to the admin `chopGrid`. A schedule with more than 64 gain segments or chop windows is rejected: the worklet clears it and posts `{type:'error'}`.
+
+**Degraded mode:** if `AudioWorklet` is missing, `addModule` rejects, or `createBiquadFilter` is missing, playback continues. Chop windows are dropped, gain and native automation still apply, and `DspPort.isDegraded()` and `isDspDegraded` report true. Covered by `packages/ui/test/AudioPlayerContext.dsp.spec.tsx`.
+
+**Verification:** tests (a) and (b) run the existing `Biquad` class with `webAudioBiquadCoeffs` on real PCM. vitest has no native `BiquadFilterNode` or `AudioWorklet`, so those nodes are not executed there. An ad-hoc headless Chrome check (not committed) ran the built `assets/processor-*.js` in an `OfflineAudioContext`. Worklet identity was bit-exact, the scheduled chop and gain matched the reference within 3e-8, and native lowshelf and lowpass matched the reference model within 3e-5. The probe is not part of the test suite.
+
+**Deviations / limits:**
+1. EQ and gain are master-level. Per-track EQ and applying `transitionProfile.eqProfile` are P08.
+2. The filter is lowpass only and is wired in on first use. Native automations on one param chain only if they arrive in time order; an earlier one restarts from the current value.
+3. `DEFAULT_ADMIN_TUNING` in `worklet-driver.ts` is a literal (`chopGrid 16`, `crossfadeBeats 1/64`, ...) because the repo has no admin-config source yet.
+4. New DSP identifiers use `atTime`, `startDelay` and `originTime` so that `architecture.compliance` Rule 26 (`*Seconds` identifiers, a KI-A1 baseline file) does not grow. Its 26 violations are all in the pre-existing `core/src/export/` files.
+5. `mock-driver.ts` and `worklet-skeleton.ts` are kept for tests that need determinism. The playback path does not use them.
+6. Worklet loading is via `?worker&url`; the production build emitted a standalone ES module (4,045 B, no `require`). Vite dev-server loading was not verified.
+7. The workers tests and the UI build deep-import `@otomix/core/dist/...`, so run `pnpm --filter @otomix/core build` first.
+8. **`.gitignore` fix:** the `audio/` rule (added to keep media out) also ignored the source directory `packages/ui/src/audio/`, so `AudioPlayerContext.tsx` had never been tracked on this branch while tracked UI code imports it. The ignore file now has `!packages/*/src/audio/`. `AudioPlayerContext.tsx` therefore appears in `aa51fecc` as a whole new file (412 lines), not as a diff. `packages/core/src/audio/normalize.ts` was already tracked.
+9. **Test flake (pre-existing, not Item 7):** `persistence.sync.spec.tsx` waits 1 s (`findByTestId` default) for a badge while real Essentia analysis takes about 0.8 to 1.0 s. It failed 3 tests in one full-suite run under parallel load and passed in isolation and in the next full run. Next step: raise the `findBy` timeout in that spec.
+
+**Handoff to P08 (still TODO, out of scope):** `P08-T06-S01-M01` (preview controller, `packages/ui/src/preview/controller.ts`) must call `AudioPlayerContext.scheduleTransition` with a compiled plan, and `P08-T06-S01-M02` (runtime observer) must consume `isDspDegraded` and the worklet `error` message. Next step: build the controller against the `scheduleTransition` contract above.
+
 ## Appendix — Session commits
 
 | Commit | Purpose |
