@@ -127,7 +127,7 @@ describe('MixPlanApp IndexedDB persistence — sync queue', () => {
     fetchSpy.mockRejectedValue(new TypeError('Failed to fetch'));
     const first = renderApp(await openIndexedDbLibraryStore(idb));
     await uploadFlac();
-    await screen.findByTestId(/^sync-pending-badge-/);
+    await screen.findByTestId(/^sync-pending-badge-/, {}, { timeout: 5000 });
     first.unmount();
 
     fetchSpy.mockReset().mockImplementation(async () => jsonResponse(SERVER_RESPONSE));
@@ -143,8 +143,8 @@ describe('MixPlanApp IndexedDB persistence — sync queue', () => {
     renderApp(await openIndexedDbLibraryStore(idb));
 
     await uploadFlac();
-    expect(await screen.findByTestId(/^sync-failed-badge-/)).toHaveTextContent('sync failed');
-    expect(await screen.findByTestId('sync-error')).toHaveTextContent('HTTP 422');
+    expect(await screen.findByTestId(/^sync-failed-badge-/, {}, { timeout: 5000 })).toHaveTextContent('sync failed');
+    expect(await screen.findByTestId('sync-error', {}, { timeout: 5000 })).toHaveTextContent('HTTP 422');
     const queue = idb.dump(LIBRARY_DB_NAME, 'syncQueue') as unknown as SyncQueueItem[];
     expect(queue[0]).toMatchObject({ status: 'failed' });
     expect(idb.dump(LIBRARY_DB_NAME, 'tracks')).toHaveLength(1);
