@@ -1,17 +1,22 @@
-// OTOMIX §4.1 · Item 4 · Local-first BPM / Camelot key / energy analysis.
-//
+﻿// OTOMIX §4.1 · Item 4 · Local-first BPM / Camelot key / energy analysis.
+
 // Runtime-agnostic: the Essentia engine is injected so the same logic runs in a
 // browser Web Worker (ES build) and in the Node engine worker (UMD build).
 // Energy reuses the repo's computeEnergy() so the score keeps the §4.3 semantics.
 
 import { computeEnergy } from '@otomix/core';
 
-export const ANALYSIS_SAMPLE_RATE = 44100;
+// Optimized: analyze at 22050 Hz (half rate) for BPM/Key - sufficient for DJ analysis
+export const ANALYSIS_SAMPLE_RATE = 22050;
 const MIN_ANALYSIS_SAMPLES = ANALYSIS_SAMPLE_RATE * 2;
 const SILENCE_RMS_FLOOR = 1e-4;
 // Matches the gateway's accepted range for POST /api/v1/ingest-metadata (bpm 60..200).
 const MIN_TEMPO_BPM = 60;
 const MAX_TEMPO_BPM = 200;
+
+// Analyze only a 60-second window from the middle of the track (standard DJ practice)
+const ANALYSIS_WINDOW_SECONDS = 60;
+const ANALYSIS_WINDOW_SAMPLES = ANALYSIS_SAMPLE_RATE * ANALYSIS_WINDOW_SECONDS;
 
 export type AnalysisErrorCode = 'ANALYSIS_FAILED' | 'INVALID_PCM' | 'TIMEOUT';
 
@@ -87,10 +92,10 @@ const MAJOR_CAMELOT_NUMBER = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1] as const;
 export function toCamelot(key: string, scale: string): string | undefined {
   const pitchClass = PITCH_CLASS[key];
   if (pitchClass === undefined) return undefined;
-  if (scale === 'major') return `${MAJOR_CAMELOT_NUMBER[pitchClass]}B`;
+  if (scale === 'major') return MAJOR_CAMELOT_NUMBER[pitchClass] + 'B';
   if (scale === 'minor') {
     // A minor key shares its Camelot number with its relative major (3 semitones up).
-    return `${MAJOR_CAMELOT_NUMBER[(pitchClass + 3) % 12]}A`;
+    return MAJOR_CAMELOT_NUMBER[(pitchClass + 3) % 12] + 'A';
   }
   return undefined;
 }
@@ -176,26 +181,44 @@ function collectDisposables(into: Disposable[], output: Record<string, unknown>)
   }
 }
 
+/**
+ * Extract a 60-second window from the middle of the track for analysis.
+ * This is standard DJ practice and dramatically reduces processing time.
+ */
+function extractAnalysisWindow(pcm: Float32Array, sampleRate: number): Float32Array {
+  const totalSeconds = pcm.length / sampleRate;
+  if (totalSeconds <= ANALYSIS_WINDOW_SECONDS) {
+    return pcm; // Track is shorter than window, use all
+  }
+  const startSecond = (totalSeconds - ANALYSIS_WINDOW_SECONDS) / 2;
+  const startSample = Math.round(startSecond * sampleRate);
+  const endSample = startSample + ANALYSIS_WINDOW_SAMPLES;
+  return pcm.subarray(startSample, Math.min(endSample, pcm.length));
+}
+
 export function analyzePcm(
   pcm: Float32Array,
   sampleRate: number,
   createEngine: () => EssentiaEngine
 ): AnalysisResult {
   if (sampleRate !== ANALYSIS_SAMPLE_RATE) {
-    return failure('INVALID_PCM', `PCM must be ${ANALYSIS_SAMPLE_RATE} Hz, received ${sampleRate} Hz`);
+    return failure('INVALID_PCM', 'PCM must be ' + ANALYSIS_SAMPLE_RATE + ' Hz, received ' + sampleRate + ' Hz');
   }
   if (pcm.length < MIN_ANALYSIS_SAMPLES) {
-    return failure('INVALID_PCM', `PCM must contain at least ${MIN_ANALYSIS_SAMPLES} samples`);
+    return failure('INVALID_PCM', 'PCM must contain at least ' + MIN_ANALYSIS_SAMPLES + ' samples');
   }
   if (!isUsablePcm(pcm)) {
     return failure('INVALID_PCM', 'PCM contains non-finite samples');
   }
 
+  // Extract 60-second window from middle for faster analysis
+  const analysisPcm = extractAnalysisWindow(pcm, sampleRate);
+
   const disposables: Disposable[] = [];
   let engine: EssentiaEngine | undefined;
   try {
     engine = createEngine();
-    const signal = engine.arrayToVector(pcm);
+    const signal = engine.arrayToVector(analysisPcm);
     disposables.push(signal);
 
     const rhythm = engine.RhythmExtractor2013(signal, MAX_TEMPO_BPM, 'multifeature', MIN_TEMPO_BPM);
@@ -219,11 +242,11 @@ export function analyzePcm(
       return failure('ANALYSIS_FAILED', 'Audio is silent; tempo and key are undefined');
     }
     if (!Number.isFinite(bpm) || bpm <= 0) {
-      return failure('ANALYSIS_FAILED', `Essentia returned no usable tempo (bpm=${bpm})`);
+      return failure('ANALYSIS_FAILED', 'Essentia returned no usable tempo (bpm=' + bpm + ')');
     }
     const camelotKey = toCamelot(key.key, key.scale);
     if (camelotKey === undefined) {
-      return failure('ANALYSIS_FAILED', `Essentia returned an unmappable key (${key.key} ${key.scale})`);
+      return failure('ANALYSIS_FAILED', 'Essentia returned an unmappable key (' + key.key + ' ' + key.scale + ')');
     }
     const energy = computeEnergy({
       rms_energy: rms.rms,
@@ -232,13 +255,14 @@ export function analyzePcm(
       dynamic_complexity: dynamics.dynamicComplexity,
     }).raw;
     if (!Number.isFinite(energy) || energy < 0 || energy > 1) {
-      return failure('ANALYSIS_FAILED', `Energy score out of range (${energy})`);
+      return failure('ANALYSIS_FAILED', 'Energy score out of range (' + energy + ')');
     }
 
     const T0Beats = ticksToT0Beats(rhythm.ticks, bpm);
     if (T0Beats === undefined) {
       return failure('ANALYSIS_FAILED', 'Essentia returned no usable beat tick for T0');
     }
+    // Use full PCM for kick detection (more accurate)
     const hasKick = detectHasKick(pcm, sampleRate);
 
     return { ok: true, value: { bpm, camelotKey, energy, T0Beats, hasKick } };
@@ -249,3 +273,4 @@ export function analyzePcm(
     engine?.shutdown();
   }
 }
+
