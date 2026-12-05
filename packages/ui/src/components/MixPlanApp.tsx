@@ -20,11 +20,11 @@ import type { PreviewTrack } from '../preview/controller';
 import { usePreviewObserver } from '../preview/usePreviewObserver';
 import { DEFAULT_EXPORT_FORMAT, computeStars, getAnalysisConfig } from '@otomix/core';
 import type { ExportFormatId } from '@otomix/core';
-import { checkLimitsForLocal, LOCAL_LIMITS } from '../../../adapter/src/ingest/limits';
+import { checkLimitsForLocal } from '../../../adapter/src/ingest/limits';
 import { extractTagsForLocal } from '../../../adapter/src/ingest/tags';
 import { sniffForLocal } from '../../../adapter/src/ingest/sniff';
 import { ingestLocal, LocalIngestError } from '../../../adapter/src/ingest/ingest-local';
-import { runAnalysisWorkerLocal, runDecodeWorkerLocal, runQcWorkerLocal } from '../../../adapter/src/ingest/decode-worker';
+import { runAnalysisWorkerLocal, runDeepAnalysisWorkerLocal, runDecodeWorkerLocal, runQcWorkerLocal } from '../../../adapter/src/ingest/decode-worker';
 import { logger, autoMountLogButton } from '../utils/logger';
 import type { AnalysisFeatures, DecodeFormat } from '../../../adapter/src/ingest/decode-worker';
 import decodeWorkerUrl from '../../../workers/src/browser.ts?worker&url';
@@ -212,7 +212,7 @@ function MixPlanAppContent({
     sendMetadata: (payload) => ingestAudioMetadata(payload),
     onSyncFailure: setSyncError,
   });
-  const { hydratedTracks, serverTrackIds, markersFor, persistAnalyzed, restoreAccess, attachPickedFile } = persistence;
+  const { hydratedTracks, serverTrackIds, markersFor, persistAnalyzed, updateAnalysisStage, restoreAccess, attachPickedFile } = persistence;
 
   // Upload queue for batch processing (max 2 concurrent)
   const uploadQueue = useRef<Array<{
@@ -222,6 +222,7 @@ function MixPlanAppContent({
     reject: (reason: unknown) => void;
   }>>([]);
   const activeUploads = useRef(0);
+  const processSingleUploadRef = useRef<(file: File, handle?: FileHandleLike) => Promise<void>>(async () => undefined);
   const MAX_CONCURRENT_UPLOADS = 2;
 
   const processUploadQueue = useCallback(async () => {
@@ -234,7 +235,7 @@ function MixPlanAppContent({
 
     activeUploads.current++;
     try {
-      await handleUploadFiles([next.file], next.handle ? [next.handle] : undefined);
+      await processSingleUploadRef.current(next.file, next.handle);
       next.resolve();
     } catch (error) {
       next.reject(error);
@@ -246,7 +247,7 @@ function MixPlanAppContent({
 
   const queueUpload = useCallback((file: File, handle?: FileHandleLike): Promise<void> => {
     return new Promise((resolve, reject) => {
-      uploadQueue.current.push({ file, handle, resolve, reject });
+      uploadQueue.current.push({ file, ...(handle ? { handle } : {}), resolve, reject });
       processUploadQueue();
     });
   }, [processUploadQueue]);
@@ -281,6 +282,7 @@ function MixPlanAppContent({
             isWildcard: false,
             T0Beats: gridAnalysis.T0Beats,
             hasKick: gridAnalysis.hasKick,
+            analysisStage: 'deep',
             ...(gridAnalysis.partialFactors ? { partialFactors: gridAnalysis.partialFactors } : {}),
           });
         }
@@ -546,6 +548,7 @@ function MixPlanAppContent({
         isWildcard: false,
         T0Beats: Number.NaN,
         hasKick: false,
+        analysisStage: 'fast' as const,
         ...(qcFlags
           ? { partialFactors: ['fileQc', 'T0', 'hasKick'] as const, qcIssueCodes: qcFlags.qcIssueCodes }
           : { partialFactors: ['T0', 'hasKick'] as const }),
@@ -602,9 +605,6 @@ function MixPlanAppContent({
     );
     logger.info('[UPLOAD] Track updated with analysis', { trackId: analyzedTrack.trackId, bpm, camelotKey, energyStars: analyzedTrack.energyStars });
 
-    // Clear PCM to free memory after analysis
-    analysisInput.pcm = new Float32Array(0);
-
     const payload: AudioMetadataPayload = {
       filename: file.name,
       duration_ms: analysisInput.durationMs,
@@ -626,25 +626,37 @@ function MixPlanAppContent({
       fileName: file.name,
       sizeBytes: file.size,
       durationMs: analysisInput.durationMs,
-      handle: handles?.[fileIndex],
+      ...(handle ? { handle } : {}),
       payload,
     });
-    if (persisted) {
-      logger.info('[PERSIST] Track persisted to IndexedDB', { trackId: analyzedTrack.trackId });
-      return;
+    if (persisted) logger.info('[PERSIST] Track persisted to IndexedDB', { trackId: analyzedTrack.trackId });
+
+    if (!persisted) {
+      logger.info('[SYNC] Syncing metadata to gateway', { trackId: analyzedTrack.trackId });
+      try {
+        await ingestAudioMetadata(payload);
+        logger.info('[SYNC] Metadata synced successfully', { trackId: analyzedTrack.trackId });
+      } catch (error: unknown) {
+        const errorMsg = `${file.name}: ${error instanceof Error ? error.message : String(error)}`;
+        logger.error('[SYNC] Metadata sync failed', { error: errorMsg });
+        setSyncError(errorMsg);
+      }
     }
 
-    // No usable local store: sync directly, as before persistence existed.
-    logger.info('[SYNC] Syncing metadata to gateway', { trackId: analyzedTrack.trackId });
-    try {
-      await ingestAudioMetadata(payload);
-      logger.info('[SYNC] Metadata synced successfully', { trackId: analyzedTrack.trackId });
-    } catch (error: unknown) {
-      const errorMsg = `${file.name}: ${error instanceof Error ? error.message : String(error)}`;
-      logger.error('[SYNC] Metadata sync failed', { error: errorMsg });
-      setSyncError(errorMsg);
+    logger.info('[DEEP_ANALYSIS] Starting bounded deep analysis', { trackId: localTrack.trackId });
+    const deep = await runDeepAnalysisWorkerLocal(analysisInput.pcm, analysisInput.sampleRate, decodeWorkerUrl);
+    if (deep.ok) {
+      setLocalTracks((current) => current.map((track) => track.trackId === localTrack.trackId
+        ? { ...track, analysisStage: 'deep' as const }
+        : track));
+      await updateAnalysisStage(localTrack.trackId, 'deep');
+      logger.info('[DEEP_ANALYSIS] Deep analysis complete', { trackId: localTrack.trackId });
+    } else {
+      logger.error('[DEEP_ANALYSIS] Deep analysis failed', { trackId: localTrack.trackId, error: deep.error });
     }
-  }, [persistAnalyzed]);
+    analysisInput.pcm = new Float32Array(0);
+  }, [persistAnalyzed, updateAnalysisStage]);
+  processSingleUploadRef.current = processSingleUpload;
 
   const handlePlayMix = useCallback(
     () => preview.preview(previewTracks),

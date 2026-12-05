@@ -3,7 +3,7 @@
 // declared duration from <audio> metadata (or a caller-supplied number).
 // GAP-014: local implementation is independent of the cloud wrapper.
 
-import { checkLimits, mergeLimits, DEFAULT_LIMITS } from '@otomix/core';
+import { checkLimits, mergeLimits } from '@otomix/core';
 import type { LimitsConfig } from '@otomix/core';
 
 // Stricter limits for browser processing to prevent OOM crashes

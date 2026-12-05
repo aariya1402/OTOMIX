@@ -13,8 +13,8 @@
 import {
   ScheduleBuffers,
   renderScheduleBlock,
-} from '@otomix/core';
-import type { DspWorkletMessage } from '@otomix/core';
+} from '../../core/src/dsp/transition-schedule.js';
+import type { DspWorkletMessage } from '../../core/src/dsp/transition-schedule.js';
 
 interface WorkletPort {
   postMessage: (msg: unknown) => void;

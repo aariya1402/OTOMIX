@@ -20,6 +20,14 @@ export interface AnalysisFeatures {
 export type AnalysisResult =
   | { ok: true; value: AnalysisFeatures }
   | { ok: false; error: { code: AnalysisErrorCode; message: string } };
+export interface DeepAnalysisFeatures extends AnalysisFeatures {
+  beatTicks: number[];
+  segments: Array<{ start: number; end: number; label: string }>;
+  kickPositions: number[];
+}
+export type DeepAnalysisResult =
+  | { ok: true; value: DeepAnalysisFeatures }
+  | { ok: false; error: { code: AnalysisErrorCode; message: string } };
 
 export type QcIssueCode =
   | 'CLICK_DETECTED'
@@ -101,6 +109,7 @@ export function runAnalysisWorkerLocal(
       resolve({ ok: false, error: { code: 'ANALYSIS_FAILED', message: (err as Error).message } });
       return;
     }
+
     const finish = (result: AnalysisResult) => {
       window.clearTimeout(timer);
       w.terminate();
@@ -125,6 +134,20 @@ export function runAnalysisWorkerLocal(
     copy.set(pcm);
     logWorkerEvent('ANALYSIS_SEND', { pcmLength: copy.length, sampleRate });
     w.postMessage({ type: 'analyze', pcm: copy, sampleRate }, [copy.buffer]);
+  });
+}
+
+export function runDeepAnalysisWorkerLocal(pcm: Float32Array, sampleRate: number, workerUrl: string, timeoutMs: number = ANALYSIS_TIMEOUT_MS): Promise<DeepAnalysisResult> {
+  return new Promise((resolve) => {
+    let worker: Worker;
+    try { worker = new Worker(workerUrl, { type: 'module' }); }
+    catch (error) { resolve({ ok: false, error: { code: 'ANALYSIS_FAILED', message: (error as Error).message } }); return; }
+    const timer = window.setTimeout(() => { worker.terminate(); resolve({ ok: false, error: { code: 'TIMEOUT', message: 'Deep analysis exceeded ' + timeoutMs + ' ms' } }); }, timeoutMs);
+    worker.onmessage = (event: MessageEvent) => { window.clearTimeout(timer); worker.terminate(); resolve(event.data as DeepAnalysisResult); };
+    worker.onerror = (event) => { window.clearTimeout(timer); worker.terminate(); resolve({ ok: false, error: { code: 'ANALYSIS_FAILED', message: String(event.message) } }); };
+    const copy = new Float32Array(pcm.length);
+    copy.set(pcm);
+    worker.postMessage({ type: 'analyze-deep', pcm: copy, sampleRate }, [copy.buffer]);
   });
 }
 

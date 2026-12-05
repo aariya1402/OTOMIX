@@ -73,7 +73,9 @@ export const logger = {
       const method = init?.method ?? 'GET';
       addEntry('info', '[FETCH] ' + method + ' ' + url, { requestInit: init });
       try {
-        const response = await originalFetch(input, init);
+        const fetchImpl = originalFetch;
+        if (!fetchImpl) throw new Error('Logger fetch interceptor is not initialized');
+        const response = await fetchImpl(input, init);
         const duration = Date.now() - start;
         addEntry('info', '[FETCH] ' + method + ' ' + url + ' -> ' + response.status + ' (' + duration + 'ms)', { status: response.status, duration });
         return response;
@@ -103,10 +105,26 @@ export const logger = {
 
     // Intercept Web Worker messages
     const originalPostMessage = Worker.prototype.postMessage;
-    Worker.prototype.postMessage = function(message: unknown, transfer?: Transferable[]) {
-      addEntry('info', '[WORKER SEND]', { message, transfer: transfer?.length });
-      return originalPostMessage.call(this, message, transfer);
-    };
+    function loggedPostMessage(this: Worker, message: any, transfer: Transferable[]): void;
+    function loggedPostMessage(this: Worker, message: any, options?: StructuredSerializeOptions): void;
+    function loggedPostMessage(
+      this: Worker,
+      message: unknown,
+      transferOrOptions?: Transferable[] | StructuredSerializeOptions
+    ): void {
+      addEntry('info', '[WORKER SEND]', {
+        message,
+        transfer: Array.isArray(transferOrOptions) ? transferOrOptions.length : undefined,
+      });
+      if (Array.isArray(transferOrOptions)) {
+        Reflect.apply(originalPostMessage, this, [message, transferOrOptions]);
+      } else if (transferOrOptions) {
+        Reflect.apply(originalPostMessage, this, [message, transferOrOptions]);
+      } else {
+        Reflect.apply(originalPostMessage, this, [message]);
+      }
+    }
+    Worker.prototype.postMessage = loggedPostMessage;
 
     const originalOnMessage = Object.getOwnPropertyDescriptor(Worker.prototype, 'onmessage');
     if (originalOnMessage && originalOnMessage.set) {
@@ -116,7 +134,7 @@ export const logger = {
             addEntry('info', '[WORKER RECV]', { data: ev.data });
             handler.call(this, ev);
           } : null;
-          originalOnMessage.set.call(this, wrapped);
+          if (originalOnMessage.set) originalOnMessage.set.call(this, wrapped);
         },
         get() {
           return originalOnMessage.get?.call(this);

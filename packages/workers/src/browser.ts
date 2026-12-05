@@ -1,6 +1,7 @@
 import { decodeAll } from './decode.js';
 import type { DecodeFormat, DecodeResult } from './decode.js';
-import type { AnalysisResult } from './analyze.js';
+import { analyzeFullPcm } from './analyze.js';
+import type { AnalysisResult, DeepAnalysisResult, EssentiaEngine } from './analyze.js';
 import type { FileQcResult } from './qc/file-qc.js';
 
 export { decodeAll };
@@ -14,8 +15,21 @@ interface DecodeWorkerRequest {
   format: DecodeFormat;
 }
 
+async function handleDeepAnalyze(request: AnalyzeWorkerRequest): Promise<DeepAnalysisResult> {
+  if (!(request.pcm instanceof Float32Array) || typeof request.sampleRate !== 'number') {
+    return { ok: false, error: { code: 'INVALID_PCM', message: 'analyze-deep requires a Float32Array and sampleRate' } };
+  }
+  try {
+    const { EssentiaWASM } = await import('essentia.js/dist/essentia-wasm.es.js');
+    const Essentia = (await import('essentia.js/dist/essentia.js-core.es.js')).default;
+    return await analyzeFullPcm(request.pcm, request.sampleRate, () => new Essentia(EssentiaWASM) as EssentiaEngine);
+  } catch (error: unknown) {
+    return { ok: false, error: { code: 'ANALYSIS_FAILED', message: error instanceof Error ? error.message : String(error) } };
+  }
+}
+
 interface AnalyzeWorkerRequest {
-  type: 'analyze';
+  type: 'analyze' | 'analyze-deep';
   pcm: Float32Array;
   sampleRate: number;
 }
@@ -34,8 +48,13 @@ interface DecodeWorkerScope {
   postMessage(message: DecodeResult | AnalysisResult | FileQcResult, transfer?: Transferable[]): void;
 }
 
+function isDeepAnalyzeRequest(request: WorkerRequest): request is AnalyzeWorkerRequest {
+  return (request as AnalyzeWorkerRequest).type === 'analyze-deep';
+}
+
 function isAnalyzeRequest(request: WorkerRequest): request is AnalyzeWorkerRequest {
-  return (request as AnalyzeWorkerRequest).type === 'analyze';
+  const type = (request as AnalyzeWorkerRequest).type;
+  return type === 'analyze' || type === 'analyze-deep';
 }
 
 function isQcRequest(request: WorkerRequest): request is QcWorkerRequest {
@@ -68,6 +87,7 @@ async function handleAnalyze(request: AnalyzeWorkerRequest): Promise<AnalysisRes
       error: { code: 'INVALID_PCM', message: 'analyze requires a Float32Array and sampleRate' },
     };
   }
+
   try {
     // Loaded lazily so decode-only sessions never download the Essentia WASM chunk.
     const { analyzeWithEssentia } = await import('./essentia-browser.js');
@@ -81,6 +101,8 @@ async function handleAnalyze(request: AnalyzeWorkerRequest): Promise<AnalysisRes
       },
     };
   }
+
+
 }
 
 const workerScope = globalThis as unknown as DecodeWorkerScope;
@@ -88,7 +110,8 @@ if (typeof workerScope.document === 'undefined' && typeof workerScope.postMessag
   workerScope.onmessage = (event) => {
     const request = event.data;
     if (isAnalyzeRequest(request)) {
-      void handleAnalyze(request).then((result) => workerScope.postMessage(result));
+      void (isDeepAnalyzeRequest(request) ? handleDeepAnalyze(request) : handleAnalyze(request))
+        .then((result) => workerScope.postMessage(result));
       return;
     }
     if (isQcRequest(request)) {

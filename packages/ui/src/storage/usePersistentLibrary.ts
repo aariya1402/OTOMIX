@@ -69,6 +69,7 @@ function toLibraryTrack(record: PersistedTrack, localUrl: string | undefined): L
     partialFactors: Array.from(new Set(partialFactors)) as readonly PartialFactor[],
     ...(record.qcIssueCodes.length > 0 ? { qcIssueCodes: record.qcIssueCodes } : {}),
     ...(localUrl ? { localUrl } : {}),
+    analysisStage: record.analysisStage ?? 'fast',
   };
 }
 
@@ -236,6 +237,7 @@ export function usePersistentLibrary(options: PersistenceOptions) {
       sizeBytes: input.sizeBytes,
       durationMs: input.durationMs,
       createdAt: Date.now(),
+      analysisStage: input.track.analysisStage ?? 'fast',
       ...(input.handle ? { handle: input.handle } : {}),
     };
     try {
@@ -266,6 +268,22 @@ export function usePersistentLibrary(options: PersistenceOptions) {
       next.delete(trackId);
       return next;
     });
+  }, []);
+
+  const updateAnalysisStage = useCallback(async (trackId: string, stage: 'fast' | 'deep'): Promise<boolean> => {
+    const store = storeRef.current;
+    const record = recordsRef.current.get(trackId);
+    if (!store || !record) return false;
+    const updated = { ...record, analysisStage: stage };
+    try {
+      await store.putTrack(updated);
+      recordsRef.current.set(trackId, updated);
+      setHydratedTracks((tracks) => tracks.map((track) => track.trackId === trackId ? { ...track, analysisStage: stage } : track));
+      return true;
+    } catch (error: unknown) {
+      optionsRef.current.onStorageError(`Could not update analysis stage for "${record.title}": ${errorMessage(error)}`);
+      return false;
+    }
   }, []);
 
   /** Click path (user gesture): the browser may prompt to re-grant access to the stored handle. */
@@ -311,6 +329,7 @@ export function usePersistentLibrary(options: PersistenceOptions) {
     needsFileIds,
     serverTrackIds,
     persistAnalyzed,
+    updateAnalysisStage,
     restoreAccess,
     attachPickedFile,
     markersFor,

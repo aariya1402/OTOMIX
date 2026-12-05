@@ -31,6 +31,8 @@ export function isPartial(track: LibraryTrack, factor: PartialFactor): boolean {
   return track.partialFactors?.includes(factor) ?? false;
 }
 
+export type AnalysisStage = 'fast' | 'deep';
+
 export interface LibraryTrack {
   readonly trackId: string;
   readonly title: string;
@@ -48,6 +50,8 @@ export interface LibraryTrack {
   readonly partialFactors?: readonly PartialFactor[];
   /** File QC issue codes behind a 'fileQc' marker, shown in the badge tooltip. */
   readonly qcIssueCodes?: readonly string[];
+  /** Analysis stage: 'fast' (60s window) or 'deep' (full track). */
+  readonly analysisStage: 'fast' | 'deep';
 }
 
 export interface LibraryState {

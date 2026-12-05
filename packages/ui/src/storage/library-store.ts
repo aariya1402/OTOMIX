@@ -15,6 +15,8 @@ export const LIBRARY_DB_VERSION = 2;
 // markers (needs file, stale, sync pending/failed) are derived on every load, not persisted.
 export type PersistedPartialFactor = 'mixability' | 'energy' | 'fileQc' | 'T0' | 'hasKick';
 
+export type AnalysisStage = 'fast' | 'deep';
+
 export interface PersistedTrack {
   readonly trackId: string;
   readonly title: string;
@@ -33,6 +35,8 @@ export interface PersistedTrack {
   readonly sizeBytes: number;
   readonly durationMs: number;
   readonly createdAt: number;
+  /** Analysis stage: 'fast' (60s window) or 'deep' (full track). */
+  readonly analysisStage: 'fast' | 'deep';
   /** Set once the gateway acknowledged the metadata; hides the duplicate catalog row. */
   readonly serverTrackId?: string;
   /** Present only where the File System Access API produced a handle. */

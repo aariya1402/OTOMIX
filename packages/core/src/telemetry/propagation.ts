@@ -1,7 +1,5 @@
 // OTOMIX §8.2 · Mother §9.1; Add. §7
 // W3C Trace Context propagation for REST, gRPC, and postMessage.
-import { randomBytes } from 'node:crypto';
-
 export interface TraceContext {
   version: string; // 2 hex
   traceId: string; // 32 hex
@@ -27,11 +25,17 @@ const ZERO_TRACE = '0'.repeat(32);
 const ZERO_SPAN = '0'.repeat(16);
 
 function defaultTraceRng(): string {
-  return randomBytes(16).toString('hex');
+  return randomHex(16);
 }
 
 function defaultSpanRng(): string {
-  return randomBytes(8).toString('hex');
+  return randomHex(8);
+}
+
+function randomHex(byteLength: number): string {
+  const bytes = new Uint8Array(byteLength);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export function generateTraceId(rng: () => string = defaultTraceRng): string {
