@@ -65,6 +65,7 @@ export interface LibraryStore {
   putTrack(track: PersistedTrack): Promise<void>;
   getTrack(trackId: string): Promise<PersistedTrack | undefined>;
   deleteTrack(trackId: string): Promise<void>;
+  clearLibrary(): Promise<void>;
   listTracks(): Promise<PersistedTrack[]>;
   putQueueItem(item: SyncQueueItem): Promise<void>;
   listQueue(): Promise<SyncQueueItem[]>;

@@ -221,6 +221,41 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
     expect(screen.queryByTestId('repick-prompt')).not.toBeInTheDocument();
   });
 
+  it('clears local tracks and pending sync work from the UI and IndexedDB', async () => {
+    const factory = createFakeIndexedDb();
+    const store = await openIndexedDbLibraryStore(factory);
+    await store.putTrack(seedRecord());
+    renderApp(store);
+
+    expect(await screen.findByTestId('track-row-local-seeded')).toBeInTheDocument();
+    await store.putQueueItem({
+      trackId: 'local-seeded',
+      payload: {
+        filename: 'seeded.flac',
+        duration_ms: 5000,
+        size_bytes: 1234,
+        title: 'Seeded Track',
+        bpm: 126,
+        camelot_key: '8A',
+        energy: 0.5,
+      },
+      status: 'pending',
+      attempts: 0,
+      serverFailures: 0,
+      nextAttemptAt: 0,
+      createdAt: 1,
+    });
+
+    fireEvent.click(screen.getByTestId('clear-local-library'));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('track-row-local-seeded')).not.toBeInTheDocument();
+      expect(factory.dump(LIBRARY_DB_NAME, 'tracks')).toHaveLength(0);
+      expect(factory.dump(LIBRARY_DB_NAME, 'syncQueue')).toHaveLength(0);
+    });
+    expect(screen.queryByTestId('storage-error')).not.toBeInTheDocument();
+  });
+
   it('re-grants a prompt-state handle on click without asking for a re-pick', async () => {
     const factory = createFakeIndexedDb();
     const store = await openIndexedDbLibraryStore(factory);

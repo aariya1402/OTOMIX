@@ -107,6 +107,13 @@ class FakeObjectStore {
       return undefined;
     });
   }
+
+  clear(): FakeRequest<undefined> {
+    return this.transaction.run(() => {
+      this.data.records.clear();
+      return undefined;
+    });
+  }
 }
 
 class FakeDatabase {

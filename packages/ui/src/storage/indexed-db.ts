@@ -90,6 +90,13 @@ export function openIndexedDbLibraryStore(
         transaction.objectStore(storeName).delete(key);
         await done;
       };
+      const clearLibrary = async (): Promise<void> => {
+        const transaction = database.transaction([TRACKS, SYNC_QUEUE], 'readwrite');
+        const done = transactionDone(transaction);
+        transaction.objectStore(TRACKS).clear();
+        transaction.objectStore(SYNC_QUEUE).clear();
+        await done;
+      };
 
       const store: LibraryStore = {
         putTrack: async (track: PersistedTrack) => {
@@ -109,6 +116,7 @@ export function openIndexedDbLibraryStore(
           };
         },
         deleteTrack: (trackId) => remove(TRACKS, trackId),
+        clearLibrary,
         listTracks: async () =>
           (await readAll<PersistedTrack>(TRACKS)).sort((first, second) => first.createdAt - second.createdAt),
         putQueueItem: async (item: SyncQueueItem) => {

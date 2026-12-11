@@ -214,7 +214,7 @@ function MixPlanAppContent({
     sendMetadata: (payload) => ingestAudioMetadata(payload),
     onSyncFailure: setSyncError,
   });
-  const { hydratedTracks, serverTrackIds, markersFor, persistAnalyzed, persistTrackAnalysis, restoreAccess, attachPickedFile } = persistence;
+  const { hydratedTracks, serverTrackIds, markersFor, persistAnalyzed, persistTrackAnalysis, clearLocalLibrary, restoreAccess, attachPickedFile } = persistence;
 
   // Upload queue for batch processing (max 2 concurrent)
   const uploadQueue = useRef<Array<{
@@ -342,6 +342,23 @@ function MixPlanAppContent({
   
   // Derive queue IDs from queue state
   const queueIds = useMemo(() => selectQueueIds(queueState), [queueState]);
+
+  const handleClearLocalLibrary = useCallback(async () => {
+    const cleared = await clearLocalLibrary();
+    if (!cleared) return;
+    for (const localUrl of localUrls.current) {
+      URL.revokeObjectURL(localUrl);
+    }
+    localUrls.current.clear();
+    setLocalTracks([]);
+    setStorageError(null);
+    setLocalIngestError(null);
+    setAnalysisError(null);
+    setSyncError(null);
+    setRepickTrackId(null);
+    setRepickError(null);
+    for (const trackId of queueIds) onRemoveFromQueue(trackId);
+  }, [clearLocalLibrary, onRemoveFromQueue, queueIds]);
   
   // Derive starter track
   const starterTrack = useMemo(() => selectStarterTrack(queueState), [queueState]);
@@ -692,6 +709,14 @@ function MixPlanAppContent({
     <div className="mixplan-app" data-testid="mixplan-app">
       <header className="mixplan-header" data-testid="mixplan-header">
         <h1 data-testid="app-title">OTOMIX MixPlan</h1>
+        <button
+          type="button"
+          data-testid="clear-local-library"
+          onClick={() => void handleClearLocalLibrary()}
+          disabled={persistence.hydrating}
+        >
+          Clear local library
+        </button>
         {starterTrack && (
           <div className="starter-indicator" data-testid="starter-indicator">
             Starter: <strong>{starterTrack}</strong>

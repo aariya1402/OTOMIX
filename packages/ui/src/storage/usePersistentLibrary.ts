@@ -309,6 +309,32 @@ export function usePersistentLibrary(options: PersistenceOptions) {
     }
   }, []);
 
+  const clearLocalLibrary = useCallback(async (): Promise<boolean> => {
+    const store = storeRef.current;
+    if (!store) {
+      optionsRef.current.onStorageError('Local library is unavailable; saved tracks could not be cleared.');
+      return false;
+    }
+
+    try {
+      await drainChainRef.current;
+      await store.clearLibrary();
+      recordsRef.current.clear();
+      setHydratedTracks([]);
+      setNeedsFileIds(new Set());
+      setStaleIds(new Set());
+      setServerTrackIds(new Set());
+      setPendingIds(new Set());
+      setFailedIds(new Set());
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+      return true;
+    } catch (error: unknown) {
+      optionsRef.current.onStorageError(`Could not clear the local library: ${errorMessage(error)}`);
+      return false;
+    }
+  }, []);
+
   /** Click path (user gesture): the browser may prompt to re-grant access to the stored handle. */
   const restoreAccess = useCallback(
     async (trackId: string): Promise<string | null> => {
@@ -353,6 +379,7 @@ export function usePersistentLibrary(options: PersistenceOptions) {
     serverTrackIds,
     persistAnalyzed,
     persistTrackAnalysis,
+    clearLocalLibrary,
     restoreAccess,
     attachPickedFile,
     markersFor,
