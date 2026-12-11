@@ -32,7 +32,10 @@ describe('openSaveTarget', () => {
       write: vi.fn(async (data: Blob) => void written.push(data)),
       close: vi.fn(async () => {}),
     };
-    const picker = stubPicker(async () => ({ createWritable: async () => writable }));
+    const picker = stubPicker(async () => ({
+      createWritable: async () => writable,
+      getFile: async () => new File([written[0]!], 'otomix-mix.flac'),
+    }));
 
     const target = await openSaveTarget(flac, 'otomix-mix.flac');
     expect(target?.kind).toBe('file-system');
@@ -95,7 +98,10 @@ describe('openSaveTarget', () => {
       close: vi.fn(async () => {}),
       abort: vi.fn(async () => {}),
     };
-    stubPicker(async () => ({ createWritable: async () => writable }));
+    stubPicker(async () => ({
+      createWritable: async () => writable,
+      getFile: async () => new File([bytes], 'otomix-mix.wav'),
+    }));
 
     const target = await openSaveTarget(wav, 'otomix-mix.wav');
     await expect(target!.write(bytes)).rejects.toThrow('disk full');

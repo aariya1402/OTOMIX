@@ -128,7 +128,9 @@ export async function renderMixOffline(options: RenderMixOptions): Promise<Rende
     if (transitions.length > 0 && settle > 0) await pause(settle);
     throwIfAborted(signal);
 
+    console.log('[EXPORT] Rendering started');
     const rendered = await context.startRendering();
+    console.log('[EXPORT] Rendering finished, frames:', rendered.length);
     throwIfAborted(signal);
     if (rendered.length === 0 || rendered.duration === 0) {
       throw new Error('Export failed: The generated mix is empty. Check if the queued tracks have valid audio.');
@@ -153,6 +155,7 @@ export async function exportMixToBytes(options: ExportMixOptions): Promise<Expor
     options.format === 'mp3'
       ? await encodeMp3(rendered.channels, rendered.sampleRate)
       : encodeExport(options.format, rendered.channels, rendered.sampleRate);
+  console.log('[EXPORT] encoded bytes:', bytes.byteLength, 'format:', options.format);
   if (bytes.byteLength === 0) throw new Error('Audio encoder produced an empty file');
   return { bytes, sampleRate: rendered.sampleRate, duration: rendered.duration, dspDegraded: rendered.dspDegraded };
 }

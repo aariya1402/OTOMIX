@@ -14,9 +14,11 @@ const RATE = 44100;
 // Captured before any test stubs fetch, so the encoder's data: URL read can reach the real one.
 const realFetch = globalThis.fetch;
 
-function toneWav(seconds: number): Blob {
+function toneWav(seconds: number, frequency = 440): Blob {
   const samples = new Float32Array(Math.round(seconds * RATE));
-  for (let i = 0; i < samples.length; i++) samples[i] = 0.4 * Math.sin((2 * Math.PI * 440 * i) / RATE);
+  for (let i = 0; i < samples.length; i++) {
+    samples[i] = 0.4 * Math.sin((2 * Math.PI * frequency * i) / RATE);
+  }
   return new Blob([encodeWav([samples], RATE) as BlobPart], { type: 'audio/wav' });
 }
 
@@ -25,11 +27,17 @@ const tracks: readonly AudioTrackSource[] = [
   { trackId: 'b', title: 'Track B', url: '/audio/otomix/b.wav' },
 ];
 
-function Probe({ format }: { readonly format?: ExportFormatId }): React.ReactElement {
+function Probe({
+  format,
+  sources = tracks,
+}: {
+  readonly format?: ExportFormatId;
+  readonly sources?: readonly AudioTrackSource[];
+}): React.ReactElement {
   const player = useAudioPlayer();
   return (
     <div>
-      <button onClick={() => void player.exportMix(tracks, format ? { format } : {})}>Export</button>
+      <button onClick={() => void player.exportMix(sources, format ? { format } : {})}>Export</button>
       <output data-testid="stage">{player.exportStage ?? 'idle'}</output>
       <output data-testid="busy">{String(player.isExporting)}</output>
       {player.error && <p role="alert">{player.error}</p>}
@@ -56,6 +64,7 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
         write: async (blob: Blob) => void written.push(new Uint8Array(await blob.arrayBuffer())),
         close: async () => {},
       }),
+      getFile: async () => new File([written[written.length - 1] ?? new Uint8Array()], 'otomix-mix.wav'),
     }));
     Object.defineProperty(window, 'showSaveFilePicker', { value: picker, configurable: true, writable: true });
     vi.stubGlobal('OfflineAudioContext', StubOfflineContext);
@@ -72,10 +81,10 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
     recorder.mockClear();
   });
 
-  function renderProbe(format?: ExportFormatId) {
+  function renderProbe(format?: ExportFormatId, sources?: readonly AudioTrackSource[]) {
     return render(
       <AudioPlayerProvider>
-        <Probe {...(format ? { format } : {})} />
+        <Probe {...(format ? { format } : {})} {...(sources ? { sources } : {})} />
       </AudioPlayerProvider>
     );
   }
@@ -102,6 +111,66 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
     await waitFor(() => expect(screen.getByTestId('busy')).toHaveTextContent('false'));
     expect(screen.getByTestId('stage')).toHaveTextContent('idle');
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('reports the saving stage and resets after completion', async () => {
+    let finishWrite: (() => void) | undefined;
+    picker.mockImplementation(async () => ({
+      createWritable: async () => ({
+        write: async (blob: Blob) => {
+          written.push(new Uint8Array(await blob.arrayBuffer()));
+          await new Promise<void>((resolve) => {
+            finishWrite = resolve;
+          });
+        },
+        close: async () => {},
+      }),
+      getFile: async () => new File([written[written.length - 1] ?? new Uint8Array()], 'otomix-mix.wav'),
+    }));
+
+    renderProbe();
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+
+    await waitFor(() => expect(screen.getByTestId('stage')).toHaveTextContent('saving'));
+    finishWrite?.();
+
+    await waitFor(() => expect(screen.getByTestId('busy')).toHaveTextContent('false'));
+    expect(screen.getByTestId('stage')).toHaveTextContent('idle');
+  });
+
+  it('exports five distinct tracks and logs render, encode, and save byte counts in order', async () => {
+    const frequencies = [220, 330, 440, 550, 660];
+    const fiveTracks = frequencies.map((frequency, index) => ({
+      trackId: `track-${index + 1}`,
+      title: `Track ${index + 1}`,
+      url: `/audio/track-${index + 1}.wav`,
+    }));
+    let sourceIndex = 0;
+    fetchAudioBlobMock.mockImplementation(async () => {
+      const frequency = frequencies[sourceIndex]!;
+      sourceIndex++;
+      return toneWav(1, frequency);
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    renderProbe('wav', fiveTracks);
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+
+    await waitFor(() => expect(written).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId('busy')).toHaveTextContent('false'));
+
+    const savedBytes = written[0]!;
+    expect(savedBytes.byteLength).toBeGreaterThan(0);
+    expect(fetchAudioBlobMock).toHaveBeenCalledTimes(5);
+    const exportLogs = log.mock.calls.filter(
+      ([message]) => typeof message === 'string' && message.startsWith('[EXPORT]')
+    );
+    expect(exportLogs).toEqual([
+      ['[EXPORT] Rendering started'],
+      ['[EXPORT] Rendering finished, frames:', expect.any(Number)],
+      ['[EXPORT] encoded bytes:', savedBytes.byteLength, 'format:', 'wav'],
+      ['[EXPORT] final saved size:', savedBytes.byteLength],
+    ]);
   });
 
   it('exports FLAC when selected', async () => {

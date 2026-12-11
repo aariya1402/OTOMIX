@@ -72,6 +72,7 @@ export async function openSaveTarget(format: ExportFormatDescriptor, fileName: s
             throw error;
           }
           await writable.close();
+          console.log('[EXPORT] final saved size:', bytes.byteLength);
         },
       };
     } catch (error) {

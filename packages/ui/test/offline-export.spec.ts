@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodeWav, EXPORT_FORMATS } from '@otomix/core';
 import type { TransitionPlan } from '@otomix/core';
-import { exportMixToBytes, renderMixOffline } from '../src/audio/offline-export';
+import {
+  exportMixToBytes,
+  renderMixOffline,
+} from '../src/audio/offline-export';
 import {
   StubWorkletNode,
   decodeWavForTest,
@@ -178,6 +181,19 @@ describe('renderMixOffline', () => {
 });
 
 describe('exportMixToBytes', () => {
+  it('reports loading, rendering, and encoding stages', async () => {
+    const stages: string[] = [];
+
+    await exportMixToBytes({
+      sources: [wavFile(tone(0.5, 440))],
+      createContext,
+      format: 'wav',
+      onStage: (stage) => stages.push(stage),
+    });
+
+    expect(stages).toEqual(['loading', 'rendering', 'encoding']);
+  });
+
   it('(a) WAV: RIFF header is correct and PCM matches the offline render', async () => {
     const source = tone(1, 440);
     const exported = await exportMixToBytes({ sources: [wavFile(source)], createContext, format: 'wav' });
