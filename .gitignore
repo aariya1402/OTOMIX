@@ -27,3 +27,14 @@ features/authz.feature
 # Fuzz corpus (generated, not committed)
 fuzz/corpus/
 fuzz/manifest.json
+
+# Temporary diagnostic and report files
+*.bak
+*-report.txt
+*-check.txt
+test_output.txt
+vitest-full.txt
+extract-final.txt
+show-test-state.txt
+test-context.txt
+test-results/
