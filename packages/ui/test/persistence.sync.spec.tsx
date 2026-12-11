@@ -122,7 +122,7 @@ describe('MixPlanApp IndexedDB persistence — sync queue', () => {
     expect(idb.dump(LIBRARY_DB_NAME, 'tracks')).toHaveLength(1);
   });
 
-  it('retries a queue left over from a previous session when the app starts', async () => {
+  it('retries a previous-session sync queue without hydrating its local track', async () => {
     const idb = factory();
     fetchSpy.mockRejectedValue(new TypeError('Failed to fetch'));
     const first = renderApp(await openIndexedDbLibraryStore(idb));
@@ -133,8 +133,10 @@ describe('MixPlanApp IndexedDB persistence — sync queue', () => {
     fetchSpy.mockReset().mockImplementation(async () => jsonResponse(SERVER_RESPONSE));
     renderApp(await openIndexedDbLibraryStore(idb));
     await waitFor(() => expect(idb.dump(LIBRARY_DB_NAME, 'syncQueue')).toHaveLength(0));
-    await screen.findByTestId(/^bpm-local-/);
+    await screen.findByTestId('audio-upload-dropzone');
+    expect(screen.queryByTestId(/^track-row-local-/)).not.toBeInTheDocument();
     await waitFor(() => expect(screen.queryByTestId(/^sync-pending-badge-/)).not.toBeInTheDocument());
+    expect(idb.dump(LIBRARY_DB_NAME, 'tracks')).toHaveLength(1);
   });
 
   it('a payload the server rejects for good is marked failed, surfaced, and the track is kept', async () => {

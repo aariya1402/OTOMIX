@@ -1,10 +1,7 @@
 // OTOMIX Item 6 · Hybrid persistence for the local library.
 //
-// IndexedDB is the runtime source of truth: tracks are hydrated from it on mount and every
-// analysed track is written to it. Hydration re-opens FileSystemHandles (where the browser
-// produced them) to get a fresh blob URL; a track whose file cannot be re-opened is kept and
-// marked 'needsFile', never deleted. A persisted analysis config fingerprint that differs from
-// the current one marks the track 'staleAnalysis' ("re-analysis recommended"), never re-run.
+// IndexedDB stores tracks and sync work for the current session, but stored tracks are not
+// hydrated into the Library on startup. The server catalog is the source for a new session.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AudioMetadataPayload } from '../api/client';
 import type { LibraryTrack, PartialFactor } from '../state/library';
@@ -19,7 +16,7 @@ import type { SendMetadata } from './sync-queue';
 export interface PersistenceOptions {
   /** undefined: open the default IndexedDB when available; null: persistence disabled. */
   readonly store?: LibraryStore | null;
-  /** Creates (and tracks for revocation) a blob URL for a re-attached file. */
+  /** Creates (and tracks for revocation) a blob URL for a picked file. */
   readonly createObjectUrl: (file: File) => string;
   readonly onStorageError: (message: string) => void;
   /** Gateway backup call (POST /api/v1/ingest-metadata). Never receives audio bytes. */
@@ -44,36 +41,6 @@ export type AttachPickedResult =
 
 const PERSISTED_FACTORS: readonly PartialFactor[] = ['mixability', 'energy', 'fileQc', 'T0', 'hasKick'];
 
-function toLibraryTrack(record: PersistedTrack, localUrl: string | undefined): LibraryTrack {
-  const measuredT0 =
-    typeof (record as Partial<PersistedTrack>).T0Beats === 'number' &&
-    Number.isFinite((record as Partial<PersistedTrack>).T0Beats) &&
-    (record as Partial<PersistedTrack>).T0Beats! >= 0;
-  const measuredKick = typeof (record as Partial<PersistedTrack>).hasKick === 'boolean';
-  const partialFactors = [
-    ...(record.partialFactors ?? []),
-    ...(!measuredT0 ? ['T0'] : []),
-    ...(!measuredKick ? ['hasKick'] : []),
-  ];
-  return {
-    trackId: record.trackId,
-    title: record.title,
-    bpm: record.bpm,
-    camelotKey: record.camelotKey,
-    energyStars: record.energyStars,
-    mixability: record.mixability,
-    // The required UI field uses NaN only as a marked-missing sentinel for v1 records.
-    T0Beats: measuredT0 ? (record as Partial<PersistedTrack>).T0Beats! : Number.NaN,
-    hasKick: measuredKick ? (record as Partial<PersistedTrack>).hasKick! : false,
-    isWildcard: false,
-    partialFactors: Array.from(new Set(partialFactors)) as readonly PartialFactor[],
-    ...(record.qcIssueCodes.length > 0 ? { qcIssueCodes: record.qcIssueCodes } : {}),
-    ...(localUrl ? { localUrl } : {}),
-    analysisStage: record.analysisStage ?? 'fast',
-    ...(record.deepAnalysis ? { deepAnalysis: record.deepAnalysis } : {}),
-  };
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -81,7 +48,6 @@ function errorMessage(error: unknown): string {
 export function usePersistentLibrary(options: PersistenceOptions) {
   const enabled = options.store !== null && (options.store !== undefined || isIndexedDbAvailable());
   const [hydrating, setHydrating] = useState(enabled);
-  const [hydratedTracks, setHydratedTracks] = useState<readonly LibraryTrack[]>([]);
   const [needsFileIds, setNeedsFileIds] = useState<ReadonlySet<string>>(new Set());
   const [staleIds, setStaleIds] = useState<ReadonlySet<string>>(new Set());
   const [serverTrackIds, setServerTrackIds] = useState<ReadonlySet<string>>(new Set());
@@ -113,7 +79,12 @@ export function usePersistentLibrary(options: PersistenceOptions) {
       });
       if (!mountedRef.current) return;
       if (result.synced.length > 0) {
-        setServerTrackIds((current) => new Set([...current, ...result.synced.map((entry) => entry.serverTrackId)]));
+        const currentSessionServerIds = result.synced
+          .filter((entry) => recordsRef.current.has(entry.trackId))
+          .map((entry) => entry.serverTrackId);
+        if (currentSessionServerIds.length > 0) {
+          setServerTrackIds((current) => new Set([...current, ...currentSessionServerIds]));
+        }
       }
       for (const failure of result.failed) {
         optionsRef.current.onSyncFailure(`${failure.trackId}: ${failure.message}`);
@@ -154,7 +125,7 @@ export function usePersistentLibrary(options: PersistenceOptions) {
     let cancelled = false;
     let owned: LibraryStore | null = null;
 
-    const hydrate = async (): Promise<void> => {
+    const initializeStore = async (): Promise<void> => {
       const provided = optionsRef.current.store;
       let store: LibraryStore | null = null;
       if (provided) {
@@ -167,34 +138,10 @@ export function usePersistentLibrary(options: PersistenceOptions) {
       storeRef.current = store;
       if (!store) return;
 
-      const records = await store.listTracks();
-      const version = currentAnalysisConfigVersion();
-      const tracks: LibraryTrack[] = [];
-      const needsFile = new Set<string>();
-      const stale = new Set<string>();
-      const serverIds = new Set<string>();
-      for (const record of records) {
-        recordsRef.current.set(record.trackId, record);
-        if (record.serverTrackId) serverIds.add(record.serverTrackId);
-        if (record.analysisConfigVersion !== version) stale.add(record.trackId);
-        const reattached = await reattachHandle(record.handle, { interactive: false });
-        let localUrl: string | undefined;
-        if (reattached.status === 'attached') {
-          localUrl = optionsRef.current.createObjectUrl(reattached.file);
-        } else {
-          needsFile.add(record.trackId);
-        }
-        tracks.push(toLibraryTrack(record, localUrl));
-      }
-      if (cancelled) return;
-      setHydratedTracks(tracks);
-      setNeedsFileIds(needsFile);
-      setStaleIds(stale);
-      setServerTrackIds(serverIds);
       await refreshQueueMarkers(store);
     };
 
-    void hydrate()
+    void initializeStore()
       .catch((error: unknown) => {
         if (!cancelled) optionsRef.current.onStorageError(`Local library unavailable: ${errorMessage(error)}`);
       })
@@ -295,13 +242,6 @@ export function usePersistentLibrary(options: PersistenceOptions) {
     try {
       await store.putTrack(updated);
       recordsRef.current.set(track.trackId, updated);
-      setHydratedTracks((tracks) => tracks.map((current) => current.trackId === track.trackId
-        ? {
-            ...current,
-            analysisStage: track.analysisStage,
-            ...(track.deepAnalysis ? { deepAnalysis: track.deepAnalysis } : {}),
-          }
-        : current));
       return true;
     } catch (error: unknown) {
       optionsRef.current.onStorageError(`Could not update analysis stage for "${record.title}": ${errorMessage(error)}`);
@@ -320,7 +260,6 @@ export function usePersistentLibrary(options: PersistenceOptions) {
       await drainChainRef.current;
       await store.clearLibrary();
       recordsRef.current.clear();
-      setHydratedTracks([]);
       setNeedsFileIds(new Set());
       setStaleIds(new Set());
       setServerTrackIds(new Set());
@@ -374,7 +313,6 @@ export function usePersistentLibrary(options: PersistenceOptions) {
 
   return {
     hydrating,
-    hydratedTracks,
     needsFileIds,
     serverTrackIds,
     persistAnalyzed,

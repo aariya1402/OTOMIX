@@ -86,7 +86,8 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
 
     await waitFor(() => expect(written).toHaveLength(1));
     expect(picker).toHaveBeenCalledOnce();
-    expect((picker.mock.calls[0]![0] as { suggestedName: string }).suggestedName).toBe('otomix-mix.wav');
+    expect((picker.mock.calls[0]![0] as { suggestedName: string }).suggestedName)
+      .toMatch(/^otomix-mix-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.wav$/);
 
     const file = written[0]!;
     expect(String.fromCharCode(...file.subarray(0, 4))).toBe('RIFF');
@@ -108,7 +109,8 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
 
     await waitFor(() => expect(written).toHaveLength(1));
-    expect((picker.mock.calls[0]![0] as { suggestedName: string }).suggestedName).toBe('otomix-mix.flac');
+    expect((picker.mock.calls[0]![0] as { suggestedName: string }).suggestedName)
+      .toMatch(/^otomix-mix-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.flac$/);
     expect(String.fromCharCode(...written[0]!.subarray(0, 4))).toBe('fLaC');
   });
 
@@ -131,7 +133,8 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
 
     await waitFor(() => expect(written).toHaveLength(1), { timeout: 5000 });
-    expect((picker.mock.calls[0]![0] as { suggestedName: string }).suggestedName).toBe('otomix-mix.mp3');
+    expect((picker.mock.calls[0]![0] as { suggestedName: string }).suggestedName)
+      .toMatch(/^otomix-mix-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.mp3$/);
     const file = written[0]!;
     expect(file[0]).toBe(0xff);
     expect(file[1]! & 0xe0).toBe(0xe0);
@@ -162,6 +165,15 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not be decoded/);
+    expect(written).toHaveLength(0);
+  });
+
+  it('rejects empty source audio before saving a file', async () => {
+    fetchAudioBlobMock.mockResolvedValueOnce(new Blob());
+    renderProbe();
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/audio source is empty/);
     expect(written).toHaveLength(0);
   });
 

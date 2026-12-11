@@ -5,7 +5,8 @@ import * as path from 'node:path';
 import { decodeAll } from '../../src/decode';
 import type { DecodeFormat } from '../../src/decode';
 import { runFileQcWithEssentia } from '../../src/essentia-browser';
-import type { FileQcReport } from '../../src/qc/file-qc';
+import { runFileQc } from '../../src/qc/file-qc';
+import type { FileQcReport, QcDiagnosticEvent, QcEngine } from '../../src/qc/file-qc';
 import { hostileWav } from './hostile-fixtures';
 import type { HostileKind } from './hostile-fixtures';
 
@@ -66,5 +67,31 @@ describe('File QC input validation', () => {
       ok: false,
       error: { code: 'INVALID_PCM' },
     });
+  });
+
+  it('reports timings for Essentia initialization and detector passes', () => {
+    const vector = { size: () => 0, delete: () => undefined };
+    const engine: QcEngine = {
+      arrayToVector: () => ({ delete: () => undefined }),
+      ClickDetector: () => ({ starts: vector, ends: vector }),
+      SaturationDetector: () => ({ starts: vector, ends: vector }),
+      DiscontinuityDetector: () => ({
+        discontinuityLocations: vector,
+        discontinuityAmplitudes: vector,
+      }),
+      shutdown: () => undefined,
+    };
+    const events: QcDiagnosticEvent[] = [];
+    const result = runFileQc(new Float32Array(512).fill(0.25), 44100, () => engine, (event) => {
+      events.push(event);
+    });
+
+    expect(result.ok).toBe(true);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ stage: 'Essentia engine initialization', phase: 'complete' }),
+      expect.objectContaining({ stage: 'click detector', phase: 'complete', totalFrames: 1 }),
+      expect.objectContaining({ stage: 'saturation detector', phase: 'complete', totalFrames: 1 }),
+      expect.objectContaining({ stage: 'discontinuity detector', phase: 'complete', totalFrames: 1 }),
+    ]));
   });
 });

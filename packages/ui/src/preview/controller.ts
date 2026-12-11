@@ -6,6 +6,7 @@ import type { PlayMixOptions, PreviewHandle } from '../audio/playback-schedule';
 import { probeTrackDurationBeats } from './probe';
 import { buildPreviewSchedule } from './schedule';
 import type { PreviewSchedule } from './schedule';
+import { logger } from '../utils/logger';
 
 export interface PreviewTrack extends AudioTrackSource {
   readonly bpm: number;
@@ -121,16 +122,32 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
     current = run;
     const isCurrent = () => current === run && !run.signal.aborted;
     let scheduled = false;
+    logger.info('[PREVIEW] Mix requested', {
+      trackCount: tracks.length,
+      tracks: tracks.map((track) => ({
+        trackId: track.trackId,
+        hasLocalUrl: Boolean(track.localUrl),
+        hasServerUrl: Boolean(track.url),
+        bpm: track.bpm,
+      })),
+    });
     setState({ status: 'preparing', degraded: false, error: null, schedule: null });
 
     try {
       const handle = await player.preparePreview();
       if (!isCurrent()) return;
       previewHandle = handle;
+      logger.info('[PREVIEW] Audio engine prepared', {
+        sampleRate: handle.sampleRate,
+        degraded: handle.isDegraded,
+      });
       const durationsBeats = await Promise.all(
         tracks.map((track) => track.durationBeats ?? probeDuration(track, run.signal))
       );
       if (!isCurrent()) return;
+      logger.info('[PREVIEW] Track durations probed', {
+        durationsBeats,
+      });
 
       const schedule = buildPreviewSchedule(
         tracks.map((track, index) => ({
@@ -145,6 +162,11 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
       const startAt = handle.now() + beatsToSeconds(leadBeats, schedule.bpm);
       playbackStartAt = startAt;
       scheduled = true;
+      logger.info('[PREVIEW] Schedule built', {
+        bpm: schedule.bpm,
+        transitionCount: schedule.transitions.length,
+        trackStartsBeats: schedule.trackStartsBeats,
+      });
       for (const transition of schedule.transitions) {
         player.scheduleTransition({
           plan: transition.plan,
@@ -160,6 +182,10 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
     } catch (previewError) {
       run.abort();
       if (current === run) {
+        logger.error('[PREVIEW] Mix failed', {
+          trackIds: tracks.map((track) => track.trackId),
+          error: messageOf(previewError),
+        });
         current = null;
         resetPlaybackTiming();
         if (scheduled) player.clearSchedule();

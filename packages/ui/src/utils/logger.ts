@@ -1,149 +1,345 @@
-﻿import type { LogEntry } from './logger-types.js';
+import type { LogEntry } from './logger-types.js';
+import { fileTimestamp } from './file-timestamp.js';
 
-const MAX_ENTRIES = 1000;
+export const MAX_LOG_ENTRIES = 10_000;
+
 const STORAGE_KEY = 'otomix-debug-logs';
+const MAX_PERSISTED_ENTRIES = 1_000;
+const MAX_MESSAGE_LENGTH = 2_000;
+const MAX_STRING_LENGTH = 1_000;
+const MAX_ARRAY_ITEMS = 30;
+const MAX_OBJECT_KEYS = 30;
+const MAX_DATA_DEPTH = 5;
+const DOWNLOAD_CHUNK_SIZE = 200;
 
-let entries: LogEntry[] = [];
+export class CircularLogBuffer {
+  private readonly buffer: Array<LogEntry | undefined>;
+  private startIndex = 0;
+  private entryCount = 0;
+
+  constructor(readonly capacity = MAX_LOG_ENTRIES) {
+    if (!Number.isSafeInteger(capacity) || capacity < 1) {
+      throw new RangeError('Log buffer capacity must be a positive safe integer');
+    }
+    this.buffer = new Array<LogEntry | undefined>(capacity);
+  }
+
+  append(entry: LogEntry): void {
+    if (this.entryCount < this.capacity) {
+      this.buffer[(this.startIndex + this.entryCount) % this.capacity] = entry;
+      this.entryCount++;
+      return;
+    }
+    this.buffer[this.startIndex] = entry;
+    this.startIndex = (this.startIndex + 1) % this.capacity;
+  }
+
+  replace(entries: readonly LogEntry[]): void {
+    this.clear();
+    for (const entry of entries.slice(-this.capacity)) this.append(entry);
+  }
+
+  toArray(): LogEntry[] {
+    const result: LogEntry[] = [];
+    for (let index = 0; index < this.entryCount; index++) {
+      const entry = this.buffer[(this.startIndex + index) % this.capacity];
+      if (entry) result.push(entry);
+    }
+    return result;
+  }
+
+  clear(): void {
+    this.buffer.fill(undefined);
+    this.startIndex = 0;
+    this.entryCount = 0;
+  }
+}
+
+const entries = new CircularLogBuffer();
 let originalFetch: typeof fetch | null = null;
 let isInitialized = false;
+let storageTimer: ReturnType<typeof setTimeout> | null = null;
+
+function truncate(value: string, maximum = MAX_STRING_LENGTH): string {
+  return value.length > maximum ? `${value.slice(0, maximum)}…[truncated]` : value;
+}
+
+function sanitizeValue(value: unknown, seen = new WeakSet<object>(), depth = 0): unknown {
+  if (value === null || typeof value === 'boolean' || typeof value === 'number') return value;
+  if (typeof value === 'string') return truncate(value);
+  if (typeof value === 'undefined') return undefined;
+  if (typeof value === 'bigint') return `${value.toString()}n`;
+  if (typeof value === 'function') return `[Function${value.name ? `: ${value.name}` : ''}]`;
+  if (typeof value === 'symbol') return String(value);
+
+  if (value instanceof Error) {
+    return {
+      name: truncate(value.name),
+      message: truncate(value.message),
+      ...(value.stack ? { stack: truncate(value.stack) } : {}),
+    };
+  }
+  if (ArrayBuffer.isView(value)) {
+    return {
+      type: value.constructor.name,
+      length: 'length' in value ? value.length : undefined,
+      byteLength: value.byteLength,
+    };
+  }
+  if (value instanceof ArrayBuffer) return { type: 'ArrayBuffer', byteLength: value.byteLength };
+  if (typeof Blob !== 'undefined' && value instanceof Blob) {
+    return { type: 'Blob', size: value.size, mimeType: value.type };
+  }
+  if (value instanceof Date) return value.toISOString();
+  if (depth >= MAX_DATA_DEPTH) return '[Depth limit]';
+  if (seen.has(value)) return '[Circular]';
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    const items = value.slice(0, MAX_ARRAY_ITEMS).map((item) => sanitizeValue(item, seen, depth + 1));
+    if (value.length > MAX_ARRAY_ITEMS) items.push(`[${value.length - MAX_ARRAY_ITEMS} more items]`);
+    return items;
+  }
+
+  const result: Record<string, unknown> = {};
+  try {
+    const keys = Object.keys(value);
+    for (const key of keys.slice(0, MAX_OBJECT_KEYS)) {
+      try {
+        result[truncate(key)] = sanitizeValue(
+          (value as Record<string, unknown>)[key],
+          seen,
+          depth + 1
+        );
+      } catch {
+        result[truncate(key)] = '[Unreadable]';
+      }
+    }
+    if (keys.length > MAX_OBJECT_KEYS) result['…'] = `[${keys.length - MAX_OBJECT_KEYS} more keys]`;
+  } catch {
+    return '[Unserializable object]';
+  }
+  return result;
+}
+
+function serializeValue(value: unknown): string {
+  try {
+    return JSON.stringify(sanitizeValue(value)) ?? 'null';
+  } catch {
+    return '"[Unserializable]"';
+  }
+}
+
+function safeSanitizeValue(value: unknown): unknown {
+  try {
+    return sanitizeValue(value);
+  } catch {
+    return '[Unserializable]';
+  }
+}
+
+function isLogEntry(value: unknown): value is LogEntry {
+  if (typeof value !== 'object' || value === null) return false;
+  const entry = value as Partial<LogEntry>;
+  return (
+    typeof entry.timestamp === 'number' &&
+    (entry.level === 'info' || entry.level === 'warn' || entry.level === 'error') &&
+    typeof entry.message === 'string'
+  );
+}
+
+function normalizeEntry(entry: LogEntry): LogEntry {
+  const data = entry.data === undefined ? undefined : safeSanitizeValue(entry.data);
+  return {
+    timestamp: Number.isFinite(entry.timestamp) ? entry.timestamp : Date.now(),
+    level: entry.level,
+    message: truncate(entry.message, MAX_MESSAGE_LENGTH),
+    ...(data === undefined ? {} : { data }),
+  };
+}
 
 function loadFromStorage(): void {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      entries = JSON.parse(stored);
-      if (!Array.isArray(entries)) entries = [];
-    }
+    if (!stored) return;
+    const parsed: unknown = JSON.parse(stored);
+    if (!Array.isArray(parsed)) return;
+    entries.replace(parsed.filter(isLogEntry).map(normalizeEntry));
   } catch {
-    entries = [];
+    entries.clear();
   }
 }
 
 function saveToStorage(): void {
+  if (storageTimer) {
+    clearTimeout(storageTimer);
+    storageTimer = null;
+  }
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(entries.slice(-MAX_ENTRIES)));
+    const recentEntries = entries.toArray().slice(-MAX_PERSISTED_ENTRIES);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(recentEntries));
   } catch {
-    // Ignore storage errors
+    // Storage is best-effort; in-memory logging remains available.
   }
 }
 
+function scheduleStorageSave(): void {
+  if (storageTimer) return;
+  storageTimer = setTimeout(() => {
+    storageTimer = null;
+    saveToStorage();
+  }, 250);
+}
+
 function addEntry(level: LogEntry['level'], message: string, data?: unknown): void {
-  const entry: LogEntry = {
+  entries.append(normalizeEntry({
     timestamp: Date.now(),
     level,
     message,
-    data: data ?? undefined,
-  };
-  entries.push(entry);
-  if (entries.length > MAX_ENTRIES) {
-    entries = entries.slice(-MAX_ENTRIES);
+    ...(data === undefined ? {} : { data }),
+  }));
+  scheduleStorageSave();
+}
+
+function formatConsoleArgs(args: readonly unknown[]): string {
+  return truncate(args.map((arg) => typeof arg === 'string' ? truncate(arg) : serializeValue(arg)).join(' '), MAX_MESSAGE_LENGTH);
+}
+
+function elapsedSince(start: number): number {
+  return Math.round(performance.now() - start);
+}
+
+function resultStatus(result: unknown): { ok?: boolean } {
+  if (typeof result === 'object' && result !== null && 'ok' in result && typeof result.ok === 'boolean') {
+    return { ok: result.ok };
   }
-  saveToStorage();
+  return {};
 }
 
 export const logger = {
   init(): void {
-    if (isInitialized) return;
+    if (isInitialized || typeof window === 'undefined' || typeof document === 'undefined') return;
     isInitialized = true;
     loadFromStorage();
 
-    // Intercept console methods
+    const appStartedAt = performance.now();
+    const logAppLoad = () => addEntry('info', '[APP] load', { elapsedMs: elapsedSince(appStartedAt) });
+    if (document.readyState === 'complete') {
+      logAppLoad();
+    } else {
+      window.addEventListener('load', logAppLoad, { once: true });
+    }
+    window.addEventListener('beforeunload', () => {
+      addEntry('info', '[APP] beforeunload', { elapsedMs: elapsedSince(appStartedAt) });
+      saveToStorage();
+    });
+    document.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const identified = target?.closest('[data-testid], [id]') ?? target;
+      const identifier =
+        identified?.getAttribute('data-testid') ||
+        (identified instanceof HTMLElement && identified.id ? `#${identified.id}` : identified?.tagName.toLowerCase()) ||
+        'unknown';
+      addEntry('info', `[CLICK] ${truncate(identifier, 120)}`);
+    });
+
     const originalLog = console.log.bind(console);
     const originalWarn = console.warn.bind(console);
     const originalError = console.error.bind(console);
 
     console.log = (...args: unknown[]) => {
       originalLog(...args);
-      addEntry('info', args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' '));
+      addEntry('info', formatConsoleArgs(args));
     };
     console.warn = (...args: unknown[]) => {
       originalWarn(...args);
-      addEntry('warn', args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' '));
+      addEntry('warn', formatConsoleArgs(args));
     };
     console.error = (...args: unknown[]) => {
       originalError(...args);
-      addEntry('error', args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' '));
+      addEntry('error', formatConsoleArgs(args));
     };
 
-    // Intercept fetch
     originalFetch = window.fetch.bind(window);
     window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const start = Date.now();
+      const start = performance.now();
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       const method = init?.method ?? 'GET';
-      addEntry('info', '[FETCH] ' + method + ' ' + url, { requestInit: init });
+      addEntry('info', `[FETCH] ${method} ${url}`, { requestInit: init });
       try {
         const fetchImpl = originalFetch;
         if (!fetchImpl) throw new Error('Logger fetch interceptor is not initialized');
         const response = await fetchImpl(input, init);
-        const duration = Date.now() - start;
-        addEntry('info', '[FETCH] ' + method + ' ' + url + ' -> ' + response.status + ' (' + duration + 'ms)', { status: response.status, duration });
+        addEntry('info', `[FETCH] ${method} ${url} -> ${response.status}`, {
+          status: response.status,
+          durationMs: elapsedSince(start),
+        });
         return response;
-      } catch (error) {
-        const duration = Date.now() - start;
-        addEntry('error', '[FETCH] ' + method + ' ' + url + ' -> ERROR (' + duration + 'ms)', { error: String(error), duration });
+      } catch (error: unknown) {
+        addEntry('error', `[FETCH] ${method} ${url} -> ERROR`, {
+          error,
+          durationMs: elapsedSince(start),
+        });
         throw error;
       }
     };
 
-    // Intercept window.onerror
     window.addEventListener('error', (event) => {
-      addEntry('error', '[WINDOW ERROR] ' + event.message, {
+      addEntry('error', `[WINDOW ERROR] ${event.message}`, {
         filename: event.filename,
         lineno: event.lineno,
         colno: event.colno,
         stack: event.error?.stack,
       });
     });
-
-    // Intercept unhandled promise rejections
     window.addEventListener('unhandledrejection', (event) => {
-      addEntry('error', '[UNHANDLED REJECTION] ' + event.reason, {
-        stack: event.reason?.stack,
+      addEntry('error', `[UNHANDLED REJECTION] ${String(event.reason)}`, {
+        stack: event.reason instanceof Error ? event.reason.stack : undefined,
       });
     });
 
-    // Intercept Web Worker messages
-    const originalPostMessage = Worker.prototype.postMessage;
-    function loggedPostMessage(this: Worker, message: any, transfer: Transferable[]): void;
-    function loggedPostMessage(this: Worker, message: any, options?: StructuredSerializeOptions): void;
-    function loggedPostMessage(
-      this: Worker,
-      message: unknown,
-      transferOrOptions?: Transferable[] | StructuredSerializeOptions
-    ): void {
-      addEntry('info', '[WORKER SEND]', {
-        message,
-        transfer: Array.isArray(transferOrOptions) ? transferOrOptions.length : undefined,
-      });
-      if (Array.isArray(transferOrOptions)) {
-        Reflect.apply(originalPostMessage, this, [message, transferOrOptions]);
-      } else if (transferOrOptions) {
-        Reflect.apply(originalPostMessage, this, [message, transferOrOptions]);
-      } else {
-        Reflect.apply(originalPostMessage, this, [message]);
+    if (typeof Worker !== 'undefined') {
+      const originalPostMessage = Worker.prototype.postMessage;
+      function loggedPostMessage(this: Worker, message: any, transfer: Transferable[]): void;
+      function loggedPostMessage(this: Worker, message: any, options?: StructuredSerializeOptions): void;
+      function loggedPostMessage(
+        this: Worker,
+        message: unknown,
+        transferOrOptions?: Transferable[] | StructuredSerializeOptions
+      ): void {
+        addEntry('info', '[WORKER SEND]', {
+          message,
+          transferCount: Array.isArray(transferOrOptions) ? transferOrOptions.length : undefined,
+        });
+        if (Array.isArray(transferOrOptions)) {
+          Reflect.apply(originalPostMessage, this, [message, transferOrOptions]);
+        } else if (transferOrOptions) {
+          Reflect.apply(originalPostMessage, this, [message, transferOrOptions]);
+        } else {
+          Reflect.apply(originalPostMessage, this, [message]);
+        }
+      }
+      Worker.prototype.postMessage = loggedPostMessage;
+
+      const originalOnMessage = Object.getOwnPropertyDescriptor(Worker.prototype, 'onmessage');
+      if (originalOnMessage?.set) {
+        Object.defineProperty(Worker.prototype, 'onmessage', {
+          set(handler: ((this: Worker, ev: MessageEvent) => void) | null) {
+            const wrapped = handler ? (ev: MessageEvent) => {
+              addEntry('info', '[WORKER RECV]', { data: ev.data });
+              handler.call(this, ev);
+            } : null;
+            originalOnMessage.set?.call(this, wrapped);
+          },
+          get() {
+            return originalOnMessage.get?.call(this);
+          },
+          configurable: true,
+        });
       }
     }
-    Worker.prototype.postMessage = loggedPostMessage;
 
-    const originalOnMessage = Object.getOwnPropertyDescriptor(Worker.prototype, 'onmessage');
-    if (originalOnMessage && originalOnMessage.set) {
-      Object.defineProperty(Worker.prototype, 'onmessage', {
-        set(handler: ((this: Worker, ev: MessageEvent) => void) | null) {
-          const wrapped = handler ? (ev: MessageEvent) => {
-            addEntry('info', '[WORKER RECV]', { data: ev.data });
-            handler.call(this, ev);
-          } : null;
-          if (originalOnMessage.set) originalOnMessage.set.call(this, wrapped);
-        },
-        get() {
-          return originalOnMessage.get?.call(this);
-        },
-        configurable: true,
-      });
-    }
-
-    addEntry('info', '[LOGGER] System logger initialized');
+    addEntry('info', '[LOGGER] initialized');
   },
 
   info(message: string, data?: unknown): void {
@@ -158,22 +354,52 @@ export const logger = {
     addEntry('error', message, data);
   },
 
+  async measure<T>(stage: string, operation: () => Promise<T>, data?: unknown): Promise<T> {
+    const startedAt = performance.now();
+    addEntry('info', `[PERF] ${stage} start`, data);
+    try {
+      const result = await operation();
+      addEntry('info', `[PERF] ${stage} complete`, {
+        ...resultStatus(result),
+        durationMs: elapsedSince(startedAt),
+      });
+      return result;
+    } catch (error: unknown) {
+      addEntry('error', `[PERF] ${stage} failed`, {
+        durationMs: elapsedSince(startedAt),
+        error,
+      });
+      throw error;
+    }
+  },
+
   getEntries(): LogEntry[] {
-    return [...entries];
+    return entries.toArray();
   },
 
   clear(): void {
-    entries = [];
+    entries.clear();
     saveToStorage();
   },
 
   download(): void {
-    const blob = new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json' });
+    const snapshot = entries.toArray();
+    const parts: BlobPart[] = ['[\n'];
+    for (let start = 0; start < snapshot.length; start += DOWNLOAD_CHUNK_SIZE) {
+      if (start > 0) parts.push(',\n');
+      parts.push(snapshot
+        .slice(start, start + DOWNLOAD_CHUNK_SIZE)
+        .map((entry) => JSON.stringify(entry))
+        .join(',\n'));
+    }
+    parts.push('\n]');
+
+    const blob = new Blob(parts, { type: 'application/json' });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'otomix-debug-logs.json';
-    a.click();
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `otomix-debug-logs-${fileTimestamp()}.json`;
+    anchor.click();
     URL.revokeObjectURL(url);
   },
 };
@@ -188,9 +414,7 @@ export function createLogDownloadButton(): HTMLButtonElement {
   button.addEventListener('mouseleave', () => {
     button.style.background = '#1a1a2e';
   });
-  button.addEventListener('click', () => {
-    logger.download();
-  });
+  button.addEventListener('click', () => logger.download());
   return button;
 }
 
@@ -198,7 +422,7 @@ export function autoMountLogButton(): void {
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
       document.body.appendChild(createLogDownloadButton());
-    });
+    }, { once: true });
   } else {
     document.body.appendChild(createLogDownloadButton());
   }

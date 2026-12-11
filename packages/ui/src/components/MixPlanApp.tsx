@@ -32,6 +32,7 @@ import { usePersistentLibrary } from '../storage/usePersistentLibrary';
 import type { LibraryStore } from '../storage/library-store';
 import type { FileHandleLike } from '../storage/file-handles';
 import { beatsToSeconds, secondsToBeats } from '../audio/beat-time';
+import { hasAudioSource } from '../audio/audio-source';
 
 export interface MixPlanAppProps {
   readonly libraryState: LibraryState;
@@ -162,9 +163,7 @@ export function MixPlanApp({
 }: MixPlanAppProps): React.ReactElement {
   // Initialize logger and mount download button
   useEffect(() => {
-    if (typeof Worker !== 'undefined') {
-      logger.init();
-    }
+    logger.init();
     autoMountLogButton();
   }, []);
 
@@ -198,6 +197,7 @@ function MixPlanAppContent({
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [queueError, setQueueError] = useState<string | null>(null);
   const [repickTrackId, setRepickTrackId] = useState<string | null>(null);
   const [repickError, setRepickError] = useState<string | null>(null);
   const localUrls = useRef(new Set<string>());
@@ -214,7 +214,7 @@ function MixPlanAppContent({
     sendMetadata: (payload) => ingestAudioMetadata(payload),
     onSyncFailure: setSyncError,
   });
-  const { hydratedTracks, serverTrackIds, markersFor, persistAnalyzed, persistTrackAnalysis, clearLocalLibrary, restoreAccess, attachPickedFile } = persistence;
+  const { serverTrackIds, markersFor, persistAnalyzed, persistTrackAnalysis, clearLocalLibrary, restoreAccess, attachPickedFile } = persistence;
 
   // Upload queue for batch processing (max 2 concurrent)
   const uploadQueue = useRef<Array<{
@@ -253,15 +253,6 @@ function MixPlanAppContent({
       processUploadQueue();
     });
   }, [processUploadQueue]);
-
-  // Hydrated tracks come from IndexedDB; tracks added during this session win on id clashes.
-  useEffect(() => {
-    if (hydratedTracks.length === 0) return;
-    setLocalTracks((current) => {
-      const known = new Set(current.map((track) => track.trackId));
-      return [...hydratedTracks.filter((track) => !known.has(track.trackId)), ...current];
-    });
-  }, [hydratedTracks]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -314,7 +305,6 @@ function MixPlanAppContent({
 
   const displayedApiTracks = useMemo(
     () => apiTracks
-      // A catalog row already represented by a hydrated local track is the same track.
       .filter((track) => !serverTrackIds.has(track.trackId))
       .map((track) => ({
         ...track,
@@ -367,6 +357,15 @@ function MixPlanAppContent({
 
   // Convert library byId to record for QueueColumn
   const libraryTracksRecord = useMemo(() => displayedLibraryState.byId, [displayedLibraryState]);
+  const handleAddTrackToQueue = useCallback((trackId: string) => {
+    const track = libraryTracksRecord[trackId];
+    if (!track || !hasAudioSource(track)) {
+      setQueueError('This track has no audio file and cannot be mixed');
+      return;
+    }
+    setQueueError(null);
+    onAddToQueue(trackId);
+  }, [libraryTracksRecord, onAddToQueue]);
   const queuedTracks = useMemo(
     () => queueIds
       .map((trackId) => libraryTracksRecord[trackId])
@@ -455,11 +454,15 @@ function MixPlanAppContent({
     const MIXPLAN_MAX = 10;
     const candidates = selectableIds
       .filter((trackId) => !queueIds.includes(trackId))
+      .filter((trackId) => {
+        const track = libraryTracksRecord[trackId];
+        return Boolean(track && hasAudioSource(track));
+      })
       .slice(0, MIXPLAN_MAX);
     for (const trackId of candidates) {
-      onAddToQueue(trackId);
+      handleAddTrackToQueue(trackId);
     }
-  }, [selectableIds, queueIds, onAddToQueue]);
+  }, [selectableIds, queueIds, handleAddTrackToQueue]);
 
   const handleUploadFiles = useCallback(async (
     files: readonly File[],
@@ -519,11 +522,14 @@ function MixPlanAppContent({
             logger.info('[LIMITS] Limits check passed');
           },
           decode: async (audioBytes, format) => {
-            logger.info('[DECODE] Starting decode', { format, byteLength: audioBytes.length });
-            const decoded = await runDecodeWorkerLocal(
-              audioBytes,
-              getDecodeFormat(format),
-              decodeWorkerUrl
+            const decoded = await logger.measure(
+              'runDecodeWorkerLocal',
+              () => runDecodeWorkerLocal(
+                audioBytes,
+                getDecodeFormat(format),
+                decodeWorkerUrl
+              ),
+              { format, byteLength: audioBytes.length }
             );
             if (!decoded.ok) {
               logger.error('[DECODE] Decode failed', { error: decoded.error, message: decoded.message });
@@ -535,8 +541,11 @@ function MixPlanAppContent({
           // QC runs before the track exists: a reject (DISCONTINUITY_DETECTED, TRUE_PEAK_EXCEEDED
           // above +1 dBTP) surfaces as INVALID_ARGUMENT from ingestLocal and nothing is added.
           qc: async (pcm, sampleRate) => {
-            logger.info('[QC] Starting QC', { pcmLength: pcm.length, sampleRate });
-            const report = await runQcWorkerLocal(pcm, sampleRate, decodeWorkerUrl);
+            const report = await logger.measure(
+              'runQcWorkerLocal',
+              () => runQcWorkerLocal(pcm, sampleRate, decodeWorkerUrl),
+              { pcmLength: pcm.length, sampleRate }
+            );
             if (!report.ok) {
               logger.error('[QC] QC failed', { error: report.error });
               throw new LocalIngestError('QC_FAILED', report.error.message);
@@ -590,10 +599,14 @@ function MixPlanAppContent({
 
     // The local track is already playable; analysis and sync failures never remove it.
     logger.info('[ANALYSIS] Starting analysis', { trackId: localTrack.trackId });
-    const analysis = await runAnalysisWorkerLocal(
-      analysisInput.pcm,
-      analysisInput.sampleRate,
-      decodeWorkerUrl
+    const analysis = await logger.measure(
+      'runAnalysisWorkerLocal (fast)',
+      () => runAnalysisWorkerLocal(
+        analysisInput.pcm,
+        analysisInput.sampleRate,
+        decodeWorkerUrl
+      ),
+      { pcmLength: analysisInput.pcm.length, sampleRate: analysisInput.sampleRate }
     );
     if (!analysis.ok || !isPublishableAnalysis(analysis.value)) {
       const errorMsg = analysis.ok
@@ -663,7 +676,11 @@ function MixPlanAppContent({
     }
 
     logger.info('[DEEP_ANALYSIS] Starting bounded deep analysis', { trackId: localTrack.trackId });
-    const deep = await runDeepAnalysisWorkerLocal(analysisInput.pcm, analysisInput.sampleRate, decodeWorkerUrl);
+    const deep = await logger.measure(
+      'runDeepAnalysisWorkerLocal',
+      () => runDeepAnalysisWorkerLocal(analysisInput.pcm, analysisInput.sampleRate, decodeWorkerUrl),
+      { pcmLength: analysisInput.pcm.length, sampleRate: analysisInput.sampleRate }
+    );
     if (deep.ok) {
       const updatedTrack: LibraryTrack = {
         ...analyzedTrack,
@@ -793,7 +810,7 @@ function MixPlanAppContent({
           <QueueColumn
             queueIds={queueIds}
             libraryTracks={libraryTracksRecord}
-            onAddToQueue={onAddToQueue}
+            onAddToQueue={handleAddTrackToQueue}
             onRemoveFromQueue={onRemoveFromQueue}
             onReorderQueue={onReorderQueue}
             onSetStarterTrack={onSetStarterTrack}
@@ -811,6 +828,11 @@ function MixPlanAppContent({
             isPreviewing={previewObserver.status !== 'idle'}
             previewDegraded={false}
           />
+          {queueError && (
+            <p className="api-error" role="alert" data-testid="queue-error">
+              {queueError}
+            </p>
+          )}
         </div>
       </div>
       {previewObserver.status === 'playing' &&

@@ -1,3 +1,4 @@
+import { spawnSync } from 'child_process';
 import { readFileSync, existsSync, writeFileSync } from 'fs';
 import { resolve } from 'path';
 
@@ -30,6 +31,31 @@ async function globalTeardown() {
       }
     }
   }
+
+  log('Removing E2E fixture tracks from PostgreSQL...');
+  const cleanup = spawnSync(
+    'docker',
+    [
+      'exec',
+      'otomix-postgres',
+      'psql',
+      '-X',
+      '-U',
+      'postgres',
+      '-d',
+      'otomix',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-c',
+      "BEGIN; DELETE FROM public.features WHERE title = '5s-48khz-stereo.flac'; DELETE FROM public.tracks WHERE title = '5s-48khz-stereo.flac'; COMMIT;",
+    ],
+    { encoding: 'utf8' }
+  );
+  if (cleanup.error) throw cleanup.error;
+  if (cleanup.status !== 0) {
+    throw new Error(`PostgreSQL fixture cleanup failed: ${cleanup.stderr || `exit code ${cleanup.status}`}`);
+  }
+  log(cleanup.stdout.trim());
 
   log('=== E2E Global Teardown Complete ===');
 }

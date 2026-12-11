@@ -51,10 +51,20 @@ const ANALYSIS_TIMEOUT_MS = 120_000;
 const QC_TIMEOUT_MS = 120_000;
 
 function logWorkerEvent(type: string, data: unknown): void {
-  // Post message to main thread for logging
-  if (typeof self !== 'undefined' && self.postMessage) {
-    self.postMessage({ type: 'log', level: 'info', message: '[WORKER] ' + type, data });
-  }
+  console.log('[WORKER] ' + type, data);
+}
+
+interface WorkerLogMessage {
+  readonly type: 'log';
+  readonly level: 'info';
+  readonly message: string;
+  readonly data?: unknown;
+}
+
+function isWorkerLogMessage(value: unknown): value is WorkerLogMessage {
+  if (typeof value !== 'object' || value === null) return false;
+  const message = value as Partial<WorkerLogMessage>;
+  return message.type === 'log' && message.level === 'info' && typeof message.message === 'string';
 }
 
 export function runQcWorkerLocal(
@@ -82,6 +92,10 @@ export function runQcWorkerLocal(
       timeoutMs
     );
     w.onmessage = (ev: MessageEvent) => {
+      if (isWorkerLogMessage(ev.data)) {
+        logWorkerEvent(ev.data.message, ev.data.data);
+        return;
+      }
       logWorkerEvent('QC_RECV', ev.data);
       finish(ev.data as FileQcResult);
     };

@@ -73,6 +73,19 @@ export interface QcEngine {
   shutdown(): void;
 }
 
+export interface QcDiagnosticEvent {
+  readonly stage: string;
+  readonly phase: 'start' | 'progress' | 'complete' | 'failure';
+  readonly durationMs?: number;
+  readonly processedFrames?: number;
+  readonly totalFrames?: number;
+  readonly sampleCount?: number;
+  readonly eventCount?: number;
+  readonly message?: string;
+}
+
+export type QcDiagnostics = (event: QcDiagnosticEvent) => void;
+
 // Frame geometry shared by the three frame-based Essentia detectors.
 const FRAME_SIZE = 512;
 const HOP_SIZE = 256;
@@ -101,8 +114,18 @@ function trimDigitalSilenceEdges(pcm: Float32Array): Float32Array {
   return pcm.subarray(start, end);
 }
 
-function countEvents(engine: QcEngine, pcm: Float32Array, detect: (frame: Disposable) => number): number {
+function countEvents(
+  engine: QcEngine,
+  pcm: Float32Array,
+  stage: string,
+  detect: (frame: Disposable) => number,
+  diagnostics?: QcDiagnostics
+): number {
+  const startedAt = performance.now();
+  const totalFrames = Math.max(0, Math.floor((pcm.length - FRAME_SIZE) / HOP_SIZE) + 1);
+  diagnostics?.({ stage, phase: 'start', totalFrames });
   let events = 0;
+  let processedFrames = 0;
   for (let offset = 0; offset + FRAME_SIZE <= pcm.length; offset += HOP_SIZE) {
     const frame = engine.arrayToVector(pcm.subarray(offset, offset + FRAME_SIZE));
     try {
@@ -110,34 +133,87 @@ function countEvents(engine: QcEngine, pcm: Float32Array, detect: (frame: Dispos
     } finally {
       frame.delete?.();
     }
+    processedFrames++;
+    if (processedFrames % 1_000 === 0) {
+      diagnostics?.({
+        stage,
+        phase: 'progress',
+        processedFrames,
+        totalFrames,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
+    }
   }
+  diagnostics?.({
+    stage,
+    phase: 'complete',
+    processedFrames,
+    totalFrames,
+    eventCount: events,
+    durationMs: Math.round(performance.now() - startedAt),
+  });
   return events;
 }
 
 export function runFileQc(
   pcm: Float32Array,
   sampleRate: number,
-  createEngine: () => QcEngine
+  createEngine: () => QcEngine,
+  diagnostics?: QcDiagnostics
 ): FileQcResult {
+  const validationStartedAt = performance.now();
+  diagnostics?.({ stage: 'PCM validation', phase: 'start', sampleCount: pcm.length });
   if (!Number.isFinite(sampleRate) || sampleRate <= 0) {
+    diagnostics?.({
+      stage: 'PCM validation',
+      phase: 'failure',
+      durationMs: Math.round(performance.now() - validationStartedAt),
+      message: 'invalid sample rate',
+    });
     return { ok: false, error: { code: 'INVALID_PCM', message: `Invalid sample rate ${sampleRate}` } };
   }
   for (let index = 0; index < pcm.length; index++) {
     if (!Number.isFinite(pcm[index])) {
+      diagnostics?.({
+        stage: 'PCM validation',
+        phase: 'failure',
+        durationMs: Math.round(performance.now() - validationStartedAt),
+        message: `non-finite sample at index ${index}`,
+      });
       return { ok: false, error: { code: 'INVALID_PCM', message: 'PCM contains non-finite samples' } };
     }
   }
+  diagnostics?.({
+    stage: 'PCM validation',
+    phase: 'complete',
+    sampleCount: pcm.length,
+    durationMs: Math.round(performance.now() - validationStartedAt),
+  });
 
+  const trimStartedAt = performance.now();
   const signal = trimDigitalSilenceEdges(pcm);
+  diagnostics?.({
+    stage: 'trim silence edges',
+    phase: 'complete',
+    sampleCount: signal.length,
+    durationMs: Math.round(performance.now() - trimStartedAt),
+  });
   const issues: QcIssue[] = [];
   if (signal.length < FRAME_SIZE) return { ok: true, value: { ok: true, issues } };
 
   let engine: QcEngine | undefined;
   try {
+    const initializationStartedAt = performance.now();
+    diagnostics?.({ stage: 'Essentia engine initialization', phase: 'start' });
     engine = createEngine();
+    diagnostics?.({
+      stage: 'Essentia engine initialization',
+      phase: 'complete',
+      durationMs: Math.round(performance.now() - initializationStartedAt),
+    });
     const active = engine;
 
-    const clicks = countEvents(active, signal, (frame) => {
+    const clicks = countEvents(active, signal, 'click detector', (frame) => {
       const out = active.ClickDetector(
         frame, CLICK_PARAMS.threshold, FRAME_SIZE, HOP_SIZE, CLICK_PARAMS.order,
         CLICK_PARAMS.powerEstimationThreshold, sampleRate, CLICK_PARAMS.silenceDb
@@ -148,12 +224,12 @@ export function runFileQc(
         out.starts.delete?.();
         out.ends.delete?.();
       }
-    });
+    }, diagnostics);
     if (clicks > 0) {
       issues.push({ code: 'CLICK_DETECTED', severity: 'flag', detail: `${clicks} click event(s)` });
     }
 
-    const saturated = countEvents(active, signal, (frame) => {
+    const saturated = countEvents(active, signal, 'saturation detector', (frame) => {
       const out = active.SaturationDetector(
         frame, SATURATION_PARAMS.differentialThreshold, SATURATION_PARAMS.energyThresholdDb,
         FRAME_SIZE, HOP_SIZE, SATURATION_PARAMS.minimumDurationMs, sampleRate
@@ -164,7 +240,7 @@ export function runFileQc(
         out.starts.delete?.();
         out.ends.delete?.();
       }
-    });
+    }, diagnostics);
     if (saturated > 0) {
       issues.push({
         code: 'SATURATION_DETECTED',
@@ -173,7 +249,7 @@ export function runFileQc(
       });
     }
 
-    const jumps = countEvents(active, signal, (frame) => {
+    const jumps = countEvents(active, signal, 'discontinuity detector', (frame) => {
       const out = active.DiscontinuityDetector(
         frame, DISCONTINUITY_PARAMS.threshold, DISCONTINUITY_PARAMS.energyThresholdDb,
         FRAME_SIZE, HOP_SIZE, DISCONTINUITY_PARAMS.kernelSize, DISCONTINUITY_PARAMS.order,
@@ -185,7 +261,7 @@ export function runFileQc(
         out.discontinuityLocations.delete?.();
         out.discontinuityAmplitudes.delete?.();
       }
-    });
+    }, diagnostics);
     if (jumps > 0) {
       issues.push({
         code: 'DISCONTINUITY_DETECTED',
@@ -194,7 +270,15 @@ export function runFileQc(
       });
     }
 
+    const truePeakStartedAt = performance.now();
+    diagnostics?.({ stage: 'true peak measurement', phase: 'start', sampleCount: signal.length });
     const truePeakDb = measureTruePeakDb(signal, sampleRate);
+    diagnostics?.({
+      stage: 'true peak measurement',
+      phase: 'complete',
+      sampleCount: signal.length,
+      durationMs: Math.round(performance.now() - truePeakStartedAt),
+    });
     if (truePeakDb > TRUE_PEAK_LIMIT_DBTP) {
       issues.push({
         code: 'TRUE_PEAK_EXCEEDED',
@@ -205,11 +289,24 @@ export function runFileQc(
 
     return { ok: true, value: { ok: issues.length === 0, issues } };
   } catch (error: unknown) {
+    diagnostics?.({
+      stage: 'QC processing',
+      phase: 'failure',
+      message: error instanceof Error ? error.message : String(error),
+    });
     return {
       ok: false,
       error: { code: 'QC_FAILED', message: error instanceof Error ? error.message : String(error) },
     };
   } finally {
+    const shutdownStartedAt = performance.now();
     engine?.shutdown();
+    if (engine) {
+      diagnostics?.({
+        stage: 'Essentia engine shutdown',
+        phase: 'complete',
+        durationMs: Math.round(performance.now() - shutdownStartedAt),
+      });
+    }
   }
 }

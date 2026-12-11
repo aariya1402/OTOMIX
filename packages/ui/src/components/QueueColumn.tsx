@@ -9,6 +9,7 @@ import type { ExportFormatId } from '@otomix/core';
 import type { LibraryTrack } from '../state/library';
 import { isPartial } from '../state/library';
 import type { AudioTrackSource, ExportStage } from '../audio/AudioPlayerContext';
+import { hasAudioSource } from '../audio/audio-source';
 
 const EXPORT_STAGE_LABELS: Record<ExportStage, string> = {
   loading: 'Loading tracks...',
@@ -211,7 +212,7 @@ export function QueueColumn({
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const canPlayMix = queueIds.length > 0 && queueIds.every((trackId) => {
     const track = libraryTracks[trackId];
-    return Boolean(track?.url || track?.localUrl);
+    return Boolean(track && hasAudioSource(track));
   });
 
   const playbackControls = (

@@ -153,6 +153,28 @@ describe('renderMixOffline', () => {
       renderMixOffline({ sources: [wavFile(tone(1, 440))], createContext, signal: controller.signal })
     ).rejects.toMatchObject({ name: 'AbortError' });
   });
+
+  it('rejects a rendered AudioBuffer with no duration or samples', async () => {
+    const emptyContextFactory = (channels: number, frames: number, sampleRate: number) => {
+      const context = createContext(channels, frames, sampleRate);
+      if (frames > 1) {
+        context.startRendering = async () => ({
+          length: 0,
+          duration: 0,
+          numberOfChannels: 2,
+          getChannelData: () => new Float32Array(0),
+        } as unknown as AudioBuffer);
+      }
+      return context;
+    };
+
+    await expect(renderMixOffline({
+      sources: [wavFile(tone(1, 440))],
+      createContext: emptyContextFactory,
+    })).rejects.toThrow(
+      'Export failed: The generated mix is empty. Check if the queued tracks have valid audio.'
+    );
+  });
 });
 
 describe('exportMixToBytes', () => {

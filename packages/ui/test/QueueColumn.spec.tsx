@@ -370,6 +370,25 @@ describe('QueueColumn (P08-T02-S01-M02)', () => {
       expect(onPlayMix).toHaveBeenCalledOnce();
     });
 
+    it('disables mix actions when a queued track has no audio source', () => {
+      const tracksWithoutAudio = {
+        'track-a': createTrack({ trackId: 'track-a' }),
+        'track-b': createTrack({ trackId: 'track-b' }),
+      };
+      render(
+        <QueueColumn
+          {...base}
+          libraryTracks={tracksWithoutAudio}
+          queueIds={['track-a', 'track-b']}
+          onPlayMix={vi.fn(async () => {})}
+          onExportMix={vi.fn(async () => {})}
+        />
+      );
+
+      expect(screen.getByRole('button', { name: 'Play Mix' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Export Mix' })).toBeDisabled();
+    });
+
     it('(f) shows a degraded marker only while a preview is running without the AudioWorklet', () => {
       const { rerender } = render(<QueueColumn {...base} queueIds={['track-a']} isPreviewing previewDegraded />);
       expect(screen.getByTestId('preview-degraded')).toHaveTextContent(/chop windows skipped/);

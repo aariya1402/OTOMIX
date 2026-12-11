@@ -2,7 +2,6 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import {
   DEFAULT_EXPORT_FORMAT,
   ExportFormatUnavailableError,
-  exportFileName,
   getExportFormat,
 } from '@otomix/core';
 import type { AudioParamAutomation, ExportFormatId, TransitionPlan } from '@otomix/core';
@@ -14,6 +13,8 @@ import { exportMixToBytes } from './offline-export';
 import type { ExportStage, MixTransition } from './offline-export';
 import { openSaveTarget } from './save-target';
 import type { PlaybackSchedule, PlayMixOptions, PreviewHandle } from './playback-schedule';
+import { fileTimestamp } from '../utils/file-timestamp';
+import { logger } from '../utils/logger';
 
 export type { ExportStage, MixTransition } from './offline-export';
 export type { PlaybackGainRamp, PlaybackSchedule, PlayMixOptions, PreviewHandle } from './playback-schedule';
@@ -89,14 +90,23 @@ function messageOf(error: unknown): string {
 }
 
 async function loadTrackBytes(track: AudioTrackSource, signal: AbortSignal): Promise<ArrayBuffer> {
+  logger.info('[EXPORT] Loading track audio', {
+    trackId: track.trackId,
+    hasLocalUrl: Boolean(track.localUrl),
+    hasServerUrl: Boolean(track.url),
+  });
   if (track.localUrl?.startsWith('blob:')) {
     const response = await fetch(track.localUrl, { signal });
     if (!response.ok) throw new Error(`${track.title} could not be read from local storage`);
-    return response.arrayBuffer();
+    const bytes = await response.arrayBuffer();
+    logger.info('[EXPORT] Loaded local track audio', { trackId: track.trackId, byteLength: bytes.byteLength });
+    return bytes;
   }
   if (!track.url) throw new Error(`${track.title} has no local audio file`);
   const blob = await fetchAudioBlob(track.url, signal);
-  return blob.arrayBuffer();
+  const bytes = await blob.arrayBuffer();
+  logger.info('[EXPORT] Loaded server track audio', { trackId: track.trackId, byteLength: bytes.byteLength });
+  return bytes;
 }
 
 function waitForMetadata(audio: HTMLAudioElement, signal: AbortSignal): Promise<void> {
@@ -238,6 +248,11 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     engine: AudioEngine,
     initialGain: number
   ): Promise<PreparedAudio> => {
+    logger.info('[PLAYBACK] Preparing track source', {
+      trackId: track.trackId,
+      hasLocalUrl: Boolean(track.localUrl),
+      hasServerUrl: Boolean(track.url),
+    });
     let sourceUrl = track.localUrl;
     if (!sourceUrl?.startsWith('blob:')) {
       if (!track.url) throw new Error(`${track.title} has no local audio file`);
@@ -256,6 +271,11 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     session.audios.add(audio);
     audio.load();
     await waitForMetadata(audio, session.controller.signal);
+    logger.info('[PLAYBACK] Track metadata ready', {
+      trackId: track.trackId,
+      durationSeconds: audio.duration,
+      readyState: audio.readyState,
+    });
 
     const source = engine.context.createMediaElementSource(audio);
     const gain = engine.context.createGain();
@@ -268,6 +288,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
   }, []);
 
   const playPrepared = useCallback(async (prepared: PreparedAudio): Promise<void> => {
+    logger.info('[PLAYBACK] Starting audio element', { trackId: prepared.track.trackId });
     await prepared.audio.play();
     setCurrentTrackId(prepared.track.trackId);
   }, []);
@@ -306,6 +327,15 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     schedule?: PlaybackSchedule
   ): Promise<void> => {
     setError(null);
+    logger.info('[PLAYBACK] Mix requested', {
+      trackCount: tracks.length,
+      tracks: tracks.map((track) => ({
+        trackId: track.trackId,
+        hasLocalUrl: Boolean(track.localUrl),
+        hasServerUrl: Boolean(track.url),
+      })),
+      scheduled: Boolean(schedule),
+    });
     if (tracks.length === 0) {
       setError('Add audio tracks to the Queue before playing a mix');
       return;
@@ -325,6 +355,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     try {
       const engine = await getEngine();
       await engine.context.resume();
+      logger.info('[PLAYBACK] Audio engine ready', { state: engine.context.state });
 
       if (schedule) {
         await playScheduled(tracks, schedule, session, engine);
@@ -359,7 +390,13 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
 
       await currentEnded;
     } catch (playbackError) {
-      if (!session.controller.signal.aborted) setError(messageOf(playbackError));
+      if (!session.controller.signal.aborted) {
+        logger.error('[PLAYBACK] Mix failed', {
+          trackIds: tracks.map((track) => track.trackId),
+          error: messageOf(playbackError),
+        });
+        setError(messageOf(playbackError));
+      }
     } finally {
       disposeSession(session);
       if (sessionRef.current === session) {
@@ -400,6 +437,17 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
       }
       const formatId = request.format ?? DEFAULT_EXPORT_FORMAT;
       const format = getExportFormat(formatId);
+      const fileName = `otomix-mix-${fileTimestamp()}${format.extension}`;
+      logger.info('[EXPORT] Mix requested', {
+        format: formatId,
+        fileName,
+        trackCount: tracks.length,
+        tracks: tracks.map((track) => ({
+          trackId: track.trackId,
+          hasLocalUrl: Boolean(track.localUrl),
+          hasServerUrl: Boolean(track.url),
+        })),
+      });
       if (!format.available) {
         setError(new ExportFormatUnavailableError(format).message);
         return;
@@ -414,12 +462,16 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
       setIsExporting(true);
       try {
         // First await on purpose: the save dialog needs the click's user activation, a render outlives it.
-        const target = await openSaveTarget(format, exportFileName(formatId));
+        const target = await openSaveTarget(format, fileName);
         if (!target) return;
 
         setExportStage('loading');
         const sources: ArrayBuffer[] = [];
-        for (const track of tracks) sources.push(await loadTrackBytes(track, controller.signal));
+        for (const track of tracks) {
+          const bytes = await loadTrackBytes(track, controller.signal);
+          if (bytes.byteLength === 0) throw new Error(`${track.title} audio source is empty`);
+          sources.push(bytes);
+        }
 
         const exported = await exportMixToBytes({
           sources,
@@ -429,6 +481,13 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
           onStage: setExportStage,
         });
         if (controller.signal.aborted) return;
+        logger.info('[EXPORT] Mix rendered and encoded', {
+          byteLength: exported.bytes.byteLength,
+          sampleRate: exported.sampleRate,
+          durationSeconds: exported.duration,
+          format: formatId,
+        });
+        if (exported.bytes.byteLength === 0) throw new Error('Export produced an empty audio file');
 
         setExportStage('saving');
         await target.write(exported.bytes);
@@ -436,7 +495,10 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
           setError('Exported without chop windows: AudioWorklet DSP is unavailable in this browser');
         }
       } catch (exportError) {
-        if (!controller.signal.aborted) setError(messageOf(exportError));
+        if (!controller.signal.aborted) {
+          logger.error('[EXPORT] Mix failed', { error: messageOf(exportError), format: formatId });
+          setError(messageOf(exportError));
+        }
       } finally {
         if (exportRef.current === controller) exportRef.current = null;
         setIsExporting(false);

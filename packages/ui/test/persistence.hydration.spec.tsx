@@ -88,7 +88,7 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
     vi.unstubAllGlobals();
   });
 
-  it('(a)(b) writes a metadata-only record, then hydrates it after a simulated reload', async () => {
+  it('(a)(b) persists analyzed metadata but starts a new session without hydrating local tracks', async () => {
     const factory = createFakeIndexedDb();
     const store = await openIndexedDbLibraryStore(factory);
     let permission: PermissionState = 'granted';
@@ -130,21 +130,20 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
     const originalBpm = bpmCell.textContent;
     const originalKey = screen.getByTestId(/^key-local-/).textContent;
 
-    // (b) reload: a brand-new app instance over the same IndexedDB.
+    // (b) A new app instance ignores old local records; IndexedDB retains them for storage/sync.
     first.unmount();
     renderApp(await openIndexedDbLibraryStore(factory));
-    expect(await screen.findByTestId(`bpm-${stored?.trackId}`)).toHaveTextContent(originalBpm ?? 'missing');
-    expect(screen.getByTestId(`key-${stored?.trackId}`)).toHaveTextContent(originalKey ?? 'missing');
-    expect(screen.queryByTestId(`needs-file-badge-${stored?.trackId}`)).not.toBeInTheDocument();
-    expect(screen.queryByTestId(`stale-badge-${stored?.trackId}`)).not.toBeInTheDocument();
-    expect(screen.getByTestId(`mixability-partial-${stored?.trackId}`)).toBeInTheDocument();
-    expect(screen.getByTestId(`energy-partial-${stored?.trackId}`)).toBeInTheDocument();
+    await screen.findByTestId('audio-upload-dropzone');
+    expect(screen.queryByTestId(`track-row-${stored?.trackId}`)).not.toBeInTheDocument();
+    expect(factory.dump(LIBRARY_DB_NAME, 'tracks')).toHaveLength(1);
+    expect(originalBpm).toBeTruthy();
+    expect(originalKey).toBeTruthy();
     expect(mockedFetchTracks).toHaveBeenCalledTimes(2);
-    // Hydration never re-runs analysis.
+    // A new session never re-runs analysis or hydrates old local records.
     expect(vi.mocked(runAnalysisWorkerLocal)).toHaveBeenCalledTimes(1);
   });
 
-  it('(c) keeps a migrated v1 track selectable and does not invent grid values', async () => {
+  it('(c) migrates legacy records in storage without loading them into the new session', async () => {
     const factory = createFakeIndexedDb();
     const oldRequest = factory.open(LIBRARY_DB_NAME, 1);
     const oldDatabase = await new Promise<typeof oldRequest.result>((resolve) => {
@@ -177,48 +176,66 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
 
     renderApp(await openIndexedDbLibraryStore(factory));
 
-    const row = await screen.findByTestId('track-row-local-v1');
-    expect(row).toHaveAttribute('draggable', 'true');
+    await screen.findByTestId('audio-upload-dropzone');
+    expect(screen.queryByTestId('track-row-local-v1')).not.toBeInTheDocument();
     const migrated = factory.dump(LIBRARY_DB_NAME, 'tracks')[0];
     expect(migrated).toMatchObject({ partialFactors: ['mixability', 'energy', 'T0', 'hasKick'] });
     expect(migrated).not.toHaveProperty('T0Beats');
     expect(migrated).not.toHaveProperty('hasKick');
   });
 
-  it('(e) marks tracks stale when the analysis config fingerprint changed, without deleting them', async () => {
+  it('does not hydrate persisted Fast or Deep tracks in a new session', async () => {
+    const factory = createFakeIndexedDb();
+    const store = await openIndexedDbLibraryStore(factory);
+    await store.putTrack(seedRecord({ trackId: 'local-fast', analysisStage: 'fast' }));
+    await store.putTrack(seedRecord({
+      trackId: 'local-deep',
+      analysisStage: 'deep',
+      deepAnalysis: {
+        bpm: 126,
+        camelotKey: '8A',
+        energy: 0.6,
+        T0Beats: 2,
+        hasKick: true,
+        beatTicks: [2, 4],
+        kickPositions: [2],
+        segments: [],
+      },
+    }));
+
+    renderApp(store);
+
+    await screen.findByTestId('audio-upload-dropzone');
+    expect(screen.queryByTestId('track-row-local-fast')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('track-row-local-deep')).not.toBeInTheDocument();
+    expect(factory.dump(LIBRARY_DB_NAME, 'tracks')).toHaveLength(2);
+  });
+
+  it('(e) does not show a stale persisted track in a new session', async () => {
     const factory = createFakeIndexedDb();
     const store = await openIndexedDbLibraryStore(factory);
     await store.putTrack(seedRecord({ analysisConfigVersion: 'cfg-00000000' }));
     renderApp(store);
 
-    expect(await screen.findByTestId('stale-badge-local-seeded')).toHaveTextContent('re-analysis recommended');
-    expect(screen.getByTestId('title-local-seeded')).toHaveTextContent('Seeded Track');
+    await screen.findByTestId('audio-upload-dropzone');
+    expect(screen.queryByTestId('stale-badge-local-seeded')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('title-local-seeded')).not.toBeInTheDocument();
     expect(factory.dump(LIBRARY_DB_NAME, 'tracks')).toHaveLength(1);
     expect(vi.mocked(runAnalysisWorkerLocal)).not.toHaveBeenCalled();
   });
 
-  it('(f) keeps a track whose handle was denied, marks needs-file and prompts a re-pick on click', async () => {
+  it('(f) does not load persisted file handles into a new session', async () => {
     const factory = createFakeIndexedDb();
     const store = await openIndexedDbLibraryStore(factory);
     const file = new File(['x'.repeat(1234)], 'seeded.flac');
     await store.putTrack(seedRecord({ handle: fileHandle(file, () => 'denied') }));
     renderApp(store);
 
-    expect(await screen.findByTestId('needs-file-badge-local-seeded')).toHaveTextContent('needs file');
+    await screen.findByTestId('audio-upload-dropzone');
+    expect(screen.queryByTestId('track-row-local-seeded')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('needs-file-badge-local-seeded')).not.toBeInTheDocument();
     expect(screen.queryByTestId('repick-prompt')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId('track-row-local-seeded'));
-    expect(await screen.findByTestId('repick-prompt')).toBeInTheDocument();
     expect(factory.dump(LIBRARY_DB_NAME, 'tracks')).toHaveLength(1);
-
-    // A different file is rejected; the original-size file restores the track.
-    fireEvent.change(screen.getByTestId('repick-input'), { target: { files: [new File(['short'], 'other.flac')] } });
-    expect(await screen.findByTestId('repick-error')).toBeInTheDocument();
-    expect(screen.getByTestId('needs-file-badge-local-seeded')).toBeInTheDocument();
-
-    fireEvent.change(screen.getByTestId('repick-input'), { target: { files: [file] } });
-    await waitFor(() => expect(screen.queryByTestId('needs-file-badge-local-seeded')).not.toBeInTheDocument());
-    expect(screen.queryByTestId('repick-prompt')).not.toBeInTheDocument();
   });
 
   it('clears local tracks and pending sync work from the UI and IndexedDB', async () => {
@@ -227,7 +244,8 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
     await store.putTrack(seedRecord());
     renderApp(store);
 
-    expect(await screen.findByTestId('track-row-local-seeded')).toBeInTheDocument();
+    await screen.findByTestId('audio-upload-dropzone');
+    expect(screen.queryByTestId('track-row-local-seeded')).not.toBeInTheDocument();
     await store.putQueueItem({
       trackId: 'local-seeded',
       payload: {
@@ -274,9 +292,8 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
     await store.putTrack(seedRecord({ handle }));
     renderApp(store);
 
-    await screen.findByTestId('needs-file-badge-local-seeded');
-    fireEvent.click(screen.getByTestId('track-row-local-seeded'));
-    await waitFor(() => expect(screen.queryByTestId('needs-file-badge-local-seeded')).not.toBeInTheDocument());
+    await screen.findByTestId('audio-upload-dropzone');
+    expect(screen.queryByTestId('track-row-local-seeded')).not.toBeInTheDocument();
     expect(screen.queryByTestId('repick-prompt')).not.toBeInTheDocument();
   });
 });

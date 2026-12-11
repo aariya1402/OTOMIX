@@ -3,6 +3,7 @@ import type { DecodeFormat, DecodeResult } from './decode.js';
 import { analyzeFullPcm } from './analyze.js';
 import type { AnalysisResult, DeepAnalysisResult, EssentiaEngine } from './analyze.js';
 import type { FileQcResult } from './qc/file-qc.js';
+import type { QcDiagnosticEvent } from './qc/file-qc.js';
 
 export { decodeAll };
 export type { DecodeFormat, DecodeResult, DecodeValue } from './decode.js';
@@ -63,7 +64,23 @@ type WorkerRequest = DecodeWorkerRequest | AnalyzeWorkerRequest | QcWorkerReques
 interface DecodeWorkerScope {
   readonly document?: Document;
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
-  postMessage(message: DecodeResult | AnalysisResult | FileQcResult, transfer?: Transferable[]): void;
+  postMessage(message: DecodeResult | AnalysisResult | FileQcResult | WorkerLogMessage, transfer?: Transferable[]): void;
+}
+
+interface WorkerLogMessage {
+  readonly type: 'log';
+  readonly level: 'info';
+  readonly message: string;
+  readonly data: QcDiagnosticEvent | { readonly pcmLength: number; readonly sampleRate: number; readonly durationMs: number };
+}
+
+function reportQcDiagnostic(event: QcDiagnosticEvent): void {
+  workerScope.postMessage({
+    type: 'log',
+    level: 'info',
+    message: `[QC PERF] ${event.stage} ${event.phase}`,
+    data: event,
+  });
 }
 
 function isDeepAnalyzeRequest(request: WorkerRequest): request is AnalyzeWorkerRequest {
@@ -88,9 +105,48 @@ async function handleQc(request: QcWorkerRequest): Promise<FileQcResult> {
   }
   try {
     // Same lazy Essentia chunk as analysis; decode-only sessions never download it.
+    const importStartedAt = performance.now();
+    workerScope.postMessage({
+      type: 'log',
+      level: 'info',
+      message: '[QC PERF] Essentia module import start',
+      data: { pcmLength: request.pcm.length, sampleRate: request.sampleRate, durationMs: 0 },
+    });
     const { runFileQcWithEssentia } = await import('./essentia-browser.js');
-    return runFileQcWithEssentia(request.pcm, request.sampleRate);
+    workerScope.postMessage({
+      type: 'log',
+      level: 'info',
+      message: '[QC PERF] Essentia module import complete',
+      data: {
+        pcmLength: request.pcm.length,
+        sampleRate: request.sampleRate,
+        durationMs: Math.round(performance.now() - importStartedAt),
+      },
+    });
+    const qcStartedAt = performance.now();
+    const result = runFileQcWithEssentia(request.pcm, request.sampleRate, reportQcDiagnostic);
+    workerScope.postMessage({
+      type: 'log',
+      level: 'info',
+      message: '[QC PERF] Worker QC complete',
+      data: {
+        pcmLength: request.pcm.length,
+        sampleRate: request.sampleRate,
+        durationMs: Math.round(performance.now() - qcStartedAt),
+      },
+    });
+    return result;
   } catch (error: unknown) {
+    workerScope.postMessage({
+      type: 'log',
+      level: 'info',
+      message: '[QC PERF] Worker QC failed',
+      data: {
+        stage: 'worker',
+        phase: 'failure',
+        message: error instanceof Error ? error.message : String(error),
+      },
+    });
     return {
       ok: false,
       error: { code: 'QC_FAILED', message: error instanceof Error ? error.message : String(error) },

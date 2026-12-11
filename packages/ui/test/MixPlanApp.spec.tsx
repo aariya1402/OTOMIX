@@ -36,7 +36,7 @@ function catalogFeature(track: LibraryTrack): CatalogFeature {
     tenant_id: 'tenant-test',
     track_id: track.trackId,
     title: track.title,
-    url: null,
+    url: track.url ?? null,
     schema_version: '1.0',
     bpm: track.bpm,
     camelot_key: track.camelotKey,
@@ -164,10 +164,33 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     expect(screen.getByTestId('queue-row-track-c')).toBeInTheDocument();
   });
 
+  it('rejects adding a track without an audio source and reports the reason', async () => {
+    const emptyQueue = emptyQueueState();
+    render(<MixPlanApp
+      libraryState={libraryState}
+      queueState={emptyQueue}
+      onAddToQueue={mockOnAddToQueue}
+      onRemoveFromQueue={mockOnRemoveFromQueue}
+      onReorderQueue={mockOnReorderQueue}
+      onSetStarterTrack={mockOnSetStarterTrack}
+      onTrackSelect={mockOnTrackSelect}
+    />);
+
+    const row = await screen.findByTestId('track-row-track-a');
+    const dataTransfer = new DataTransfer();
+    fireEvent.dragStart(row, { dataTransfer });
+    fireEvent.drop(screen.getByTestId('queue-empty-state'), { dataTransfer });
+
+    expect(mockOnAddToQueue).not.toHaveBeenCalled();
+    expect(await screen.findByTestId('queue-error')).toHaveTextContent(
+      'This track has no audio file and cannot be mixed'
+    );
+  });
+
   it('adds the closest available BPM and Camelot match with Generate MixPlan', async () => {
     libraryState = addTracks(libraryState, [
-      createTrack({ trackId: 'tempo-match', bpm: 130, camelotKey: '1A', mixability: 0.9 }),
-      createTrack({ trackId: 'key-match', bpm: 125, camelotKey: '7B', mixability: 0.7 }),
+      createTrack({ trackId: 'tempo-match', bpm: 130, camelotKey: '1A', mixability: 0.9, url: '/audio/tempo.mp3' }),
+      createTrack({ trackId: 'key-match', bpm: 125, camelotKey: '7B', mixability: 0.7, url: '/audio/key.mp3' }),
     ]);
     mockCatalogTracks(selectAllTracks(libraryState));
 

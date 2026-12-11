@@ -84,7 +84,11 @@ export async function renderMixOffline(options: RenderMixOptions): Promise<Rende
   for (const [index, source] of options.sources.entries()) {
     throwIfAborted(signal);
     try {
-      buffers.push(await decoder.decodeAudioData(source));
+      const decoded = await decoder.decodeAudioData(source);
+      if (!Number.isFinite(decoded.duration) || decoded.duration <= 0 || decoded.length <= 0) {
+        throw new Error('decoded audio has no samples');
+      }
+      buffers.push(decoded);
     } catch (error) {
       const reason = error instanceof Error && error.message ? `: ${error.message}` : '';
       throw new Error(`Track ${index + 1} could not be decoded${reason}`);
@@ -126,7 +130,13 @@ export async function renderMixOffline(options: RenderMixOptions): Promise<Rende
 
     const rendered = await context.startRendering();
     throwIfAborted(signal);
+    if (rendered.length === 0 || rendered.duration === 0) {
+      throw new Error('Export failed: The generated mix is empty. Check if the queued tracks have valid audio.');
+    }
     const channels = Array.from({ length: rendered.numberOfChannels }, (_, channel) => rendered.getChannelData(channel));
+    if (channels.length === 0 || channels.some((channel) => channel.length === 0)) {
+      throw new Error('Offline render produced an empty audio buffer');
+    }
     return { channels, sampleRate, duration: layout.totalDuration, dspDegraded: chain.driver.isDegraded() };
   } finally {
     chain.dispose();
@@ -143,5 +153,6 @@ export async function exportMixToBytes(options: ExportMixOptions): Promise<Expor
     options.format === 'mp3'
       ? await encodeMp3(rendered.channels, rendered.sampleRate)
       : encodeExport(options.format, rendered.channels, rendered.sampleRate);
+  if (bytes.byteLength === 0) throw new Error('Audio encoder produced an empty file');
   return { bytes, sampleRate: rendered.sampleRate, duration: rendered.duration, dspDegraded: rendered.dspDegraded };
 }

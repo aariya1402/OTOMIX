@@ -23,7 +23,6 @@ const persistenceMocks = vi.hoisted(() => ({
 vi.mock('../src/storage/usePersistentLibrary', () => ({
   usePersistentLibrary: () => ({
     hydrating: false,
-    hydratedTracks: [],
     needsFileIds: new Set(),
     serverTrackIds: new Set(),
     persistAnalyzed: persistenceMocks.persistAnalyzed,
