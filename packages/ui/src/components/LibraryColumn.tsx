@@ -18,6 +18,7 @@ export interface LibraryColumnProps {
   readonly onPlayTrack?: (track: AudioTrackSource) => Promise<void>;
   readonly onStopAudio?: () => void;
   readonly currentTrackId?: string | null;
+  readonly qcProgress?: { readonly completed: number; readonly total: number };
   /** `handles` (File System Access) is only passed when the browser produced at least one. */
   readonly onUploadFiles?: (
     files: readonly File[],
@@ -34,6 +35,43 @@ function SkeletonRow(): React.ReactElement {
       <div className="skeleton-cell skeleton-energy" />
       <div className="skeleton-cell skeleton-mixability" />
     </div>
+  );
+}
+
+function QcStatusIndicator({ track }: { readonly track: LibraryTrack }): React.ReactElement | null {
+  const status = track.qcStatus ?? 'not-checked';
+  const issueCodes = track.qcIssueCodes?.join(', ');
+  const statusDetails = status === 'pending'
+    ? 'Pending'
+    : status === 'not-checked'
+      ? 'Not checked'
+      : issueCodes || 'No issues found';
+  const icon = status === 'pending'
+    ? '⏳'
+    : status === 'clean'
+      ? '✅'
+      : status === 'warning'
+        ? '⚠️'
+        : '❌';
+  const label = status === 'pending'
+    ? 'QC pending'
+    : status === 'clean'
+      ? 'QC passed'
+      : status === 'warning'
+        ? 'QC warning'
+        : status === 'rejected'
+          ? 'QC rejected'
+          : 'QC not checked';
+  return (
+    <span
+      className={`qc-status-indicator ${status}`}
+      data-testid={`qc-status-${track.trackId}`}
+      role="img"
+      aria-label={label}
+      title={`QC: ${statusDetails}`}
+    >
+      {icon}
+    </span>
   );
 }
 
@@ -79,6 +117,7 @@ function TrackRow({
     >
       <div className="cell title" data-testid={`title-${track.trackId}`} title={track.title}>
         {track.title}
+        <QcStatusIndicator track={track} />
         {isPartial(track, 'fileQc') && (
           <span
             className="partial-badge"
@@ -203,6 +242,7 @@ export function LibraryColumn({
   onPlayTrack,
   onStopAudio,
   currentTrackId,
+  qcProgress = { completed: 0, total: 0 },
   onUploadFiles,
 }: LibraryColumnProps): React.ReactElement {
   const [sortBy, setSortBy] = useState<'default' | 'bpm' | 'key'>('default');
@@ -221,6 +261,19 @@ export function LibraryColumn({
     }
     return 0;
   });
+  const qcProgressBar = qcProgress.completed < qcProgress.total ? (
+    <div className="qc-progress" data-testid="qc-progress">
+      <label htmlFor="qc-progress-bar">
+        QC Progress: {qcProgress.completed} / {qcProgress.total} completed
+      </label>
+      <progress
+        id="qc-progress-bar"
+        aria-label="QC progress"
+        max={qcProgress.total}
+        value={qcProgress.completed}
+      />
+    </div>
+  ) : null;
 
   const handleDragStart = (event: React.DragEvent, trackId: string) => {
     event.dataTransfer.setData('text/plain', trackId);
@@ -334,6 +387,7 @@ export function LibraryColumn({
           <span className="track-count" data-testid="library-count">Loading...</span>
         </div>
         {uploadDropzone}
+        {qcProgressBar}
         <div className="library-rows" data-testid="library-rows">
           {Array.from({ length: 5 }, (_, i) => (
             <SkeletonRow key={`skeleton-${i}`} />
@@ -369,6 +423,7 @@ export function LibraryColumn({
         </select>
       </label>
       {uploadDropzone}
+      {qcProgressBar}
       <div className="library-rows" data-testid="library-rows">
         {tracks.length === 0 ? (
           <div className="empty-state" data-testid="library-empty">

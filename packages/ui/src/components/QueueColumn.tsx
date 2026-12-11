@@ -10,6 +10,8 @@ import type { LibraryTrack } from '../state/library';
 import { isPartial } from '../state/library';
 import type { AudioTrackSource, ExportStage } from '../audio/AudioPlayerContext';
 import { hasAudioSource } from '../audio/audio-source';
+import { DEFAULT_MIXPLAN_FILTERS } from '../state/mixplan-selection';
+import type { MixPlanFilterState } from '../state/mixplan-selection';
 
 const EXPORT_STAGE_LABELS: Record<ExportStage, string> = {
   loading: 'Loading tracks...',
@@ -25,6 +27,8 @@ export interface QueueColumnProps {
   readonly onRemoveFromQueue: (trackId: string) => void;
   readonly onReorderQueue: (fromIndex: number, toIndex: number) => void;
   readonly onSetStarterTrack: (trackId: string) => void;
+  readonly mixPlanFilters?: MixPlanFilterState;
+  readonly onMixPlanFiltersChange?: (filters: MixPlanFilterState) => void;
   readonly onGenerateMixPlan?: () => void;
   readonly onPlayTrack?: (track: AudioTrackSource) => Promise<void>;
   readonly onStopAudio?: () => void;
@@ -34,6 +38,7 @@ export interface QueueColumnProps {
   /** When provided, a format selector is shown next to Export Mix. */
   readonly onExportFormatChange?: (format: ExportFormatId) => void;
   readonly exportStage?: ExportStage | null;
+  readonly exportProgress?: number;
   readonly currentTrackId?: string | null;
   readonly isPlayingMix?: boolean;
   readonly isExporting?: boolean;
@@ -195,6 +200,8 @@ export function QueueColumn({
   onRemoveFromQueue,
   onReorderQueue,
   onSetStarterTrack,
+  mixPlanFilters = DEFAULT_MIXPLAN_FILTERS,
+  onMixPlanFiltersChange,
   onGenerateMixPlan,
   onPlayTrack,
   onStopAudio,
@@ -203,6 +210,7 @@ export function QueueColumn({
   exportFormat = 'wav',
   onExportFormatChange,
   exportStage = null,
+  exportProgress = 0,
   currentTrackId,
   isPlayingMix = false,
   isExporting = false,
@@ -214,6 +222,109 @@ export function QueueColumn({
     const track = libraryTracks[trackId];
     return Boolean(track && hasAudioSource(track));
   });
+  const updateFilters = (updates: Partial<MixPlanFilterState>) => {
+    onMixPlanFiltersChange?.({ ...mixPlanFilters, ...updates });
+  };
+  const generateControls = (
+    <>
+      <div className="mixplan-filters" data-testid="mixplan-filters">
+        <div className="mixplan-filter track-count-filter">
+          <label htmlFor="mixplan-track-count">Tracks to append</label>
+          <div className="stepper">
+            <button
+              type="button"
+              aria-label="Decrease track count"
+              disabled={mixPlanFilters.trackCount <= 1}
+              onClick={() => updateFilters({ trackCount: Math.max(1, mixPlanFilters.trackCount - 1) })}
+            >
+              −
+            </button>
+            <input
+              id="mixplan-track-count"
+              type="number"
+              aria-label="Track count"
+              min={1}
+              max={20}
+              value={mixPlanFilters.trackCount}
+              onChange={(event) => {
+                const value = Number(event.currentTarget.value);
+                if (Number.isFinite(value)) updateFilters({ trackCount: Math.max(1, Math.min(20, Math.trunc(value))) });
+              }}
+            />
+            <button
+              type="button"
+              aria-label="Increase track count"
+              disabled={mixPlanFilters.trackCount >= 20}
+              onClick={() => updateFilters({ trackCount: Math.min(20, mixPlanFilters.trackCount + 1) })}
+            >
+              +
+            </button>
+          </div>
+        </div>
+        <div className="mixplan-filter bpm-range-filter">
+          <span className="filter-label">BPM range</span>
+          <div className="range-values">
+            <output htmlFor="mixplan-min-bpm">{mixPlanFilters.minBpm}</output>
+            <span>–</span>
+            <output htmlFor="mixplan-max-bpm">{mixPlanFilters.maxBpm}</output>
+            <span>BPM</span>
+          </div>
+          <div className="dual-range">
+            <label className="visually-hidden" htmlFor="mixplan-min-bpm">Minimum BPM</label>
+            <input
+              id="mixplan-min-bpm"
+              type="range"
+              min={60}
+              max={200}
+              step={1}
+              value={mixPlanFilters.minBpm}
+              aria-label="Minimum BPM"
+              onChange={(event) => updateFilters({
+                minBpm: Math.min(Number(event.currentTarget.value), mixPlanFilters.maxBpm - 1),
+              })}
+            />
+            <label className="visually-hidden" htmlFor="mixplan-max-bpm">Maximum BPM</label>
+            <input
+              id="mixplan-max-bpm"
+              type="range"
+              min={60}
+              max={200}
+              step={1}
+              value={mixPlanFilters.maxBpm}
+              aria-label="Maximum BPM"
+              onChange={(event) => updateFilters({
+                maxBpm: Math.max(Number(event.currentTarget.value), mixPlanFilters.minBpm + 1),
+              })}
+            />
+          </div>
+        </div>
+        <div className="mixplan-filter tolerance-filter">
+          <label htmlFor="mixplan-tolerance">BPM difference tolerance</label>
+          <div className="range-values">
+            <input
+              id="mixplan-tolerance"
+              type="range"
+              min={2}
+              max={15}
+              step={1}
+              value={mixPlanFilters.tolerancePercent}
+              aria-label="BPM difference tolerance"
+              onChange={(event) => updateFilters({ tolerancePercent: Number(event.currentTarget.value) })}
+            />
+            <output htmlFor="mixplan-tolerance">{mixPlanFilters.tolerancePercent}%</output>
+          </div>
+        </div>
+      </div>
+      <button
+        className="generate-mixplan"
+        type="button"
+        onClick={onGenerateMixPlan}
+        disabled={!onGenerateMixPlan}
+      >
+        Generate MixPlan
+      </button>
+    </>
+  );
 
   const playbackControls = (
     <div className="queue-playback-controls">
@@ -264,6 +375,17 @@ export function QueueColumn({
         <span className="export-stage" role="status">
           {EXPORT_STAGE_LABELS[exportStage]}
         </span>
+      )}
+      {isExporting && (
+        <div className="export-progress" data-testid="export-progress">
+          <label htmlFor="export-progress-bar">Export Progress: {exportProgress}%</label>
+          <progress
+            id="export-progress-bar"
+            aria-label="Export progress"
+            max={100}
+            value={exportProgress}
+          />
+        </div>
       )}
       {isPreviewing && previewDegraded && (
         <span className="preview-degraded" role="status" data-testid="preview-degraded">
@@ -342,14 +464,7 @@ export function QueueColumn({
   if (queueIds.length === 0) {
     return (
       <div className="queue-column" data-testid="queue-column">
-        <button
-          className="generate-mixplan"
-          type="button"
-          onClick={onGenerateMixPlan}
-          disabled={!onGenerateMixPlan}
-        >
-          Generate MixPlan
-        </button>
+        {generateControls}
         {playbackControls}
         <div className="queue-header">
           <h2 data-testid="queue-title">Queue</h2>
@@ -367,14 +482,7 @@ export function QueueColumn({
 
   return (
     <div className="queue-column" data-testid="queue-column">
-      <button
-        className="generate-mixplan"
-        type="button"
-        onClick={onGenerateMixPlan}
-        disabled={!onGenerateMixPlan}
-      >
-        Generate MixPlan
-      </button>
+      {generateControls}
       {playbackControls}
       <div className="queue-header">
         <h2 data-testid="queue-title">Queue</h2>

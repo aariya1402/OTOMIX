@@ -737,8 +737,8 @@ function MixPlanAppContent({
             logger.info('[DECODE] Decode successful', { sampleRate: decoded.value.sampleRate, pcmLength: decoded.value.pcm.length, sha256: decoded.value.sha256 });
             return { ok: true, value: decoded.value };
           },
-          // QC runs before the track exists: a reject (DISCONTINUITY_DETECTED, TRUE_PEAK_EXCEEDED
-          // above +1 dBTP) surfaces as INVALID_ARGUMENT from ingestLocal and nothing is added.
+          // QC runs before the track exists. Reject-severity issues are limited to hard ingest
+          // failures; QC quality warnings keep the track and expose their issue codes below.
           qc: async (pcm, sampleRate) => {
             const report = await logger.measure(
               'runQcWorkerLocal',
@@ -776,6 +776,7 @@ function MixPlanAppContent({
         T0Beats: Number.NaN,
         hasKick: false,
         analysisStage: 'fast' as const,
+        qcStatus: qcIssueCodes.length > 0 ? 'warning' as const : 'clean' as const,
         ...(qcFlags
           ? { partialFactors: ['fileQc', 'T0', 'hasKick'] as const, qcIssueCodes: qcFlags.qcIssueCodes }
           : { partialFactors: ['T0', 'hasKick'] as const }),
@@ -788,6 +789,12 @@ function MixPlanAppContent({
       localUrls.current.add(localUrl);
       setLocalTracks((current) => [...current, localTrack]);
       logger.info('[UPLOAD] Local track added to UI', { trackId: localTrack.trackId, title: localTrack.title });
+      if (qcIssueCodes.length > 0) {
+        logger.info('[UPLOAD] Track added with QC warnings', {
+          trackId: localTrack.trackId,
+          issueCodes: qcIssueCodes,
+        });
+      }
     } catch (error: unknown) {
       if (localUrl) URL.revokeObjectURL(localUrl);
       const errorMsg = getLocalIngestErrorMessage(error);
@@ -877,40 +884,49 @@ function MixPlanAppContent({
     }
 
     logger.info('[DEEP_ANALYSIS] Starting bounded deep analysis', { trackId: localTrack.trackId });
-    const deep = await logger.measure(
-      'runDeepAnalysisWorkerLocal',
-      () => runDeepAnalysisWorkerLocal(analysisInput.pcm, analysisInput.sampleRate, decodeWorkerUrl),
-      { pcmLength: analysisInput.pcm.length, sampleRate: analysisInput.sampleRate }
-    );
-    if (deep.ok) {
-      const updatedTrack: LibraryTrack = {
-        ...analyzedTrack,
-        analysisStage: 'deep',
-        deepAnalysis: deep.value,
-      };
-      try {
-        const persisted = await persistTrackAnalysis(updatedTrack);
-        if (persisted) {
-          setLocalTracks((current) => current.map((track) => track.trackId === localTrack.trackId
-            ? updatedTrack
-            : track));
-          setStorageError(null);
-          logger.info('[DEEP_ANALYSIS] Deep analysis complete', { trackId: localTrack.trackId });
-        } else {
+    try {
+      const deep = await logger.measure(
+        'runDeepAnalysisWorkerLocal',
+        () => runDeepAnalysisWorkerLocal(analysisInput.pcm, analysisInput.sampleRate, decodeWorkerUrl),
+        { pcmLength: analysisInput.pcm.length, sampleRate: analysisInput.sampleRate }
+      );
+      if (deep.ok) {
+        const updatedTrack: LibraryTrack = {
+          ...analyzedTrack,
+          analysisStage: 'deep',
+          deepAnalysis: deep.value,
+        };
+        try {
+          const persisted = await persistTrackAnalysis(updatedTrack);
+          if (persisted) {
+            setLocalTracks((current) => current.map((track) => track.trackId === localTrack.trackId
+              ? updatedTrack
+              : track));
+            setStorageError(null);
+            logger.info('[DEEP_ANALYSIS] Deep analysis complete', { trackId: localTrack.trackId });
+          } else {
+            setStorageError('Failed to save deep analysis');
+            logger.error('[DEEP_ANALYSIS] Deep analysis persistence failed', { trackId: localTrack.trackId });
+          }
+        } catch (error: unknown) {
           setStorageError('Failed to save deep analysis');
-          logger.error('[DEEP_ANALYSIS] Deep analysis persistence failed', { trackId: localTrack.trackId });
+          logger.error('[DEEP_ANALYSIS] Deep analysis persistence threw', {
+            trackId: localTrack.trackId,
+            error: error instanceof Error ? error.message : String(error),
+          });
         }
-      } catch (error: unknown) {
-        setStorageError('Failed to save deep analysis');
-        logger.error('[DEEP_ANALYSIS] Deep analysis persistence threw', {
-          trackId: localTrack.trackId,
-          error: error instanceof Error ? error.message : String(error),
-        });
+      } else {
+        logger.error('[DEEP_ANALYSIS] Deep analysis failed', { trackId: localTrack.trackId, error: deep.error });
       }
-    } else {
-      logger.error('[DEEP_ANALYSIS] Deep analysis failed', { trackId: localTrack.trackId, error: deep.error });
+    } catch (error: unknown) {
+      logger.error('[DEEP_ANALYSIS] Deep analysis threw', {
+        trackId: localTrack.trackId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      analysisInput.pcm = new Float32Array(0);
+      console.log('[PIPELINE] Freed PCM memory for trackId:', localTrack.trackId);
     }
-    analysisInput.pcm = new Float32Array(0);
   }, [persistAnalyzed, persistTrackAnalysis, reportSkippedFile]);
   processSingleUploadRef.current = processSingleUpload;
 

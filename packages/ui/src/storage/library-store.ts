@@ -17,6 +17,7 @@ export const LIBRARY_DB_VERSION = 2;
 export type PersistedPartialFactor = 'mixability' | 'energy' | 'fileQc' | 'T0' | 'hasKick';
 
 export type AnalysisStage = 'fast' | 'deep';
+export type PersistedQcStatus = 'pending' | 'clean' | 'warning' | 'rejected' | 'not-checked';
 
 export interface PersistedTrack {
   readonly trackId: string;
@@ -32,6 +33,7 @@ export interface PersistedTrack {
   readonly hasKick: boolean;
   readonly partialFactors: readonly PersistedPartialFactor[];
   readonly qcIssueCodes: readonly string[];
+  readonly qcStatus?: PersistedQcStatus;
   readonly analysisConfigVersion: string;
   readonly fileName: string;
   readonly sizeBytes: number;

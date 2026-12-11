@@ -34,6 +34,7 @@ export function isPartial(track: LibraryTrack, factor: PartialFactor): boolean {
 }
 
 export type AnalysisStage = 'fast' | 'deep';
+export type QcStatus = 'pending' | 'clean' | 'warning' | 'rejected' | 'not-checked';
 
 export interface LibraryTrack {
   readonly trackId: string;
@@ -52,6 +53,8 @@ export interface LibraryTrack {
   readonly partialFactors?: readonly PartialFactor[];
   /** File QC issue codes behind a 'fileQc' marker, shown in the badge tooltip. */
   readonly qcIssueCodes?: readonly string[];
+  /** QC verdict for the track; missing means the QC status has not been checked. */
+  readonly qcStatus?: QcStatus;
   /** Analysis stage: 'fast' (60s window) or 'deep' (full track). */
   readonly analysisStage: 'fast' | 'deep';
   /** Deep analysis features (beatTicks, segments, kickPositions in beats from track start). */

@@ -219,6 +219,267 @@ button {
   opacity: 0.5;
 }
 
+.mixplan-filters {
+  display: grid;
+  gap: 0.8rem;
+  margin-bottom: 0.85rem;
+  padding: 0.85rem;
+  border: 1px solid #3c5555;
+  border-radius: 10px;
+  background: rgb(20 35 38 / 42%);
+}
+
+.mixplan-filter {
+  display: grid;
+  gap: 0.4rem;
+  color: #dce8e7;
+  font-size: 0.8rem;
+}
+
+.track-count-filter {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.stepper button {
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid #4b7772;
+  border-radius: 6px;
+  background: #303b40;
+  color: #e8f8f5;
+  cursor: pointer;
+  font-size: 1.1rem;
+}
+
+.stepper button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.stepper input {
+  width: 3.5rem;
+  min-height: 2rem;
+  border: 1px solid #484853;
+  border-radius: 6px;
+  background: #303039;
+  color: #f4f4f7;
+  text-align: center;
+}
+
+.range-values {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  color: #b7f4e8;
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-label {
+  grid-row: 1;
+}
+
+.bpm-range-filter {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.bpm-range-filter .range-values {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.dual-range {
+  position: relative;
+  grid-column: 1 / -1;
+  height: 2rem;
+  background: linear-gradient(#48575a, #48575a) center / 100% 4px no-repeat;
+}
+
+.dual-range input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  pointer-events: none;
+}
+
+.dual-range input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  background: transparent;
+}
+
+.dual-range input[type="range"]::-moz-range-track {
+  height: 4px;
+  background: transparent;
+}
+
+.dual-range input[type="range"]::-webkit-slider-thumb {
+  width: 1rem;
+  height: 1rem;
+  margin-top: -6px;
+  appearance: none;
+  border: 2px solid #e6fffa;
+  border-radius: 50%;
+  background: #34b5a4;
+  cursor: grab;
+  pointer-events: auto;
+}
+
+.dual-range input[type="range"]::-moz-range-thumb {
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 2px solid #e6fffa;
+  border-radius: 50%;
+  background: #34b5a4;
+  cursor: grab;
+  pointer-events: auto;
+}
+
+.tolerance-filter .range-values input[type="range"] {
+  flex: 1;
+  accent-color: #34b5a4;
+}
+
+.visually-hidden {
+  width: 1px;
+  height: 1px;
+  position: absolute;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.qc-status-indicator {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.45rem;
+  font-size: 0.9rem;
+  vertical-align: middle;
+}
+
+.qc-status-indicator.pending {
+  color: #80d8f0;
+}
+
+.qc-status-indicator.clean {
+  color: #74e6a3;
+}
+
+.qc-status-indicator.warning {
+  color: #ffd166;
+}
+
+.qc-status-indicator.rejected,
+.qc-status-indicator.not-checked {
+  color: #ff7777;
+}
+
+.qc-progress,
+.export-progress {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 0.35rem;
+  color: #c8d0d5;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.qc-progress progress,
+.export-progress progress {
+  width: 100%;
+  height: 0.55rem;
+  accent-color: #34b5a4;
+}
+
+.qc-progress {
+  margin: 0.2rem 0 0.75rem;
+}
+
+.export-progress {
+  margin-top: 0.1rem;
+}
+
+.mixplan-report-backdrop {
+  display: grid;
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  place-items: center;
+  padding: 1rem;
+  background: rgb(0 0 0 / 72%);
+}
+
+.mixplan-report {
+  width: min(38rem, 100%);
+  max-height: min(85vh, 48rem);
+  padding: 1.25rem;
+  overflow: auto;
+  border: 1px solid #4b7772;
+  border-radius: 14px;
+  background: #242a2d;
+  color: #eef5f4;
+  box-shadow: 0 20px 70px rgb(0 0 0 / 45%);
+}
+
+.mixplan-report h2,
+.mixplan-report h3,
+.mixplan-report h4 {
+  margin: 0 0 0.65rem;
+}
+
+.mixplan-report h3 {
+  margin-top: 1.1rem;
+  color: #b7f4e8;
+  font-size: 0.95rem;
+}
+
+.mixplan-report h4 {
+  margin-top: 0.8rem;
+  color: #ffd166;
+  font-size: 0.85rem;
+}
+
+.mixplan-report-summary {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.mixplan-report ul {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.mixplan-report-close {
+  min-width: 6rem;
+  min-height: 2.4rem;
+  margin-top: 1.2rem;
+  border: 1px solid #4ec8b8;
+  border-radius: 8px;
+  background: #176b65;
+  color: #f2fffc;
+  cursor: pointer;
+}
+
+.mixplan-report-close:focus-visible,
+.mixplan-filter :focus-visible,
+.stepper button:focus-visible {
+  outline: 2px solid #67e1d1;
+  outline-offset: 2px;
+}
+
 .queue-playback-controls {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -191,6 +191,7 @@ export function usePersistentLibrary(options: PersistenceOptions) {
         PERSISTED_FACTORS.includes(factor)
       ),
       qcIssueCodes: input.track.qcIssueCodes ?? [],
+      ...(input.track.qcStatus ? { qcStatus: input.track.qcStatus } : {}),
       analysisConfigVersion: currentAnalysisConfigVersion(),
       fileName: input.fileName,
       sizeBytes: input.sizeBytes,
@@ -264,6 +265,7 @@ export function usePersistentLibrary(options: PersistenceOptions) {
         PERSISTED_FACTORS.includes(factor)
       ),
       qcIssueCodes: input.track.qcIssueCodes ?? [],
+      ...(input.track.qcStatus ? { qcStatus: input.track.qcStatus } : {}),
       analysisConfigVersion: currentAnalysisConfigVersion(),
       fileName: input.fileName,
       sizeBytes: input.sizeBytes,
@@ -310,6 +312,7 @@ export function usePersistentLibrary(options: PersistenceOptions) {
         PERSISTED_FACTORS.includes(factor)
       ),
       qcIssueCodes: track.qcIssueCodes ?? [],
+      ...(track.qcStatus ? { qcStatus: track.qcStatus } : {}),
       analysisStage: track.analysisStage,
       ...(track.deepAnalysis ? { deepAnalysis: track.deepAnalysis } : {}),
     };
@@ -387,6 +390,7 @@ export function usePersistentLibrary(options: PersistenceOptions) {
 
   return {
     hydrating,
+    hasStore: storeRef.current !== null,
     needsFileIds,
     serverTrackIds,
     persistAnalyzed,
