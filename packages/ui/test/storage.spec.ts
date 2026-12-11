@@ -154,6 +154,147 @@ describe('IndexedDB library store', () => {
     expect(factory.dump(LIBRARY_DB_NAME, 'syncQueue')).toHaveLength(0);
     expect(() => assertMetadataOnly({ ok: [1, 'two', { three: 3 }] })).not.toThrow();
   });
+
+  // TASK-005: Deep analysis storage tests
+  it('round-trips deep analysis metadata (beatTicks, kickPositions, segments in beats)', async () => {
+    const factory = createFakeIndexedDb();
+    const store = await openIndexedDbLibraryStore(factory);
+    const deepTrack = track({
+      trackId: 'deep-1',
+      analysisStage: 'deep',
+      deepAnalysis: {
+        bpm: 128,
+        camelotKey: '8A',
+        energy: 0.75,
+        T0Beats: 10,
+        hasKick: true,
+        beatTicks: [10.5, 11.0, 11.5, 12.0],
+        kickPositions: [10.5, 11.5],
+        segments: [
+          { start: 10, end: 40, label: 'intro' },
+          { start: 40, end: 80, label: 'verse' },
+        ],
+      },
+    });
+    await store.putTrack(deepTrack);
+
+    const loaded = await store.getTrack('deep-1');
+    expect(loaded).toBeDefined();
+    expect(loaded?.analysisStage).toBe('deep');
+    expect(loaded?.deepAnalysis).toBeDefined();
+    expect(loaded?.deepAnalysis?.beatTicks).toEqual([10.5, 11.0, 11.5, 12.0]);
+    expect(loaded?.deepAnalysis?.kickPositions).toEqual([10.5, 11.5]);
+    expect(loaded?.deepAnalysis?.segments).toEqual([
+      { start: 10, end: 40, label: 'intro' },
+      { start: 40, end: 80, label: 'verse' },
+    ]);
+  });
+
+  it('hydrates legacy records without analysisStage/deepAnalysis to fast stage', async () => {
+    const factory = createFakeIndexedDb();
+    // Manually insert a legacy record without analysisStage or deepAnalysis
+    const oldRequest = factory.open(LIBRARY_DB_NAME, 1);
+    const oldDatabase = await new Promise<typeof oldRequest.result>((resolve) => {
+      oldRequest.onsuccess = () => resolve(oldRequest.result);
+    });
+    oldDatabase.createObjectStore('tracks', { keyPath: 'trackId' });
+    oldDatabase.createObjectStore('syncQueue', { keyPath: 'trackId' });
+    const legacyTrack = {
+      trackId: 'legacy-1',
+      title: 'Legacy Track',
+      bpm: 120,
+      camelotKey: '8A',
+      energyStars: 3,
+      mixability: 0,
+      partialFactors: ['mixability', 'energy'],
+      qcIssueCodes: [],
+      analysisConfigVersion: 'cfg-test',
+      fileName: 'legacy.flac',
+      sizeBytes: 1234,
+      durationMs: 5000,
+      createdAt: 1,
+      // No analysisStage, no deepAnalysis
+    };
+    const seedRequest = oldDatabase.transaction('tracks', 'readwrite')
+      .objectStore('tracks')
+      .put(legacyTrack);
+    await new Promise<void>((resolve) => {
+      seedRequest.onsuccess = () => resolve();
+    });
+    oldDatabase.close();
+
+    const migratedStore = await openIndexedDbLibraryStore(factory);
+    const loaded = await migratedStore.getTrack('legacy-1');
+
+    expect(loaded).toBeDefined();
+    expect(loaded?.analysisStage).toBe('fast'); // defaults to 'fast'
+    expect(loaded?.deepAnalysis).toBeUndefined();
+  });
+
+  it('rejects deepAnalysis containing binary payloads (Float32Array, AudioBuffer, Blob)', async () => {
+    const factory = createFakeIndexedDb();
+    const store = await openIndexedDbLibraryStore(factory);
+
+    // Float32Array in deepAnalysis
+    const withPcmInDeep = track({
+      trackId: 'bin-1',
+      analysisStage: 'deep',
+      deepAnalysis: {
+        bpm: 128,
+        camelotKey: '8A',
+        energy: 0.5,
+        T0Beats: 0,
+        hasKick: true,
+        beatTicks: [0, 1, 2],
+        kickPositions: [0],
+        segments: [],
+        // @ts-expect-error - intentionally adding binary for test
+        pcm: new Float32Array(8),
+      },
+    });
+    await expect(store.putTrack(withPcmInDeep)).rejects.toThrow('metadata-only');
+
+    // ArrayBuffer in deepAnalysis
+    const withBufferInDeep = track({
+      trackId: 'bin-2',
+      analysisStage: 'deep',
+      deepAnalysis: {
+        bpm: 128,
+        camelotKey: '8A',
+        energy: 0.5,
+        T0Beats: 0,
+        hasKick: true,
+        beatTicks: [0, 1, 2],
+        kickPositions: [0],
+        segments: [],
+        // @ts-expect-error - intentionally adding binary for test
+        buffer: new ArrayBuffer(4),
+      },
+    });
+    await expect(store.putTrack(withBufferInDeep)).rejects.toThrow('metadata-only');
+
+    // Blob in deepAnalysis
+    const withBlobInDeep = track({
+      trackId: 'bin-3',
+      analysisStage: 'deep',
+      deepAnalysis: {
+        bpm: 128,
+        camelotKey: '8A',
+        energy: 0.5,
+        T0Beats: 0,
+        hasKick: true,
+        beatTicks: [0, 1, 2],
+        kickPositions: [0],
+        segments: [],
+        // @ts-expect-error - intentionally adding binary for test
+        blob: new Blob(['x']),
+      },
+    });
+    await expect(store.putTrack(withBlobInDeep)).rejects.toThrow('metadata-only');
+
+    // Verify nothing was written
+    expect(factory.dump(LIBRARY_DB_NAME, 'tracks')).toHaveLength(0);
+  });
 });
 
 describe('sync queue', () => {

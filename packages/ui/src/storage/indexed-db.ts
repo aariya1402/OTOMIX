@@ -101,7 +101,12 @@ export function openIndexedDbLibraryStore(
           const found = await requestToPromise(
             transaction.objectStore(TRACKS).get(trackId) as IDBRequest<PersistedTrack | undefined>
           );
-          return found ?? undefined;
+          if (!found) return undefined;
+          // Hydrate legacy records: default analysisStage to 'fast' if missing
+          return {
+            ...found,
+            analysisStage: found.analysisStage ?? 'fast',
+          };
         },
         deleteTrack: (trackId) => remove(TRACKS, trackId),
         listTracks: async () =>

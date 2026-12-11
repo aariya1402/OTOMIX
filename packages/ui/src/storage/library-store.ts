@@ -5,6 +5,7 @@
 // other decoded audio bytes are reconstructible from the on-disk file and are rejected here.
 import type { AudioMetadataPayload } from '../api/client';
 import type { FileHandleLike } from './file-handles';
+import type { DeepAnalysisFeatures } from '@otomix/workers';
 
 export const LIBRARY_DB_NAME = 'otomix-library';
 // v1: `tracks` and `syncQueue`; v2 marks old tracks for T0/hasKick re-analysis without backfilling values.
@@ -37,6 +38,8 @@ export interface PersistedTrack {
   readonly createdAt: number;
   /** Analysis stage: 'fast' (60s window) or 'deep' (full track). */
   readonly analysisStage: 'fast' | 'deep';
+  /** Deep analysis features (beatTicks, segments, kickPositions in beats from track start). */
+  readonly deepAnalysis?: DeepAnalysisFeatures;
   /** Set once the gateway acknowledged the metadata; hides the duplicate catalog row. */
   readonly serverTrackId?: string;
   /** Present only where the File System Access API produced a handle. */

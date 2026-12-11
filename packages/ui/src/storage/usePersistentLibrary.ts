@@ -70,6 +70,7 @@ function toLibraryTrack(record: PersistedTrack, localUrl: string | undefined): L
     ...(record.qcIssueCodes.length > 0 ? { qcIssueCodes: record.qcIssueCodes } : {}),
     ...(localUrl ? { localUrl } : {}),
     analysisStage: record.analysisStage ?? 'fast',
+    ...(record.deepAnalysis ? { deepAnalysis: record.deepAnalysis } : {}),
   };
 }
 
@@ -238,6 +239,7 @@ export function usePersistentLibrary(options: PersistenceOptions) {
       durationMs: input.durationMs,
       createdAt: Date.now(),
       analysisStage: input.track.analysisStage ?? 'fast',
+      ...(input.track.deepAnalysis ? { deepAnalysis: input.track.deepAnalysis } : {}),
       ...(input.handle ? { handle: input.handle } : {}),
     };
     try {
@@ -270,15 +272,36 @@ export function usePersistentLibrary(options: PersistenceOptions) {
     });
   }, []);
 
-  const updateAnalysisStage = useCallback(async (trackId: string, stage: 'fast' | 'deep'): Promise<boolean> => {
+  const persistTrackAnalysis = useCallback(async (track: LibraryTrack): Promise<boolean> => {
     const store = storeRef.current;
-    const record = recordsRef.current.get(trackId);
+    const record = recordsRef.current.get(track.trackId);
     if (!store || !record) return false;
-    const updated = { ...record, analysisStage: stage };
+    const updated: PersistedTrack = {
+      ...record,
+      title: track.title,
+      bpm: track.bpm,
+      camelotKey: track.camelotKey,
+      energyStars: track.energyStars,
+      mixability: track.mixability,
+      T0Beats: track.T0Beats,
+      hasKick: track.hasKick,
+      partialFactors: (track.partialFactors ?? []).filter((factor): factor is PersistedPartialFactor =>
+        PERSISTED_FACTORS.includes(factor)
+      ),
+      qcIssueCodes: track.qcIssueCodes ?? [],
+      analysisStage: track.analysisStage,
+      ...(track.deepAnalysis ? { deepAnalysis: track.deepAnalysis } : {}),
+    };
     try {
       await store.putTrack(updated);
-      recordsRef.current.set(trackId, updated);
-      setHydratedTracks((tracks) => tracks.map((track) => track.trackId === trackId ? { ...track, analysisStage: stage } : track));
+      recordsRef.current.set(track.trackId, updated);
+      setHydratedTracks((tracks) => tracks.map((current) => current.trackId === track.trackId
+        ? {
+            ...current,
+            analysisStage: track.analysisStage,
+            ...(track.deepAnalysis ? { deepAnalysis: track.deepAnalysis } : {}),
+          }
+        : current));
       return true;
     } catch (error: unknown) {
       optionsRef.current.onStorageError(`Could not update analysis stage for "${record.title}": ${errorMessage(error)}`);
@@ -329,7 +352,7 @@ export function usePersistentLibrary(options: PersistenceOptions) {
     needsFileIds,
     serverTrackIds,
     persistAnalyzed,
-    updateAnalysisStage,
+    persistTrackAnalysis,
     restoreAccess,
     attachPickedFile,
     markersFor,

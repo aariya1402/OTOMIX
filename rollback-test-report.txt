@@ -1,0 +1,409 @@
+﻿
+======================================================================
+1. وضعیت قبل از rollback
+======================================================================
+ M "Docs/OtoMix Todo-Plan/OTOMIX_Audit_Report.md"
+ M packages/adapter/src/ingest/decode-worker.ts
+ M packages/adapter/test/decode-worker.spec.ts
+ M packages/core/src/audio/normalize.ts
+ M packages/core/src/index.ts
+ M packages/ui/package.json
+ M packages/ui/src/audio/beat-time.ts
+ M packages/ui/src/components/MixPlanApp.tsx
+ M packages/ui/src/state/library.ts
+ M packages/ui/src/storage/indexed-db.ts
+ M packages/ui/src/storage/library-store.ts
+ M packages/ui/test/MixPlanApp.spec.tsx
+ M packages/ui/test/storage.spec.ts
+ M packages/ui/vite.config.ts
+ M packages/workers/src/analyze.ts
+ M packages/workers/src/browser.ts
+ M packages/workers/src/index.ts
+ M packages/workers/src/processor.ts
+ M packages/workers/test/analyze.spec.ts
+ M pnpm-lock.yaml
+?? agent-verification-report.txt
+?? diagnose-report.txt
+?? packages/core/src/audio/beat-time.ts
+?? packages/workers/test/browser.spec.ts
+?? plan/
+?? test_output.txt
+?? verify-report.txt
+
+
+======================================================================
+2. Stash کردن تغییرات TASK-010/011
+======================================================================
+Saved working directory and index state On spike/lite-analysis: TASK-010-011-agent-changes
+
+
+======================================================================
+3. اجرای کل تست‌ها روی پایه‌ی قبل از TASK-010
+======================================================================
+powershell.exe : [1m[43m DEPRECATED [49m[22m [33mThe workspace file is 
+deprecated and will be removed in the next major. Please, use the `test.projects` 
+field in C:/Oto Dj - Oto Mix/Oto Mix/vitest.config.ts instead.[39m
+At line:1 char:6
++ $r = & powershell -NoProfile -Command "pnpm vitest run packages/ui/te ...
++      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([1m[43m DEPRE...s instead.[39m:Strin 
+   g) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Oto Dj - Oto Mix/Oto Mix[39m
+
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/api.client.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/preview.observer.spec.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/timeline.selector.spec.ts [2m([22m[2m19 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/preview/controller.spec.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/mp3-lazy-import.spec.ts [2m([22m[2m1 test[22m[2m)[22m[32m 51[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/mp3-encoder.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 262[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/offline-export.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 298[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/mixplan.nodes.spec.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/preview.controller.spec.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/queue.slice.spec.ts [2m([22m[2m31 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/mixplan.vocal-gate.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/library.slice.spec.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/reorder.score.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/mixplan.client.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/storage.spec.ts [2m([22m[2m16 tests[22m[2m)[22m[33m 1257[2mms[22m[39m
+   [33m[2mΓ£ô[22m[39m sync queue[2m > [22mmarks an item failed after repeated server errors and immediately for a rejected payload [33m 372[2mms[22m[39m
+ [32mΓ£ô[39m [30m[42m default [49m[39m packages/ui/test/mixplan.score.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32mΓ£ô[39m [30m[45m ui-components [49m[39m packages/ui/test/library.integration.spec.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 49[2mms[22m[39m
+ [32mΓ£ô[39m [30m[45m ui-components [49m[39m packages/ui/test/VocalOverlay.spec.tsx [2m([22m[2m10 tests[22m[2m)[22m[32m 106[2mms[22m[39m
+ [32mΓ£ô[39m [30m[45m ui-components [49m[39m packages/ui/test/PreKickOverlay.spec.tsx [2m([22m[2m10 tests[22m[2m)[22m[32m 119[2mms[22m[39m
+ [32mΓ£ô[39m [30m[45m ui-components [49m[39m packages/ui/test/preview.probe.spec.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32mΓ£ô[39m [30m[45m ui-components [49m[39m packages/ui/test/LibraryColumn.spec.tsx [2m([22m[2m11 tests[22m[2m)[22m[32m 201[2mms[22m[39m
+ [32mΓ£ô[39m [30m[45m ui-components [49m[39m packages/ui/test/save-target.spec.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 33[2mms[22m[39m
+ [32mΓ£ô[39m [30m[45m ui-components [49m[39m packages/ui/test/QueueColumn.spec.tsx [2m([22m[2m19 tests[22m[2m)[22m[32m 205[2mms[22m[39m
+ [32mΓ£ô[39m [30m[45m ui-components [49m[39m packages/ui/test/preview/observer.spec.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 61[2mms[22m[39m
+ [32mΓ£ô[39m [30m[45m ui-components [49m[39m packages/ui/test/AudioPlayerContext.dsp.spec.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 159[2mms[22m[39m
+ [32mΓ£ô[39m [30m[45m ui-components [49m[39m packages/ui/test/AudioPlayerContext.spec.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 187[2mms[22m[39m
+ [31mΓ¥»[39m [30m[45m ui-components [49m[39m packages/ui/test/app.smoke.spec.tsx [2m([22m[2m1 test[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 52[2mms[22m[39m
+[31m   [31m├ù[31m App smoke test[2m > [22mrenders MixPlanApp without crashing[39m[32m 50[2mms[22m[39m
+[31m     ΓåÆ Worker is not defined[39m
+ [31mΓ¥»[39m [30m[45m ui-components [49m[39m packages/ui/test/MixPlanApp.catalog-grid.spec.tsx [2m([22m[2m1 test[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 51[2mms[22m[39m
+[31m   [31m├ù[31m MixPlanApp catalog beat-grid mapping[2m > [22mpasses catalog T0 seconds as track-own beats and preserves measured hasKick[39m[32m 50[2mms[22m[39m
+[31m     ΓåÆ Worker is not defined[39m
+[90mstderr[2m | packages/ui/test/MixPlanApp.spec.tsx[2m > [22m[2mMixPlanApp 
+(P08-T02-S02-M01)[2m > [22m[2mshows starter track indicator in header
+[22m[39mAn update to MixPlanAppContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. 
+Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MixPlanAppContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. 
+Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MixPlanAppContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. 
+Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | packages/ui/test/MixPlanApp.spec.tsx[2m > [22m[2mMixPlanApp 
+(P08-T02-S02-M01)[2m > [22m[2mshows starter track indicator in header
+[22m[39mAn update to MixPlanAppContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. 
+Learn more at https://react.dev/link/wrap-tests-with-act
+
+ [31mΓ¥»[39m [30m[45m ui-components [49m[39m packages/ui/test/MixPlanApp.preview.spec.tsx [2m([22m[2m3 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 280[2mms[22m[39m
+[31m   [31m├ù[31m MixPlanApp Preview button (P08-T06-S01-M01)[2m > [22mplays the queued tracks through the preview controller and Stop ends it[39m[32m 56[2mms[22m[39m
+[31m     ΓåÆ Worker is not defined[39m
+   [32mΓ£ô[39m MixPlanApp Preview button (P08-T06-S01-M01)[2m > [22m(d) a track that cannot be decoded shows an alert and starts nothing[32m 148[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp Preview button (P08-T06-S01-M01)[2m > [22m(f) shows the degraded marker when the AudioWorklet is unavailable[32m 74[2mms[22m[39m
+[90mstderr[2m | packages/ui/test/MixPlanApp.spec.tsx[2m > [22m[2mMixPlanApp 
+(P08-T02-S02-M01)[2m > [22m[2mshows loading state in LibraryColumn when 
+loading=true
+[22m[39mAn update to MixPlanAppContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. 
+Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MixPlanAppContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. 
+Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MixPlanAppContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. 
+Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | packages/ui/test/MixPlanApp.spec.tsx[2m > [22m[2mMixPlanApp 
+(P08-T02-S02-M01)[2m > [22m[2mshows loading state in LibraryColumn when 
+loading=true
+[22m[39mAn update to MixPlanAppContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. 
+Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | packages/ui/test/MixPlanApp.spec.tsx[2m > [22m[2mMixPlanApp 
+(P08-T02-S02-M01)[2m > [22m[2mshows empty queue state when queue is empty
+[22m[39mAn update to MixPlanAppContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. 
+Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MixPlanAppContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. 
+Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MixPlanAppContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. 
+Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | packages/ui/test/MixPlanApp.spec.tsx[2m > [22m[2mMixPlanApp 
+(P08-T02-S02-M01)[2m > [22m[2mshows empty queue state when queue is empty
+[22m[39mAn update to MixPlanAppContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. 
+Learn more at https://react.dev/link/wrap-tests-with-act
+
+ [31mΓ¥»[39m [30m[45m ui-components [49m[39m packages/ui/test/MixPlanApp.spec.tsx [2m([22m[2m11 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 363[2mms[22m[39m
+[31m   [31m├ù[31m MixPlanApp (P08-T02-S02-M01)[2m > [22mrenders app title and two-column layout[39m[32m 50[2mms[22m[39m
+[31m     ΓåÆ Worker is not defined[39m
+   [32mΓ£ô[39m MixPlanApp (P08-T02-S02-M01)[2m > [22mshows starter track indicator in header[32m 46[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp (P08-T02-S02-M01)[2m > [22mrenders LibraryColumn with all tracks[32m 52[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp (P08-T02-S02-M01)[2m > [22mrenders QueueColumn with queue tracks[32m 39[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp (P08-T02-S02-M01)[2m > [22madds the closest available BPM and Camelot match with Generate MixPlan[32m 68[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp (P08-T02-S02-M01)[2m > [22mmarks selectable tracks correctly (excludes low mixability and wildcards)[32m 21[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp (P08-T02-S02-M01)[2m > [22mcalls onTrackSelect when library track is clicked[32m 19[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp (P08-T02-S02-M01)[2m > [22mdoes not call onTrackSelect for unmixable tracks[32m 31[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp (P08-T02-S02-M01)[2m > [22mshows loading state in LibraryColumn when loading=true[32m 6[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp (P08-T02-S02-M01)[2m > [22mpasses correct queue IDs to QueueColumn[32m 24[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp (P08-T02-S02-M01)[2m > [22mshows empty queue state when queue is empty[32m 6[2mms[22m[39m
+ [32mΓ£ô[39m [30m[45m ui-components [49m[39m packages/ui/test/AudioPlayerContext.export.spec.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 554[2mms[22m[39m
+ [32mΓ£ô[39m [30m[45m ui-components [49m[39m packages/ui/test/AudioPlayerContext.preview.spec.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 600[2mms[22m[39m
+ [31mΓ¥»[39m [30m[45m ui-components [49m[39m packages/ui/test/persistence.hydration.spec.tsx [2m([22m[2m5 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 392[2mms[22m[39m
+[31m   [31m├ù[31m MixPlanApp IndexedDB persistence ΓÇö hydration[2m > [22m(a)(b) writes a metadata-only record, then hydrates it after a simulated reload[39m[32m 67[2mms[22m[39m
+[31m     ΓåÆ Worker is not defined[39m
+   [32mΓ£ô[39m MixPlanApp IndexedDB persistence ΓÇö hydration[2m > [22m(c) keeps a migrated v1 track selectable and does not invent grid values[32m 84[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp IndexedDB persistence ΓÇö hydration[2m > [22m(e) marks tracks stale when the analysis config fingerprint changed, without deleting them[32m 63[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp IndexedDB persistence ΓÇö hydration[2m > [22m(f) keeps a track whose handle was denied, marks needs-file and prompts a re-pick on click[32m 107[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp IndexedDB persistence ΓÇö hydration[2m > [22mre-grants a prompt-state handle on click without asking for a re-pick[32m 69[2mms[22m[39m
+ [31mΓ¥»[39m [30m[45m ui-components [49m[39m packages/ui/test/persistence.sync.spec.tsx [2m([22m[2m4 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 2696[2mms[22m[39m
+[31m   [31m├ù[31m MixPlanApp IndexedDB persistence ΓÇö sync queue[2m > [22m(c)(g) a successful write drains the queue immediately and sends only JSON metadata[39m[32m 77[2mms[22m[39m
+[31m     ΓåÆ Worker is not defined[39m
+   [33m[2mΓ£ô[22m[39m MixPlanApp IndexedDB persistence ΓÇö sync queue[2m > [22m(d) offline: the track stays in IndexedDB queued with a pending badge, and drains on the online event [33m 1080[2mms[22m[39m
+   [33m[2mΓ£ô[22m[39m MixPlanApp IndexedDB persistence ΓÇö sync queue[2m > [22mretries a queue left over from a previous session when the app starts [33m 780[2mms[22m[39m
+   [33m[2mΓ£ô[22m[39m MixPlanApp IndexedDB persistence ΓÇö sync queue[2m > [22ma payload the server rejects for good is marked failed, surfaced, and the track is kept [33m 756[2mms[22m[39m
+ [31mΓ¥»[39m [30m[45m ui-components [49m[39m packages/ui/test/MixPlanApp.api.spec.tsx [2m([22m[2m11 tests[22m[2m | [22m[31m2 failed[39m[2m)[22m[33m 4435[2mms[22m[39m
+[31m   [31m├ù[31m MixPlanApp catalog integration[2m > [22mloads API tracks into the Library column[39m[32m 56[2mms[22m[39m
+[31m     ΓåÆ Worker is not defined[39m
+   [32mΓ£ô[39m MixPlanApp catalog integration[2m > [22mshows the designed empty state when the API returns no tracks[32m 48[2mms[22m[39m
+[31m   [31m├ù[31m MixPlanApp catalog integration[2m > [22mdecodes locally, analyzes with real Essentia, and syncs only after analysis succeeds[39m[33m 1001[2mms[22m[39m
+[31m     ΓåÆ [2mexpect([22m[31melement[31m[2m).not.toBeInTheDocument()[22m
+
+[31mexpected document not to contain element, found <p
+  class="upload-error"
+  role="alert"
+>
+  [vitest] No "runDeepAnalysisWorkerLocal" export is defined on the "../../adapter/src/ingest/decode-worker" mock. Did you forget to return it from "vi.mock"?
+If you need to partially mock a module, you can use "importOriginal" helper inside:
+
+</p> instead[31m[39m
+   [33m[2mΓ£ô[22m[39m MixPlanApp catalog integration[2m > [22mkeeps the local track and surfaces a separate sync error when metadata sync fails [33m 665[2mms[22m[39m
+   [33m[2mΓ£ô[22m[39m MixPlanApp catalog integration[2m > [22mkeeps the local track, skips sync and shows an analysis error when analysis fails [33m 445[2mms[22m[39m
+   [33m[2mΓ£ô[22m[39m MixPlanApp catalog integration[2m > [22mdoes not sync analysis values that violate the metadata contract [33m 453[2mms[22m[39m
+   [33m[2mΓ£ô[22m[39m MixPlanApp catalog integration[2m > [22mrejects a hostile discontinuity file with INVALID_ARGUMENT and never adds the track [33m 530[2mms[22m[39m
+   [33m[2mΓ£ô[22m[39m MixPlanApp catalog integration[2m > [22mrejects a hostile truePeakReject file with INVALID_ARGUMENT and never adds the track [33m 472[2mms[22m[39m
+   [33m[2mΓ£ô[22m[39m MixPlanApp catalog integration[2m > [22mkeeps a click-flagged file as a local track with a visible QC badge (not rejected) [33m 734[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp catalog integration[2m > [22mshows decode errors and does not add a track when local decoding fails[32m 16[2mms[22m[39m
+   [32mΓ£ô[39m MixPlanApp catalog integration[2m > [22mshows an error when the API request fails[32m 15[2mms[22m[39m
+
+[31mΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»[39m[1m[41m Failed Tests 8 
+[49m[22m[31mΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»[39m
+
+[41m[1m FAIL [22m[49m [30m[45m ui-components [49m[39m 
+packages/ui/test/app.smoke.spec.tsx[2m > [22mApp smoke test[2m > [22mrenders 
+MixPlanApp without crashing
+[41m[1m FAIL [22m[49m [30m[45m ui-components [49m[39m 
+packages/ui/test/MixPlanApp.api.spec.tsx[2m > [22mMixPlanApp catalog 
+integration[2m > [22mloads API tracks into the Library column
+[41m[1m FAIL [22m[49m [30m[45m ui-components [49m[39m 
+packages/ui/test/MixPlanApp.catalog-grid.spec.tsx[2m > [22mMixPlanApp catalog 
+beat-grid mapping[2m > [22mpasses catalog T0 seconds as track-own beats and 
+preserves measured hasKick
+[41m[1m FAIL [22m[49m [30m[45m ui-components [49m[39m 
+packages/ui/test/MixPlanApp.preview.spec.tsx[2m > [22mMixPlanApp Preview button 
+(P08-T06-S01-M01)[2m > [22mplays the queued tracks through the preview controller 
+and Stop ends it
+[41m[1m FAIL [22m[49m [30m[45m ui-components [49m[39m 
+packages/ui/test/MixPlanApp.spec.tsx[2m > [22mMixPlanApp (P08-T02-S02-M01)[2m > 
+[22mrenders app title and two-column layout
+[41m[1m FAIL [22m[49m [30m[45m ui-components [49m[39m 
+packages/ui/test/persistence.hydration.spec.tsx[2m > [22mMixPlanApp IndexedDB 
+persistence ΓÇö hydration[2m > [22m(a)(b) writes a metadata-only record, then 
+hydrates it after a simulated reload
+[41m[1m FAIL [22m[49m [30m[45m ui-components [49m[39m 
+packages/ui/test/persistence.sync.spec.tsx[2m > [22mMixPlanApp IndexedDB 
+persistence ΓÇö sync queue[2m > [22m(c)(g) a successful write drains the queue 
+immediately and sends only JSON metadata
+[31m[1mReferenceError[22m: Worker is not defined[39m
+[36m [2mΓ¥»[22m Object.init packages/ui/src/utils/logger.ts:[2m107:33[22m[39m
+    [90m105| [39m
+    [90m106| [39m    [90m// Intercept Web Worker messages[39m
+    [90m107| [39m    [35mconst[39m originalPostMessage [33m=[39m 
+[33mWorker[39m[33m.[39mprototype[33m.[39mpostMessage[33m;[39m
+    [90m   | [39m                                [31m^[39m
+    [90m108| [39m    function loggedPostMessage(this: Worker, message: any, 
+transfer: TΓÇª
+    [90m109| [39m    function loggedPostMessage(this: Worker, message: any, 
+options?: SΓÇª
+[90m [2mΓ¥»[22m packages/ui/src/components/MixPlanApp.tsx:[2m165:12[22m[39m
+[90m [2mΓ¥»[22m Object.react_stack_bottom_frame node_modules/.pnpm/react-dom@19.3.
+1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m28656:2
+0[22m[39m
+[90m [2mΓ¥»[22m runWithFiberInDEV node_modules/.pnpm/react-dom@19.3.1_react@19.3.1
+/node_modules/react-dom/cjs/react-dom-client.development.js:[2m1048:13[22m[39m
+[90m [2mΓ¥»[22m commitHookEffectListMount node_modules/.pnpm/react-dom@19.3.1_reac
+t@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m13748:29[22m
+[39m
+[90m [2mΓ¥»[22m commitHookPassiveMountEffects node_modules/.pnpm/react-dom@19.3.1_
+react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m13835:11
+[22m[39m
+[90m [2mΓ¥»[22m commitPassiveMountOnFiber node_modules/.pnpm/react-dom@19.3.1_reac
+t@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m16906:13[22m
+[39m
+[90m [2mΓ¥»[22m recursivelyTraversePassiveMountEffects node_modules/.pnpm/react-do
+m@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m
+16851:13[22m[39m
+[90m [2mΓ¥»[22m commitPassiveMountOnFiber node_modules/.pnpm/react-dom@19.3.1_reac
+t@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m16941:11[22m
+[39m
+[90m [2mΓ¥»[22m flushPassiveEffects node_modules/.pnpm/react-dom@19.3.1_react@19.3
+.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m20134:9[22m[39m
+
+[31m[2mΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»[1/8
+]ΓÄ»[22m[39m
+
+[41m[1m FAIL [22m[49m [30m[45m ui-components [49m[39m 
+packages/ui/test/MixPlanApp.api.spec.tsx[2m > [22mMixPlanApp catalog 
+integration[2m > [22mdecodes locally, analyzes with real Essentia, and syncs only 
+after analysis succeeds
+[31m[1mError[22m: 
+[2mexpect([22m[31melement[31m[2m).not.toBeInTheDocument()[22m
+
+[31mexpected document not to contain element, found <p
+  class="upload-error"
+  role="alert"
+>
+  [vitest] No "runDeepAnalysisWorkerLocal" export is defined on the 
+"../../adapter/src/ingest/decode-worker" mock. Did you forget to return it from 
+"vi.mock"?
+If you need to partially mock a module, you can use "importOriginal" helper inside:
+
+</p> instead[31m[39m
+[36m [2mΓ¥»[22m packages/ui/test/MixPlanApp.api.spec.tsx:[2m258:45[22m[39m
+    [90m256| [39m    expect(await 
+screen.findByTestId(/^bpm-local-/)).toHaveTextContentΓÇª
+    [90m257| [39m    
+expect(screen.getByTestId(/^key-local-/)).toHaveTextContent(payloaΓÇª
+    [90m258| [39m    [34mexpect[39m(screen[33m.[39m[34mqueryByRole[39m([32m'
+alert'[39m))[33m.[39mnot[33m.[39m[34mtoBeInTheDocument[39m()[33m;[39m
+    [90m   | [39m                                            [31m^[39m
+    [90m259| [39m
+    [90m260| [39m    // KI-A8/KI-A9: analyzed tracks are selectable and visibly 
+partialΓÇª
+
+[31m[2mΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»[2/8
+]ΓÄ»[22m[39m
+
+
+[2m Test Files [22m [1m[31m7 failed[39m[22m[2m | [22m[1m[32m28 passed[39m[22m[90m (35)[39m
+[2m      Tests [22m [1m[31m8 failed[39m[22m[2m | [22m[1m[32m322 passed[39m[22m[90m (330)[39m
+[2m   Start at [22m 19:39:48
+[2m   Duration [22m 9.47s[2m (transform 2.34s, setup 14.42s, collect 12.81s, tests 12.54s, environment 50.67s, prepare 14.46s)[22m
+
+
+VITEST EXIT CODE: 1
+
+======================================================================
+4. تفسیر
+======================================================================
+⚠️ پایه هم قرمز است → مشکل از قبل هم وجود داشته. گزارش دقیق‌تر لازم است.
+

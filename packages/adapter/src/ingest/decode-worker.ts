@@ -142,12 +142,22 @@ export function runDeepAnalysisWorkerLocal(pcm: Float32Array, sampleRate: number
     let worker: Worker;
     try { worker = new Worker(workerUrl, { type: 'module' }); }
     catch (error) { resolve({ ok: false, error: { code: 'ANALYSIS_FAILED', message: (error as Error).message } }); return; }
-    const timer = window.setTimeout(() => { worker.terminate(); resolve({ ok: false, error: { code: 'TIMEOUT', message: 'Deep analysis exceeded ' + timeoutMs + ' ms' } }); }, timeoutMs);
-    worker.onmessage = (event: MessageEvent) => { window.clearTimeout(timer); worker.terminate(); resolve(event.data as DeepAnalysisResult); };
-    worker.onerror = (event) => { window.clearTimeout(timer); worker.terminate(); resolve({ ok: false, error: { code: 'ANALYSIS_FAILED', message: String(event.message) } }); };
-    const copy = new Float32Array(pcm.length);
-    copy.set(pcm);
-    worker.postMessage({ type: 'analyze-deep', pcm: copy, sampleRate }, [copy.buffer]);
+    const timer = setTimeout(() => { worker.terminate(); resolve({ ok: false, error: { code: 'TIMEOUT', message: 'Deep analysis exceeded ' + timeoutMs + ' ms' } }); }, timeoutMs);
+    worker.onmessage = (event: MessageEvent) => { clearTimeout(timer); worker.terminate(); resolve(event.data as DeepAnalysisResult); };
+    worker.onerror = (event) => { clearTimeout(timer); worker.terminate(); resolve({ ok: false, error: { code: 'ANALYSIS_FAILED', message: String(event.message) } }); };
+    
+    // Transfer ownership of the PCM buffer to the worker to avoid a full copy.
+    // If pcm is a subarray (byteOffset > 0 or byteLength < buffer.byteLength), we must send
+    // the full buffer plus offset/length so the worker can reconstruct the exact view.
+    // The worker will reconstruct: new Float32Array(buffer, byteOffset, length).
+    const buffer = pcm.buffer;
+    const byteOffset = pcm.byteOffset;
+    const length = pcm.length;
+    
+    worker.postMessage(
+      { type: 'analyze-deep', buffer, byteOffset, length, sampleRate },
+      [buffer]
+    );
   });
 }
 

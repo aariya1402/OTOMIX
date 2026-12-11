@@ -8,8 +8,8 @@ export default defineConfig({
   worker: { format: 'es' },
   resolve: {
     alias: {
-      '@otomix/core': resolve(__dirname, '../core/src/index.ts'),
-      '@otomix/workers': resolve(__dirname, '../workers/src/browser.ts'),
+      '@otomix/core': resolve(__dirname, '../core/dist/index.js'),
+      '@otomix/workers': resolve(__dirname, '../workers/dist/browser.js'),
     },
   },
   optimizeDeps: {

@@ -18,3 +18,6 @@ export {
 
 // Export processor for AudioWorklet
 export { OtomixProcessor } from './processor.js';
+
+// Export deep analysis types
+export type { DeepAnalysisFeatures, DeepAnalysisResult } from './analyze.js';

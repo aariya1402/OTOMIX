@@ -71,6 +71,7 @@ function TrackRow({
     <div
       className={`library-row ${isSelectable ? 'selectable' : 'unmixable'} ${track.isWildcard ? 'wildcard' : ''}`}
       data-testid={`track-row-${track.trackId}`}
+      data-analysis-stage={track.analysisStage}
       draggable={isSelectable}
       onClick={handleClick}
       onDragStart={(event) => onDragStart(event, track.trackId)}

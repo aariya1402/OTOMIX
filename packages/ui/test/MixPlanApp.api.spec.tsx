@@ -28,6 +28,7 @@ vi.mock('../../adapter/src/ingest/decode-worker', () => ({
   runDecodeWorkerLocal: vi.fn(),
   runAnalysisWorkerLocal: vi.fn(),
   runQcWorkerLocal: vi.fn(),
+  runDeepAnalysisWorkerLocal: vi.fn().mockResolvedValue({ ok: false, error: { code: 'ANALYSIS_FAILED', message: 'mock deep failure' } }),
 }));
 
 const mockedFetchTracks = vi.mocked(fetchTracks);

@@ -8,6 +8,8 @@
 // Rule: Wildcard tracks are kept in the library but flagged; they are not
 //       selectable for normal mixing.
 
+import type { DeepAnalysisFeatures } from '@otomix/workers';
+
 export const UNMIXABLE_THRESHOLD = 0.4;
 
 // A factor listed here was not measured for the track (KI-A8, KI-A9); 'fileQc' marks a track
@@ -52,6 +54,8 @@ export interface LibraryTrack {
   readonly qcIssueCodes?: readonly string[];
   /** Analysis stage: 'fast' (60s window) or 'deep' (full track). */
   readonly analysisStage: 'fast' | 'deep';
+  /** Deep analysis features (beatTicks, segments, kickPositions in beats from track start). */
+  readonly deepAnalysis?: DeepAnalysisFeatures;
 }
 
 export interface LibraryState {

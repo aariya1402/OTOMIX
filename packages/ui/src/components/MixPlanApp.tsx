@@ -162,7 +162,9 @@ export function MixPlanApp({
 }: MixPlanAppProps): React.ReactElement {
   // Initialize logger and mount download button
   useEffect(() => {
-    logger.init();
+    if (typeof Worker !== 'undefined') {
+      logger.init();
+    }
     autoMountLogButton();
   }, []);
 
@@ -212,7 +214,7 @@ function MixPlanAppContent({
     sendMetadata: (payload) => ingestAudioMetadata(payload),
     onSyncFailure: setSyncError,
   });
-  const { hydratedTracks, serverTrackIds, markersFor, persistAnalyzed, updateAnalysisStage, restoreAccess, attachPickedFile } = persistence;
+  const { hydratedTracks, serverTrackIds, markersFor, persistAnalyzed, persistTrackAnalysis, restoreAccess, attachPickedFile } = persistence;
 
   // Upload queue for batch processing (max 2 concurrent)
   const uploadQueue = useRef<Array<{
@@ -646,16 +648,35 @@ function MixPlanAppContent({
     logger.info('[DEEP_ANALYSIS] Starting bounded deep analysis', { trackId: localTrack.trackId });
     const deep = await runDeepAnalysisWorkerLocal(analysisInput.pcm, analysisInput.sampleRate, decodeWorkerUrl);
     if (deep.ok) {
-      setLocalTracks((current) => current.map((track) => track.trackId === localTrack.trackId
-        ? { ...track, analysisStage: 'deep' as const }
-        : track));
-      await updateAnalysisStage(localTrack.trackId, 'deep');
-      logger.info('[DEEP_ANALYSIS] Deep analysis complete', { trackId: localTrack.trackId });
+      const updatedTrack: LibraryTrack = {
+        ...analyzedTrack,
+        analysisStage: 'deep',
+        deepAnalysis: deep.value,
+      };
+      try {
+        const persisted = await persistTrackAnalysis(updatedTrack);
+        if (persisted) {
+          setLocalTracks((current) => current.map((track) => track.trackId === localTrack.trackId
+            ? updatedTrack
+            : track));
+          setStorageError(null);
+          logger.info('[DEEP_ANALYSIS] Deep analysis complete', { trackId: localTrack.trackId });
+        } else {
+          setStorageError('Failed to save deep analysis');
+          logger.error('[DEEP_ANALYSIS] Deep analysis persistence failed', { trackId: localTrack.trackId });
+        }
+      } catch (error: unknown) {
+        setStorageError('Failed to save deep analysis');
+        logger.error('[DEEP_ANALYSIS] Deep analysis persistence threw', {
+          trackId: localTrack.trackId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     } else {
       logger.error('[DEEP_ANALYSIS] Deep analysis failed', { trackId: localTrack.trackId, error: deep.error });
     }
     analysisInput.pcm = new Float32Array(0);
-  }, [persistAnalyzed, updateAnalysisStage]);
+  }, [persistAnalyzed, persistTrackAnalysis]);
   processSingleUploadRef.current = processSingleUpload;
 
   const handlePlayMix = useCallback(

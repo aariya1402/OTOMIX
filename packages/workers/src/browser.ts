@@ -16,13 +16,27 @@ interface DecodeWorkerRequest {
 }
 
 async function handleDeepAnalyze(request: AnalyzeWorkerRequest): Promise<DeepAnalysisResult> {
-  if (!(request.pcm instanceof Float32Array) || typeof request.sampleRate !== 'number') {
-    return { ok: false, error: { code: 'INVALID_PCM', message: 'analyze-deep requires a Float32Array and sampleRate' } };
+  // Support both old format (pcm directly) and new format (transferred buffer with offset/length)
+  let pcm: Float32Array;
+  if (request.buffer instanceof ArrayBuffer) {
+    // Reconstruct Float32Array from transferred buffer with offset/length
+    const byteOffset = request.byteOffset ?? 0;
+    const length = request.length ?? (request.buffer.byteLength - byteOffset) / 4;
+    pcm = new Float32Array(request.buffer, byteOffset, length);
+  } else if (request.pcm instanceof Float32Array) {
+    pcm = request.pcm;
+  } else {
+    return { ok: false, error: { code: 'INVALID_PCM', message: 'analyze-deep requires a Float32Array or transferred buffer with sampleRate' } };
   }
+  
+  if (typeof request.sampleRate !== 'number') {
+    return { ok: false, error: { code: 'INVALID_PCM', message: 'analyze-deep requires a sampleRate' } };
+  }
+  
   try {
     const { EssentiaWASM } = await import('essentia.js/dist/essentia-wasm.es.js');
     const Essentia = (await import('essentia.js/dist/essentia.js-core.es.js')).default;
-    return await analyzeFullPcm(request.pcm, request.sampleRate, () => new Essentia(EssentiaWASM) as EssentiaEngine);
+    return await analyzeFullPcm(pcm, request.sampleRate, () => new Essentia(EssentiaWASM) as EssentiaEngine);
   } catch (error: unknown) {
     return { ok: false, error: { code: 'ANALYSIS_FAILED', message: error instanceof Error ? error.message : String(error) } };
   }
@@ -30,8 +44,12 @@ async function handleDeepAnalyze(request: AnalyzeWorkerRequest): Promise<DeepAna
 
 interface AnalyzeWorkerRequest {
   type: 'analyze' | 'analyze-deep';
-  pcm: Float32Array;
+  pcm?: Float32Array;
   sampleRate: number;
+  // For analyze-deep with transferred buffer
+  buffer?: ArrayBuffer;
+  byteOffset?: number;
+  length?: number;
 }
 
 interface QcWorkerRequest {

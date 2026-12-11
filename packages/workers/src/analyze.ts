@@ -4,10 +4,13 @@
 // browser Web Worker (ES build) and in the Node engine worker (UMD build).
 // Energy reuses the repo's computeEnergy() so the score keeps the §4.3 semantics.
 
-import { computeEnergy } from '../../core/dist/features/energy.js';
+import { computeEnergy, resampleLinear, secondsToBeats } from '@otomix/core';
 
 // Optimized: analyze at 22050 Hz (half rate) for BPM/Key - sufficient for DJ analysis
 export const ANALYSIS_SAMPLE_RATE = 22050;
+
+// Decoder outputs 44100 Hz; we accept both 44100 and 22050 and resample internally.
+const DECODER_SAMPLE_RATE = 44100;
 const MIN_ANALYSIS_SAMPLES = ANALYSIS_SAMPLE_RATE * 2;
 const SILENCE_RMS_FLOOR = 1e-4;
 // Matches the gateway's accepted range for POST /api/v1/ingest-metadata (bpm 60..200).
@@ -33,12 +36,13 @@ export type AnalysisResult =
   | { ok: false; error: { code: AnalysisErrorCode; message: string } };
 
 // Deep analysis features (full track analysis)
+// All timing fields are in BEATS from track start (per beat-index architecture; REQ-004 says seconds but codebase uses beats).
 export interface DeepAnalysisFeatures extends AnalysisFeatures {
-  // Full beat grid from RhythmExtractor2013
+  // Full beat grid from RhythmExtractor2013 (in beats from track start)
   beatTicks: number[];
-  // Structural segments (intro, verse, chorus, etc.)
-  segments: Array<{ start: number; end: number; label: string }>;
-  // Full kick detection across entire track
+  // Structural segments (intro, verse, chorus, etc.) — boundaries in beats from track start
+  segments: Array<{ start: number; end: number; label: string | undefined }>;
+  // Full kick detection across entire track (in beats from track start)
   kickPositions: number[];
 }
 
@@ -215,15 +219,17 @@ function extractAnalysisWindow(pcm: Float32Array, sampleRate: number): Float32Ar
 }
 
 /**
- * Deep analysis reuses the bounded 60-second window to avoid full-track WASM allocation.
+ * Deep analysis processes the full track in 30-second chunks to avoid full-track WASM allocation.
+ * Each chunk is analyzed independently, then results are merged with absolute timestamps.
  */
 export async function analyzeFullPcm(
   pcm: Float32Array,
   sampleRate: number,
   createEngine: () => EssentiaEngine
 ): Promise<DeepAnalysisResult> {
-  if (sampleRate !== ANALYSIS_SAMPLE_RATE) {
-    return deepFailure('INVALID_PCM', 'PCM must be ' + ANALYSIS_SAMPLE_RATE + ' Hz, received ' + sampleRate + ' Hz');
+  // Accept both 44100 Hz (decoder output) and 22050 Hz (analysis rate)
+  if (sampleRate !== ANALYSIS_SAMPLE_RATE && sampleRate !== DECODER_SAMPLE_RATE) {
+    return deepFailure('INVALID_PCM', 'PCM must be ' + ANALYSIS_SAMPLE_RATE + ' Hz or ' + DECODER_SAMPLE_RATE + ' Hz, received ' + sampleRate + ' Hz');
   }
   if (pcm.length < MIN_ANALYSIS_SAMPLES) {
     return deepFailure('INVALID_PCM', 'PCM must contain at least ' + MIN_ANALYSIS_SAMPLES + ' samples');
@@ -232,73 +238,135 @@ export async function analyzeFullPcm(
     return deepFailure('INVALID_PCM', 'PCM contains non-finite samples');
   }
 
+  // Resample full PCM to analysis rate if needed
+  const fullAnalysisPcm = sampleRate === DECODER_SAMPLE_RATE
+    ? resampleLinear(pcm, DECODER_SAMPLE_RATE, ANALYSIS_SAMPLE_RATE)
+    : pcm;
+
+  const totalSeconds = fullAnalysisPcm.length / ANALYSIS_SAMPLE_RATE;
+  const CHUNK_SECONDS = 30;
+  const CHUNK_SAMPLES = ANALYSIS_SAMPLE_RATE * CHUNK_SECONDS;
+  const numChunks = Math.ceil(totalSeconds / CHUNK_SECONDS);
+
   let engine: EssentiaEngine | undefined;
   const disposables: Disposable[] = [];
 
   try {
     engine = createEngine();
-    const analysisPcm = extractAnalysisWindow(pcm, sampleRate);
-    const signal = engine.arrayToVector(analysisPcm);
-    disposables.push(signal);
 
-    const rhythm = engine.RhythmExtractor2013(signal, MAX_TEMPO_BPM, 'multifeature', MIN_TEMPO_BPM);
-    collectDisposables(disposables, rhythm);
-    const keyResult = engine.KeyExtractor(
-      signal, true, 4096, 4096, 12, 3500, 60, 25, 0.2, 'bgate',
+    // First, analyze a 60-second window from the middle for key/energy (fast features)
+    // BPM will be determined from the first chunk in the loop below
+    const windowPcm = extractAnalysisWindow(fullAnalysisPcm, ANALYSIS_SAMPLE_RATE);
+    const windowSignal = engine.arrayToVector(windowPcm);
+    disposables.push(windowSignal);
+
+    const windowKeyResult = engine.KeyExtractor(
+      windowSignal, true, 4096, 4096, 12, 3500, 60, 25, 0.2, 'bgate',
       ANALYSIS_SAMPLE_RATE, 0.0001, 440, 'cosine', 'hann'
     );
-    collectDisposables(disposables, keyResult);
-    const rmsResult = engine.RMS(signal);
-    collectDisposables(disposables, rmsResult);
-    const onsetResult = engine.OnsetRate(signal);
-    collectDisposables(disposables, onsetResult);
-    const danceabilityResult = engine.Danceability(signal);
-    collectDisposables(disposables, danceabilityResult);
-    const dynamicsResult = engine.DynamicComplexity(signal);
-    collectDisposables(disposables, dynamicsResult);
+    collectDisposables(disposables, windowKeyResult);
+    const windowRmsResult = engine.RMS(windowSignal);
+    collectDisposables(disposables, windowRmsResult);
+    const windowOnsetResult = engine.OnsetRate(windowSignal);
+    collectDisposables(disposables, windowOnsetResult);
+    const windowDanceabilityResult = engine.Danceability(windowSignal);
+    collectDisposables(disposables, windowDanceabilityResult);
+    const windowDynamicsResult = engine.DynamicComplexity(windowSignal);
+    collectDisposables(disposables, windowDynamicsResult);
 
-    const bpm = rhythm.bpm;
-    if (!Number.isFinite(bpm) || bpm <= 0) {
-      return deepFailure('ANALYSIS_FAILED', 'Essentia returned no usable tempo (bpm=' + bpm + ')');
-    }
-    const camelotKey = toCamelot(keyResult.key, keyResult.scale);
+    const camelotKey = toCamelot(windowKeyResult.key, windowKeyResult.scale);
     if (camelotKey === undefined) {
-      return deepFailure('ANALYSIS_FAILED', 'Essentia returned an unmappable key (' + keyResult.key + ' ' + keyResult.scale + ')');
+      return deepFailure('ANALYSIS_FAILED', 'Essentia returned an unmappable key (' + windowKeyResult.key + ' ' + windowKeyResult.scale + ')');
     }
 
     const energy = computeEnergy({
-      rms_energy: rmsResult.rms,
-      onset_rate: onsetResult.onsetRate,
-      danceability: danceabilityResult.danceability,
-      dynamic_complexity: dynamicsResult.dynamicComplexity,
+      rms_energy: windowRmsResult.rms,
+      onset_rate: windowOnsetResult.onsetRate,
+      danceability: windowDanceabilityResult.danceability,
+      dynamic_complexity: windowDynamicsResult.dynamicComplexity,
     }).raw;
 
-    const T0Beats = ticksToT0Beats(rhythm.ticks, rhythm.bpm);
+    // Now process full track in chunks for BPM and beat grid
+    const beatTicks: number[] = [];
+    let previousTick: number | undefined;
+    let globalBpm: number | undefined;
+    let firstChunkRhythm: { bpm: number; ticks: EssentiaFloatVector } | undefined;
+
+    for (let chunkIndex = 0; chunkIndex < numChunks; chunkIndex++) {
+      const chunkStartSample = chunkIndex * CHUNK_SAMPLES;
+      const chunkEndSample = Math.min(chunkStartSample + CHUNK_SAMPLES, fullAnalysisPcm.length);
+      const chunkPcm = fullAnalysisPcm.subarray(chunkStartSample, chunkEndSample);
+
+      // Skip chunks that are too small (less than 2 seconds)
+      if (chunkPcm.length < ANALYSIS_SAMPLE_RATE * 2) {
+        continue;
+      }
+
+      const chunkStartSeconds = chunkIndex * CHUNK_SECONDS;
+      const signal = engine.arrayToVector(chunkPcm);
+      disposables.push(signal);
+
+      const rhythm = engine.RhythmExtractor2013(signal, MAX_TEMPO_BPM, 'multifeature', MIN_TEMPO_BPM);
+      collectDisposables(disposables, rhythm);
+
+      // Set global BPM from the first valid chunk
+      if (globalBpm === undefined) {
+        globalBpm = rhythm.bpm;
+        firstChunkRhythm = rhythm;
+        if (!Number.isFinite(globalBpm) || globalBpm <= 0) {
+          return deepFailure('ANALYSIS_FAILED', 'Essentia returned no usable tempo (bpm=' + globalBpm + ')');
+        }
+      }
+
+      const tickCount = rhythm.ticks.size();
+      for (let i = 0; i < tickCount; i++) {
+        const tick = rhythm.ticks.get(i);
+        if (Number.isFinite(tick) && tick >= 0) {
+          // Convert chunk-local seconds to absolute seconds from track start
+          const absoluteSeconds = chunkStartSeconds + tick;
+          // Convert to beats using global BPM
+          const absoluteBeats = secondsToBeats(absoluteSeconds, globalBpm!);
+          
+          // Deduplicate at chunk boundaries (within 0.01 beats tolerance)
+          if (previousTick === undefined || Math.abs(absoluteBeats - previousTick) > 0.01) {
+            beatTicks.push(absoluteBeats);
+            previousTick = absoluteBeats;
+          }
+        }
+      }
+    }
+
+    // T0Beats from the first chunk's rhythm
+    if (globalBpm === undefined || firstChunkRhythm === undefined) {
+      return deepFailure('ANALYSIS_FAILED', 'Essentia returned no usable beat tick for T0');
+    }
+    const T0Beats = ticksToT0Beats(firstChunkRhythm.ticks, globalBpm);
     if (T0Beats === undefined) {
       return deepFailure('ANALYSIS_FAILED', 'Essentia returned no usable beat tick for T0');
     }
 
-    const beatTicks: number[] = [];
-    const tickCount = rhythm.ticks.size();
-    for (let i = 0; i < tickCount; i++) {
-      const tick = rhythm.ticks.get(i);
-      if (Number.isFinite(tick) && tick >= 0) {
-        beatTicks.push(tick);
-      }
-    }
     const segments: DeepAnalysisFeatures['segments'] = [];
+    // Convert segment boundaries from seconds to beats (placeholder for TASK-006)
+    const segmentsInBeats = segments.map(seg => ({
+      start: secondsToBeats(seg.start, globalBpm!),
+      end: secondsToBeats(seg.end, globalBpm!),
+      label: seg.label,
+    }));
+    // Convert kick positions from seconds to beats (placeholder for TASK-006)
+    const kickPositions: number[] = [];
+    const kickPositionsInBeats = kickPositions.map(k => secondsToBeats(k, globalBpm!));
 
     return {
       ok: true,
       value: {
-        bpm: rhythm.bpm,
-        camelotKey: camelotKey,
+        bpm: globalBpm!,
+        camelotKey,
         energy,
-        T0Beats: T0Beats,
-        hasKick: detectHasKick(analysisPcm, ANALYSIS_SAMPLE_RATE),
+        T0Beats,
+        hasKick: detectHasKick(windowPcm, ANALYSIS_SAMPLE_RATE),
         beatTicks,
-        segments,
-        kickPositions: [],
+        segments: segmentsInBeats,
+        kickPositions: kickPositionsInBeats,
       }
     };
   } catch (error: unknown) {
@@ -314,8 +382,9 @@ export function analyzePcm(
   sampleRate: number,
   createEngine: () => EssentiaEngine
 ): AnalysisResult {
-  if (sampleRate !== ANALYSIS_SAMPLE_RATE) {
-    return failure('INVALID_PCM', 'PCM must be ' + ANALYSIS_SAMPLE_RATE + ' Hz, received ' + sampleRate + ' Hz');
+  // Accept both 44100 Hz (decoder output) and 22050 Hz (analysis rate)
+  if (sampleRate !== ANALYSIS_SAMPLE_RATE && sampleRate !== DECODER_SAMPLE_RATE) {
+    return failure('INVALID_PCM', 'PCM must be ' + ANALYSIS_SAMPLE_RATE + ' Hz or ' + DECODER_SAMPLE_RATE + ' Hz, received ' + sampleRate + ' Hz');
   }
   if (pcm.length < MIN_ANALYSIS_SAMPLES) {
     return failure('INVALID_PCM', 'PCM must contain at least ' + MIN_ANALYSIS_SAMPLES + ' samples');
@@ -325,7 +394,11 @@ export function analyzePcm(
   }
 
   // Extract 60-second window from middle for faster analysis
-  const analysisPcm = extractAnalysisWindow(pcm, sampleRate);
+  const windowPcm = extractAnalysisWindow(pcm, sampleRate);
+  // Resample window to analysis rate if needed (decoder outputs 44100 Hz)
+  const analysisPcm = sampleRate === DECODER_SAMPLE_RATE
+    ? resampleLinear(windowPcm, DECODER_SAMPLE_RATE, ANALYSIS_SAMPLE_RATE)
+    : windowPcm;
 
   const disposables: Disposable[] = [];
   let engine: EssentiaEngine | undefined;

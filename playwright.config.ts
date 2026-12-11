@@ -20,11 +20,29 @@ export default defineConfig({
   projects: [
     {
       name: 'firefox',
-      use: { ...devices['Desktop Firefox'] },
+      use: {
+        ...devices['Desktop Firefox'],
+        launchOptions: {
+          env: {
+            ...process.env,
+            NO_PROXY: 'localhost,127.0.0.1',
+            no_proxy: 'localhost,127.0.0.1',
+          },
+        },
+      },
     },
     {
       name: 'webkit',
-      use: { ...devices['Desktop Safari'] },
+      use: {
+        ...devices['Desktop Safari'],
+        launchOptions: {
+          env: {
+            ...process.env,
+            NO_PROXY: 'localhost,127.0.0.1',
+            no_proxy: 'localhost,127.0.0.1',
+          },
+        },
+      },
     },
   ],
   // Don't use webServer - we manage servers in global setup

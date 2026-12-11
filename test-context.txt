@@ -1,0 +1,395 @@
+﻿
+======================================================================
+1. MockWorker و تست فعلی در MixPlanApp.spec.tsx
+======================================================================
+--- MockWorker (خطوط ۱۵ تا ۶۰) ---
+  15|   fetchTracks: vi.fn(),
+  16| }));
+  17| 
+  18| const mockedFetchTracks = vi.mocked(fetchTracks);
+  19| 
+  20| const createTrack = (overrides: Partial<LibraryTrack> = {}): LibraryTrack => ({
+  21|   trackId: 'track-1',
+  22|   title: 'Track 1',
+  23|   bpm: 128.0,
+  24|   camelotKey: '8A',
+  25|   energyStars: 3,
+  26|   mixability: 0.8,
+  27|   isWildcard: false,
+  28|   T0Beats: 0,
+  29|   hasKick: false,
+  30|   ...overrides
+  31| });
+  32| 
+  33| function catalogFeature(track: LibraryTrack): CatalogFeature {
+  34|   return {
+  35|     feature_id: `feature-${track.trackId}`,
+  36|     tenant_id: 'tenant-test',
+  37|     track_id: track.trackId,
+  38|     title: track.title,
+  39|     url: null,
+  40|     schema_version: '1.0',
+  41|     bpm: track.bpm,
+  42|     camelot_key: track.camelotKey,
+  43|     energy_scalar: track.energyStars / 5,
+  44|     energy_stars: track.energyStars,
+  45|     mixability: track.mixability,
+  46|     groove_mode: 'straight',
+  47|     registry_json: {},
+  48|     analyzed_at: '2026-01-01T00:00:00.000Z',
+  49|   };
+  50| }
+  51| 
+  52| function mockCatalogTracks(tracks: readonly LibraryTrack[]): void {
+  53|   mockedFetchTracks.mockResolvedValue({
+  54|     items: tracks.map(catalogFeature),
+  55|     next_cursor: null,
+  56|   });
+  57| }
+  58| 
+  59| describe('MixPlanApp (P08-T02-S02-M01)', () => {
+  60|   const mockOnAddToQueue = vi.fn();
+
+--- تست فعلی 'preserves Fast' (خطوط ۳۳۰ تا ۳۸۰) ---
+
+======================================================================
+2. upload handlers در MixPlanApp.tsx
+======================================================================
+--- محل‌های upload ---
+  خط 227: const processSingleUploadRef = useRef<(file: File, handle?: FileHandleLike) => Promise<void>>(async () => undefined);
+  خط 240: await processSingleUploadRef.current(next.file, next.handle);
+  خط 447: const handleUploadFiles = useCallback(async (
+  خط 460: const processSingleUpload = useCallback(async (
+  خط 661: processSingleUploadRef.current = processSingleUpload;
+  خط 719: onChange={(event) => {
+  خط 745: onUploadFiles={handleUploadFiles}
+
+======================================================================
+3. processSingleUpload — کل تابع
+======================================================================
+--- حدود خطوط 223 تا 343 ---
+ 223|     resolve: (value: void) => void;
+ 224|     reject: (reason: unknown) => void;
+ 225|   }>>([]);
+ 226|   const activeUploads = useRef(0);
+ 227|   const processSingleUploadRef = useRef<(file: File, handle?: FileHandleLike) => Promise<void>>(async () => undefined);
+ 228|   const MAX_CONCURRENT_UPLOADS = 2;
+ 229| 
+ 230|   const processUploadQueue = useCallback(async () => {
+ 231|     if (activeUploads.current >= MAX_CONCURRENT_UPLOADS || uploadQueue.current.length === 0) {
+ 232|       return;
+ 233|     }
+ 234| 
+ 235|     const next = uploadQueue.current.shift();
+ 236|     if (!next) return;
+ 237| 
+ 238|     activeUploads.current++;
+ 239|     try {
+ 240|       await processSingleUploadRef.current(next.file, next.handle);
+ 241|       next.resolve();
+ 242|     } catch (error) {
+ 243|       next.reject(error);
+ 244|     } finally {
+ 245|       activeUploads.current--;
+ 246|       processUploadQueue();
+ 247|     }
+ 248|   }, []);
+ 249| 
+ 250|   const queueUpload = useCallback((file: File, handle?: FileHandleLike): Promise<void> => {
+ 251|     return new Promise((resolve, reject) => {
+ 252|       uploadQueue.current.push({ file, ...(handle ? { handle } : {}), resolve, reject });
+ 253|       processUploadQueue();
+ 254|     });
+ 255|   }, [processUploadQueue]);
+ 256| 
+ 257|   // Hydrated tracks come from IndexedDB; tracks added during this session win on id clashes.
+ 258|   useEffect(() => {
+ 259|     if (hydratedTracks.length === 0) return;
+ 260|     setLocalTracks((current) => {
+ 261|       const known = new Set(current.map((track) => track.trackId));
+ 262|       return [...hydratedTracks.filter((track) => !known.has(track.trackId)), ...current];
+ 263|     });
+ 264|   }, [hydratedTracks]);
+ 265| 
+ 266|   useEffect(() => {
+ 267|     const controller = new AbortController();
+ 268|     let active = true;
+ 269| 
+ 270|     void fetchTracks(200, undefined, controller.signal)
+ 271|       .then(({ items }) => {
+ 272|         if (!active) return;
+ 273|         const tracksById = new Map<string, LibraryTrack>();
+ 274|         for (const track of items) {
+ 275|           const gridAnalysis = catalogGridAnalysis(track);
+ 276|           tracksById.set(track.track_id, {
+ 277|             trackId: track.track_id,
+ 278|             title: track.title,
+ 279|             url: track.url,
+ 280|             bpm: track.bpm,
+ 281|             camelotKey: track.camelot_key,
+ 282|             energyStars: track.energy_stars,
+ 283|             mixability: track.mixability,
+ 284|             isWildcard: false,
+ 285|             T0Beats: gridAnalysis.T0Beats,
+ 286|             hasKick: gridAnalysis.hasKick,
+ 287|             analysisStage: 'deep',
+ 288|             ...(gridAnalysis.partialFactors ? { partialFactors: gridAnalysis.partialFactors } : {}),
+ 289|           });
+ 290|         }
+ 291|         setApiTracks([...tracksById.values()]);
+ 292|         setApiError(null);
+ 293|       })
+ 294|       .catch((error: unknown) => {
+ 295|         if (!active || controller.signal.aborted) return;
+ 296|         setApiError(error instanceof Error ? error.message : 'Unable to load tracks');
+ 297|       })
+ 298|       .finally(() => {
+ 299|         if (active) setApiLoading(false);
+ 300|       });
+ 301| 
+ 302|     return () => {
+ 303|       active = false;
+ 304|       controller.abort();
+ 305|     };
+ 306|   }, []);
+ 307| 
+ 308|   useEffect(() => () => {
+ 309|     for (const localUrl of localUrls.current) {
+ 310|       URL.revokeObjectURL(localUrl);
+ 311|     }
+ 312|     localUrls.current.clear();
+ 313|   }, []);
+ 314| 
+ 315|   const displayedApiTracks = useMemo(
+ 316|     () => apiTracks
+ 317|       // A catalog row already represented by a hydrated local track is the same track.
+ 318|       .filter((track) => !serverTrackIds.has(track.trackId))
+ 319|       .map((track) => ({
+ 320|         ...track,
+ 321|         isWildcard: libraryState.byId[track.trackId]?.isWildcard ?? track.isWildcard,
+ 322|       })),
+ 323|     [apiTracks, libraryState, serverTrackIds]
+ 324|   );
+ 325|   const displayedLocalTracks = useMemo(
+ 326|     () => localTracks.map((track) => {
+ 327|       const markers = markersFor(track.trackId);
+ 328|       return markers.length > 0
+ 329|         ? { ...track, partialFactors: [...(track.partialFactors ?? []), ...markers] }
+ 330|         : track;
+ 331|     }),
+ 332|     [localTracks, markersFor]
+ 333|   );
+ 334|   const displayedLibraryState = useMemo(
+ 335|     () => addTracks(emptyLibraryState(), [...displayedApiTracks, ...displayedLocalTracks]),
+ 336|     [displayedApiTracks, displayedLocalTracks]
+ 337|   );
+ 338|   const selectableIds = useMemo(
+ 339|     () => selectSelectableIds(displayedLibraryState),
+ 340|     [displayedLibraryState]
+ 341|   );
+ 342|   
+ 343|   // Derive queue IDs from queue state
+
+======================================================================
+4. trackId از کجا می‌آید؟
+======================================================================
+--- محل‌های trackId ---
+  خط 39: readonly onAddToQueue: (trackId: string) => void;
+  خط 40: readonly onRemoveFromQueue: (trackId: string) => void;
+  خط 42: readonly onSetStarterTrack: (trackId: string) => void;
+  خط 43: readonly onTrackSelect: (trackId: string) => void;
+  خط 100: function createLocalTrackId(): string {
+  خط 101: return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+  خط 102: ? `local-${crypto.randomUUID()}`
+  خط 277: trackId: track.track_id,
+  خط 358: trackId: track.trackId,
+  خط 370: trackId: track.trackId,
+  خط 382: const bestMixPlanTrackId = useMemo(() => {
+  خط 384: .filter(trackId => !queueIds.includes(trackId))
+  خط 385: .map(trackId => libraryTracksRecord[trackId])
+  خط 389: const referenceTrackId = queueIds[queueIds.length - 1];
+  خط 410: const attachLocalUrl = useCallback((trackId: string, url: string) => {
+  خط 412: current.map((track) => (track.trackId === trackId ? { ...track, localUrl: url } : track))
+  خط 418: const handleTrackClick = useCallback((trackId: string) => {
+  خط 469: logger.info('[UPLOAD] Starting upload for file', { filename: file.name, size: file.size, type: file.type });
+  خط 476: { bytes, filename: file.name, durationSeconds },
+  خط 543: trackId: createLocalTrackId(),
+  خط 544: title: typeof taggedTitle === 'string' && taggedTitle.length > 0 ? taggedTitle : file.name,
+  خط 565: logger.info('[UPLOAD] Local track added to UI', { trackId: localTrack.trackId, title: localTrack.title });
+  خط 575: logger.info('[ANALYSIS] Starting analysis', { trackId: localTrack.trackId });
+  خط 583: ? `${file.name}: analysis returned values outside the metadata contract`
+  خط 584: : `${file.name}: ${analysis.error.code}: ${analysis.error.message}`;
+  خط 591: logger.info('[ANALYSIS] Analysis successful', { trackId: localTrack.trackId, bpm: analysis.value.bpm, key: analysis.value.camelotKey, energy: analysis.value.energy });
+  خط 606: current.map((track) => (track.trackId === analyzedTrack.trackId ? analyzedTrack : track))
+  خط 608: logger.info('[UPLOAD] Track updated with analysis', { trackId: analyzedTrack.trackId, bpm, camelotKey, energyStars: analyzedTrack.energyStars });
+  خط 611: filename: file.name,
+  خط 625: logger.info('[PERSIST] Persisting analyzed track', { trackId: analyzedTrack.trackId });
+  خط 628: fileName: file.name,
+  خط 634: if (persisted) logger.info('[PERSIST] Track persisted to IndexedDB', { trackId: analyzedTrack.trackId });
+  خط 637: logger.info('[SYNC] Syncing metadata to gateway', { trackId: analyzedTrack.trackId });
+  خط 640: logger.info('[SYNC] Metadata synced successfully', { trackId: analyzedTrack.trackId });
+  خط 642: const errorMsg = `${file.name}: ${error instanceof Error ? error.message : String(error)}`;
+  خط 648: logger.info('[DEEP_ANALYSIS] Starting bounded deep analysis', { trackId: localTrack.trackId });
+  خط 651: setLocalTracks((current) => current.map((track) => track.trackId === localTrack.trackId
+  خط 655: logger.info('[DEEP_ANALYSIS] Deep analysis complete', { trackId: localTrack.trackId });
+  خط 657: logger.error('[DEEP_ANALYSIS] Deep analysis failed', { trackId: localTrack.trackId, error: deep.error });
+  خط 744: currentTrackId={audioPlayer.currentTrackId}
+  خط 764: currentTrackId={audioPlayer.currentTrackId}
+
+======================================================================
+5. Worker message types در decode-worker.ts
+======================================================================
+--- types و message shapes ---
+  خط 2: export type DecodeFormat = 'mp3' | 'wav' | 'flac' | 'unknown';
+  خط 8: export type DecodeResult =
+  خط 12: export type AnalysisErrorCode = 'ANALYSIS_FAILED' | 'INVALID_PCM' | 'TIMEOUT';
+  خط 20: export type AnalysisResult =
+  خط 28: export type DeepAnalysisResult =
+  خط 32: export type QcIssueCode =
+  خط 46: export type FileQcResult =
+  خط 55: if (typeof self !== 'undefined' && self.postMessage) {
+  خط 56: self.postMessage({ type: 'log', level: 'info', message: '[WORKER] ' + type, data });
+  خط 84: w.onmessage = (ev: MessageEvent) => {
+  خط 94: w.postMessage({ type: 'qc', pcm: copy, sampleRate }, [copy.buffer]);
+  خط 126: w.onmessage = (ev: MessageEvent) => {
+  خط 136: w.postMessage({ type: 'analyze', pcm: copy, sampleRate }, [copy.buffer]);
+  خط 146: worker.onmessage = (event: MessageEvent) => { clearTimeout(timer); worker.terminate(); resolve(event.data as DeepAnalysisResult); };
+  خط 157: worker.postMessage(
+  خط 177: w.onmessage = (ev: MessageEvent) => {
+  خط 194: w.postMessage({ bytes, format }, [bytes.buffer]);
+
+--- runDeepAnalysisWorkerLocal (کل تابع) ---
+  94|     w.postMessage({ type: 'qc', pcm: copy, sampleRate }, [copy.buffer]);
+  95|   });
+  96| }
+  97| 
+  98| export function runAnalysisWorkerLocal(
+  99|   pcm: Float32Array,
+ 100|   sampleRate: number,
+ 101|   workerUrl: string,
+ 102|   timeoutMs: number = ANALYSIS_TIMEOUT_MS
+ 103| ): Promise<AnalysisResult> {
+ 104|   return new Promise((resolve) => {
+ 105|     let w: Worker;
+ 106|     try {
+ 107|       w = new Worker(workerUrl, { type: 'module' });
+ 108|     } catch (err) {
+ 109|       resolve({ ok: false, error: { code: 'ANALYSIS_FAILED', message: (err as Error).message } });
+ 110|       return;
+ 111|     }
+ 112| 
+ 113|     const finish = (result: AnalysisResult) => {
+ 114|       window.clearTimeout(timer);
+ 115|       w.terminate();
+ 116|       resolve(result);
+ 117|     };
+ 118|     const timer = window.setTimeout(
+ 119|       () =>
+ 120|         finish({
+ 121|           ok: false,
+ 122|           error: { code: 'TIMEOUT', message: 'Analysis exceeded ' + timeoutMs + ' ms' },
+ 123|         }),
+ 124|       timeoutMs
+ 125|     );
+ 126|     w.onmessage = (ev: MessageEvent) => {
+ 127|       logWorkerEvent('ANALYSIS_RECV', ev.data);
+ 128|       finish(ev.data as AnalysisResult);
+ 129|     };
+ 130|     w.onerror = (ev) =>
+ 131|       finish({ ok: false, error: { code: 'ANALYSIS_FAILED', message: String(ev.message) } });
+ 132|     // Copy so the decoded PCM stays usable on the main thread after the transfer.
+ 133|     const copy = new Float32Array(pcm.length);
+ 134|     copy.set(pcm);
+ 135|     logWorkerEvent('ANALYSIS_SEND', { pcmLength: copy.length, sampleRate });
+ 136|     w.postMessage({ type: 'analyze', pcm: copy, sampleRate }, [copy.buffer]);
+ 137|   });
+ 138| }
+ 139| 
+ 140| export function runDeepAnalysisWorkerLocal(pcm: Float32Array, sampleRate: number, workerUrl: string, timeoutMs: number = ANALYSIS_TIMEOUT_MS): Promise<DeepAnalysisResult> {
+ 141|   return new Promise((resolve) => {
+ 142|     let worker: Worker;
+ 143|     try { worker = new Worker(workerUrl, { type: 'module' }); }
+ 144|     catch (error) { resolve({ ok: false, error: { code: 'ANALYSIS_FAILED', message: (error as Error).message } }); return; }
+ 145|     const timer = setTimeout(() => { worker.terminate(); resolve({ ok: false, error: { code: 'TIMEOUT', message: 'Deep analysis exceeded ' + timeoutMs + ' ms' } }); }, timeoutMs);
+ 146|     worker.onmessage = (event: MessageEvent) => { clearTimeout(timer); worker.terminate(); resolve(event.data as DeepAnalysisResult); };
+ 147|     worker.onerror = (event) => { clearTimeout(timer); worker.terminate(); resolve({ ok: false, error: { code: 'ANALYSIS_FAILED', message: String(event.message) } }); };
+ 148|     
+ 149|     // Transfer ownership of the PCM buffer to the worker to avoid a full copy.
+ 150|     // If pcm is a subarray (byteOffset > 0 or byteLength < buffer.byteLength), we must send
+ 151|     // the full buffer plus offset/length so the worker can reconstruct the exact view.
+ 152|     // The worker will reconstruct: new Float32Array(buffer, byteOffset, length).
+ 153|     const buffer = pcm.buffer;
+ 154|     const byteOffset = pcm.byteOffset;
+ 155|     const length = pcm.length;
+ 156|     
+ 157|     worker.postMessage(
+ 158|       { type: 'analyze-deep', buffer, byteOffset, length, sampleRate },
+ 159|       [buffer]
+ 160|     );
+ 161|   });
+ 162| }
+ 163| 
+ 164| export function runDecodeWorkerLocal(
+ 165|   bytes: Uint8Array,
+ 166|   format: DecodeFormat,
+ 167|   workerUrl: string
+ 168| ): Promise<DecodeResult> {
+ 169|   return new Promise((resolve) => {
+ 170|     let w: Worker;
+ 171|     try {
+ 172|       w = new Worker(workerUrl, { type: 'module' });
+ 173|     } catch (err) {
+ 174|       resolve({ ok: false, error: 'DECODE_FAILED', message: (err as Error).message });
+ 175|       return;
+ 176|     }
+ 177|     w.onmessage = (ev: MessageEvent) => {
+ 178|       logWorkerEvent('DECODE_RECV', ev.data);
+ 179|       w.terminate();
+ 180|       // Transfer the PCM ArrayBuffers back to main thread
+ 181|       const result = ev.data as DecodeResult;
+ 182|       if (result.ok && result.value.pcm.buffer instanceof ArrayBuffer) {
+ 183|         resolve(result);
+ 184|       } else {
+ 185|         resolve(result);
+ 186|       }
+ 187|     };
+ 188|     w.onerror = (ev) => {
+ 189|       w.terminate();
+ 190|       resolve({ ok: false, error: 'DECODE_FAILED', message: String(ev.message) });
+ 191|     };
+ 192|     // Transfer the input bytes to avoid copying
+ 193|     logWorkerEvent('DECODE_SEND', { byteLength: bytes.length, format });
+ 194|     w.postMessage({ bytes, format }, [bytes.buffer]);
+
+======================================================================
+6. testId و attribute در LibraryColumn
+======================================================================
+--- testIdها و attributes ---
+  خط 30: <div className="library-row skeleton" data-testid="skeleton-row">
+  خط 73: data-testid={`track-row-${track.trackId}`}
+  خط 79: <div className="cell title" data-testid={`title-${track.trackId}`} title={track.title}>
+  خط 84: data-testid={`qc-badge-${track.trackId}`}
+  خط 93: data-testid={`needs-file-badge-${track.trackId}`}
+  خط 102: data-testid={`stale-badge-${track.trackId}`}
+  خط 111: data-testid={`sync-pending-badge-${track.trackId}`}
+  خط 120: data-testid={`sync-failed-badge-${track.trackId}`}
+  خط 127: <div className="cell bpm" data-testid={`bpm-${track.trackId}`}>
+  خط 130: <div className="cell key" data-testid={`key-${track.trackId}`}>
+  خط 133: <div className="cell energy" data-testid={`energy-${track.trackId}`}>
+  خط 140: data-testid={`energy-partial-${track.trackId}`}
+  خط 147: <div className="cell mixability" data-testid={`mixability-${track.trackId}`}>
+  خط 151: data-testid={`mixability-partial-${track.trackId}`}
+  خط 171: data-testid={`play-${track.trackId}`}
+  خط 189: <span className="wildcard-badge" data-testid={`wildcard-badge-${track.trackId}`}>
+  خط 278: data-testid="audio-upload-dropzone"
+  خط 316: data-testid="audio-open-picker"
+  خط 330: <div className="library-column" data-testid="library-column">
+  خط 332: <h2 data-testid="library-title">Library</h2>
+  خط 333: <span className="track-count" data-testid="library-count">Loading...</span>
+  خط 336: <div className="library-rows" data-testid="library-rows">
+  خط 346: <div className="library-column" data-testid="library-column">
+  خط 348: <h2 data-testid="library-title">Library</h2>
+  خط 349: <span className="track-count" data-testid="library-count">
+  خط 371: <div className="library-rows" data-testid="library-rows">
+  خط 373: <div className="empty-state" data-testid="library-empty">
+
