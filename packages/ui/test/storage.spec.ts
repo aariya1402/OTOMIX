@@ -18,6 +18,7 @@ import { createFakeIndexedDb } from './helpers/fake-idb';
 function track(overrides: Partial<PersistedTrack> = {}): PersistedTrack {
   return {
     trackId: 'local-1',
+    contentHash: 'b'.repeat(64),
     title: 'Track One',
     bpm: 128,
     camelotKey: '8A',
@@ -40,6 +41,7 @@ function queueItem(overrides: Partial<SyncQueueItem> = {}): SyncQueueItem {
   return {
     trackId: 'local-1',
     payload: {
+      content_hash: 'b'.repeat(64),
       filename: 'one.flac',
       duration_ms: 5000,
       size_bytes: 1234,
@@ -72,7 +74,7 @@ describe('IndexedDB library store', () => {
     const [stored] = factory.dump(LIBRARY_DB_NAME, 'tracks');
     expect(Object.keys(stored ?? {}).sort()).toEqual(
       [
-        'analysisConfigVersion', 'bpm', 'camelotKey', 'createdAt', 'durationMs', 'energyStars',
+        'analysisConfigVersion', 'bpm', 'camelotKey', 'contentHash', 'createdAt', 'durationMs', 'energyStars',
         'fileName', 'hasKick', 'mixability', 'partialFactors', 'qcIssueCodes', 'sizeBytes', 'T0Beats', 'title', 'trackId',
       ].sort()
     );
@@ -148,7 +150,7 @@ describe('IndexedDB library store', () => {
     await expect(store.putTrack(withPcm)).rejects.toThrow('metadata-only');
     const withBuffer = { ...track(), nested: { data: new ArrayBuffer(4) } } as unknown as PersistedTrack;
     await expect(store.putTrack(withBuffer)).rejects.toThrow('track.nested.data');
-    const withBlob = queueItem({ payload: { blob: new Blob(['x']) } as never });
+    const withBlob = queueItem({ payload: { content_hash: 'b'.repeat(64), blob: new Blob(['x']) } as never });
     await expect(store.putQueueItem(withBlob)).rejects.toThrow('metadata-only');
     expect(factory.dump(LIBRARY_DB_NAME, 'tracks')).toHaveLength(0);
     expect(factory.dump(LIBRARY_DB_NAME, 'syncQueue')).toHaveLength(0);

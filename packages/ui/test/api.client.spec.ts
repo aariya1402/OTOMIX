@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ACCESS_TOKEN_STORAGE_KEY,
   fetchAudioBlob,
+  fetchTrackByHash,
   fetchTracks,
   ingestAudioMetadata,
 } from '../src/api/client';
@@ -69,6 +70,7 @@ describe('fetchTracks', () => {
 
   it('syncs JSON audio metadata with the saved bearer token', async () => {
     const metadata = {
+      content_hash: 'c'.repeat(64),
       filename: 'live.mp3',
       duration_ms: 187_500,
       size_bytes: 3,
@@ -99,6 +101,50 @@ describe('fetchTracks', () => {
     expect(init?.body).toBe(JSON.stringify(metadata));
     expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json');
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer test-access-token');
+  });
+
+  it('fetches a single track by its raw content hash', async () => {
+    const item = {
+      feature_id: 'feature-1',
+      tenant_id: 'otomix',
+      track_id: 'track-1',
+      title: 'Cached Track.flac',
+      url: null,
+      schema_version: '1.2.0',
+      bpm: 128,
+      camelot_key: '8A',
+      energy_scalar: 0.5,
+      energy_stars: 3,
+      mixability: 0.5,
+      groove_mode: 'straight',
+      registry_json: { grid: { t0_seconds: 0.5, has_kick: true } },
+      analyzed_at: '2026-12-01T00:00:00.000Z',
+      deep_analysis: {
+        bpm: 128,
+        camelotKey: '8A',
+        energy: 0.5,
+        T0Beats: 2,
+        hasKick: true,
+        beatTicks: [2, 4, 6],
+        segments: [{ start: 0, end: 8, label: 'intro' }],
+        kickPositions: [2, 4, 6],
+      },
+    };
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ item }), { status: 200, headers: { 'content-type': 'application/json' } })
+    );
+
+    const result = await fetchTrackByHash('A'.repeat(64));
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api/v1/catalog/features/by-hash/${'a'.repeat(64)}`);
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer test-access-token');
+    expect(result?.track_id).toBe('track-1');
+    expect(result?.deep_analysis?.beatTicks).toEqual([2, 4, 6]);
+  });
+
+  it('returns null when no track matches a valid content hash', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: 'NOT_FOUND' }), { status: 404 }));
+    await expect(fetchTrackByHash('d'.repeat(64))).resolves.toBeNull();
   });
 
   it('fetches protected audio with the saved bearer token', async () => {

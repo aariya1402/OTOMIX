@@ -177,7 +177,13 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
 
       setState({ status: 'playing', degraded: handle.isDegraded, schedule });
       await player.playMix(tracks, {
-        schedule: { startAt, bpm: schedule.bpm, trackStartsBeats: schedule.trackStartsBeats, gainRamps: schedule.gainRamps },
+      schedule: {
+        startAt,
+        bpm: schedule.bpm,
+        trackStartsBeats: schedule.trackStartsBeats,
+        trackStartOffsetsSeconds: schedule.trackStartOffsetsSeconds,
+        gainRamps: schedule.gainRamps,
+      },
       });
     } catch (previewError) {
       run.abort();

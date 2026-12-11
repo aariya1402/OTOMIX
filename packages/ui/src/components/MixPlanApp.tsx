@@ -11,15 +11,15 @@ import type { QueueState } from '../state/queue';
 import type { LibraryState } from '../state/library';
 import { addTracks, emptyLibraryState, isPartial, selectAllTracks, selectSelectableIds } from '../state/library';
 import { selectQueueIds, selectStarterTrack } from '../state/queue';
-import { fetchTracks, ingestAudioMetadata } from '../api/client';
+import { fetchTrackByHash, fetchTracks, ingestAudioMetadata } from '../api/client';
 import type { AudioMetadataPayload, CatalogFeature } from '../api/client';
 import { AudioPlayerProvider, useAudioPlayer } from '../audio/AudioPlayerContext';
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
 import { usePreviewController } from '../preview/controller';
 import type { PreviewTrack } from '../preview/controller';
 import { usePreviewObserver } from '../preview/usePreviewObserver';
-import { DEFAULT_EXPORT_FORMAT, computeStars, getAnalysisConfig } from '@otomix/core';
-import type { ExportFormatId } from '@otomix/core';
+import { DEFAULT_BPM_TOLERANCE, DEFAULT_EXPORT_FORMAT, computeStars, getAnalysisConfig } from '@otomix/core';
+import type { ExportFormatId, UserFacingConfig } from '@otomix/core';
 import { checkLimitsForLocal } from '../../../adapter/src/ingest/limits';
 import { extractTagsForLocal } from '../../../adapter/src/ingest/tags';
 import { sniffForLocal } from '../../../adapter/src/ingest/sniff';
@@ -29,7 +29,7 @@ import { logger, autoMountLogButton } from '../utils/logger';
 import type { AnalysisFeatures, DecodeFormat } from '../../../adapter/src/ingest/decode-worker';
 import decodeWorkerUrl from '../../../workers/src/browser.ts?worker&url';
 import { usePersistentLibrary } from '../storage/usePersistentLibrary';
-import type { LibraryStore } from '../storage/library-store';
+import type { LibraryStore, PersistedTrack } from '../storage/library-store';
 import type { FileHandleLike } from '../storage/file-handles';
 import { beatsToSeconds, secondsToBeats } from '../audio/beat-time';
 import { hasAudioSource } from '../audio/audio-source';
@@ -43,6 +43,7 @@ export interface MixPlanAppProps {
   readonly onSetStarterTrack: (trackId: string) => void;
   readonly onTrackSelect: (trackId: string) => void;
   readonly loading?: boolean;
+  readonly userConfig?: Partial<UserFacingConfig>;
   /** Local-first persistence. Omit to use the browser's IndexedDB when available; null disables it. */
   readonly store?: LibraryStore | null;
 }
@@ -102,6 +103,50 @@ function createLocalTrackId(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? `local-${crypto.randomUUID()}`
     : `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function hashFileBytes(bytes: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function persistedToLibraryTrack(track: PersistedTrack, localUrl: string): LibraryTrack {
+  return {
+    trackId: track.trackId,
+    title: track.title,
+    localUrl,
+    bpm: track.bpm,
+    camelotKey: track.camelotKey,
+    energyStars: track.energyStars,
+    mixability: track.mixability,
+    isWildcard: false,
+    T0Beats: track.T0Beats,
+    hasKick: track.hasKick,
+    partialFactors: track.partialFactors,
+    qcIssueCodes: track.qcIssueCodes,
+    analysisStage: track.analysisStage,
+    ...(track.deepAnalysis ? { deepAnalysis: track.deepAnalysis } : {}),
+  };
+}
+
+function catalogToLibraryTrack(track: CatalogFeature, localUrl: string): LibraryTrack {
+  const gridAnalysis = catalogGridAnalysis(track);
+  const deepAnalysis = track.deep_analysis;
+  return {
+    trackId: track.track_id,
+    title: track.title,
+    localUrl,
+    bpm: track.bpm,
+    camelotKey: track.camelot_key,
+    energyStars: track.energy_stars,
+    mixability: track.mixability,
+    isWildcard: false,
+    T0Beats: deepAnalysis?.T0Beats ?? gridAnalysis.T0Beats,
+    hasKick: deepAnalysis?.hasKick ?? gridAnalysis.hasKick,
+    analysisStage: deepAnalysis ? 'deep' : 'fast',
+    ...(deepAnalysis ? { deepAnalysis } : {}),
+    ...(gridAnalysis.partialFactors ? { partialFactors: gridAnalysis.partialFactors } : {}),
+  };
 }
 
 function catalogGridAnalysis(track: CatalogFeature): { T0Beats: number; hasKick: boolean; partialFactors?: readonly ('T0' | 'hasKick')[] } {
@@ -183,8 +228,17 @@ function MixPlanAppContent({
   onSetStarterTrack,
   onTrackSelect,
   loading = false,
+  userConfig,
   store
 }: MixPlanAppProps): React.ReactElement {
+  const configuredBpmTolerance = userConfig?.bpmTolerance;
+  const bpmTolerance =
+    typeof configuredBpmTolerance === 'number' &&
+    Number.isFinite(configuredBpmTolerance) &&
+    configuredBpmTolerance >= 0 &&
+    configuredBpmTolerance <= 1
+      ? configuredBpmTolerance
+      : DEFAULT_BPM_TOLERANCE;
   const audioPlayer = useAudioPlayer();
   const preview = usePreviewController(audioPlayer);
   const previewObserver = usePreviewObserver(preview.controller);
@@ -214,7 +268,16 @@ function MixPlanAppContent({
     sendMetadata: (payload) => ingestAudioMetadata(payload),
     onSyncFailure: setSyncError,
   });
-  const { serverTrackIds, markersFor, persistAnalyzed, persistTrackAnalysis, clearLocalLibrary, restoreAccess, attachPickedFile } = persistence;
+  const {
+    serverTrackIds,
+    markersFor,
+    persistAnalyzed,
+    findTrackByContentHash,
+    persistFetchedTrack,
+    persistTrackAnalysis,
+    restoreAccess,
+    attachPickedFile,
+  } = persistence;
 
   // Upload queue for batch processing (max 2 concurrent)
   const uploadQueue = useRef<Array<{
@@ -255,12 +318,22 @@ function MixPlanAppContent({
   }, [processUploadQueue]);
 
   useEffect(() => {
+    if (window.localStorage.getItem('library-cleared') === 'true') {
+      setApiTracks([]);
+      setApiLoading(false);
+      return;
+    }
+
     const controller = new AbortController();
     let active = true;
 
     void fetchTracks(200, undefined, controller.signal)
       .then(({ items }) => {
         if (!active) return;
+        if (window.localStorage.getItem('library-cleared') === 'true') {
+          setApiTracks([]);
+          return;
+        }
         const tracksById = new Map<string, LibraryTrack>();
         for (const track of items) {
           const gridAnalysis = catalogGridAnalysis(track);
@@ -334,13 +407,12 @@ function MixPlanAppContent({
   const queueIds = useMemo(() => selectQueueIds(queueState), [queueState]);
 
   const handleClearLocalLibrary = useCallback(async () => {
-    const cleared = await clearLocalLibrary();
-    if (!cleared) return;
     for (const localUrl of localUrls.current) {
       URL.revokeObjectURL(localUrl);
     }
     localUrls.current.clear();
     setLocalTracks([]);
+    setApiTracks([]);
     setStorageError(null);
     setLocalIngestError(null);
     setAnalysisError(null);
@@ -348,7 +420,9 @@ function MixPlanAppContent({
     setRepickTrackId(null);
     setRepickError(null);
     for (const trackId of queueIds) onRemoveFromQueue(trackId);
-  }, [clearLocalLibrary, onRemoveFromQueue, queueIds]);
+    logger.clear();
+    window.localStorage.setItem('library-cleared', 'true');
+  }, [onRemoveFromQueue, queueIds]);
   
   // Derive starter track
   const starterTrack = useMemo(() => selectStarterTrack(queueState), [queueState]);
@@ -457,12 +531,47 @@ function MixPlanAppContent({
       .filter((trackId) => {
         const track = libraryTracksRecord[trackId];
         return Boolean(track && hasAudioSource(track));
-      })
-      .slice(0, MIXPLAN_MAX);
+      });
+
+    const compatibleCandidates: string[] = [];
+    let previousTrack: LibraryTrack | undefined;
     for (const trackId of candidates) {
+      const track = libraryTracksRecord[trackId];
+      if (!track) continue;
+
+      if (!previousTrack) {
+        compatibleCandidates.push(trackId);
+        previousTrack = track;
+        continue;
+      }
+
+      const bpmDifference =
+        Number.isFinite(track.bpm) &&
+        track.bpm > 0 &&
+        Number.isFinite(previousTrack.bpm) &&
+        previousTrack.bpm > 0
+          ? Math.abs(track.bpm - previousTrack.bpm) / previousTrack.bpm
+          : Number.POSITIVE_INFINITY;
+      if (!Number.isFinite(bpmDifference) || bpmDifference > bpmTolerance) {
+        logger.warn('[MIXPLAN] Skipping candidate outside BPM tolerance', {
+          trackId,
+          bpm: track.bpm,
+          previousTrackId: previousTrack.trackId,
+          previousBpm: previousTrack.bpm,
+          tolerance: bpmTolerance,
+        });
+        continue;
+      }
+
+      compatibleCandidates.push(trackId);
+      previousTrack = track;
+      if (compatibleCandidates.length >= MIXPLAN_MAX) break;
+    }
+
+    for (const trackId of compatibleCandidates) {
       handleAddTrackToQueue(trackId);
     }
-  }, [selectableIds, queueIds, handleAddTrackToQueue]);
+  }, [bpmTolerance, selectableIds, queueIds, libraryTracksRecord, handleAddTrackToQueue]);
 
   const handleUploadFiles = useCallback(async (
     files: readonly File[],
@@ -481,7 +590,9 @@ function MixPlanAppContent({
     file: File,
     handle?: FileHandleLike
   ) => {
+    window.localStorage.removeItem('library-cleared');
     let localUrl: string | undefined;
+    let contentHash: string;
     let localTrack: LibraryTrack;
     let qcFlags: { qcIssueCodes: string[] } | undefined;
     let analysisInput: { pcm: Float32Array; sampleRate: number; durationMs: number };
@@ -490,8 +601,75 @@ function MixPlanAppContent({
       localUrl = URL.createObjectURL(file);
       const durationSeconds = await getAudioDuration(localUrl);
       logger.info('[UPLOAD] Audio duration', { durationSeconds });
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      const fileBytes = await file.arrayBuffer();
+      const bytes = new Uint8Array(fileBytes);
       logger.info('[UPLOAD] File read into bytes', { byteLength: bytes.length });
+
+      const limits = checkLimitsForLocal(file, durationSeconds);
+      if (!limits.ok) {
+        if (limits.reason === 'SIZE' && limits.limit !== undefined) {
+          logger.error('[UPLOAD] File size limit exceeded', {
+            filename: file.name,
+            size: file.size,
+            limit: limits.limit,
+          });
+          throw new LocalIngestError('INVALID_ARGUMENT', `File exceeds the ${limits.limit}-byte size limit`);
+        }
+        if (limits.reason === 'DURATION' && limits.limit !== undefined) {
+          throw new LocalIngestError('INVALID_ARGUMENT', `Audio exceeds the ${limits.limit}-second duration limit`);
+        }
+        throw new Error('Local audio limit check returned incomplete failure details');
+      }
+
+      contentHash = await hashFileBytes(fileBytes);
+      let cachedTrack: PersistedTrack | undefined;
+      try {
+        cachedTrack = await findTrackByContentHash(contentHash);
+      } catch (error: unknown) {
+        logger.warn('[UPLOAD] Local metadata lookup failed; continuing with server lookup', {
+          filename: file.name,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      if (cachedTrack) {
+        localUrls.current.add(localUrl);
+        const restoredTrack = persistedToLibraryTrack(cachedTrack, localUrl);
+        setLocalTracks((current) => [...current, restoredTrack]);
+        logger.info('[UPLOAD] Reused local analysis metadata', {
+          trackId: cachedTrack.trackId,
+          contentHash,
+        });
+        return;
+      }
+
+      let serverTrack: CatalogFeature | null = null;
+      try {
+        serverTrack = await fetchTrackByHash(contentHash);
+      } catch (error: unknown) {
+        logger.warn('[UPLOAD] Server metadata lookup failed; continuing with analysis', {
+          filename: file.name,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      if (serverTrack) {
+        const restoredTrack = catalogToLibraryTrack(serverTrack, localUrl);
+        localUrls.current.add(localUrl);
+        await persistFetchedTrack({
+          track: restoredTrack,
+          contentHash,
+          fileName: file.name,
+          sizeBytes: file.size,
+          durationMs: Math.round(durationSeconds * 1000),
+          serverTrackId: serverTrack.track_id,
+        });
+        setLocalTracks((current) => [...current, restoredTrack]);
+        logger.info('[UPLOAD] Reused server analysis metadata', {
+          trackId: serverTrack.track_id,
+          contentHash,
+        });
+        return;
+      }
+
       const result = await ingestLocal(
         { bytes, filename: file.name, durationSeconds },
         {
@@ -506,6 +684,11 @@ function MixPlanAppContent({
             const limits = checkLimitsForLocal(file, declaredDuration ?? 0);
             if (!limits.ok) {
               if (limits.reason === 'SIZE' && limits.limit !== undefined) {
+                logger.error('[UPLOAD] File size limit exceeded', {
+                  filename: file.name,
+                  size: file.size,
+                  limit: limits.limit,
+                });
                 throw new LocalIngestError(
                   'INVALID_ARGUMENT',
                   `File exceeds the ${limits.limit}-byte size limit`
@@ -638,6 +821,7 @@ function MixPlanAppContent({
     logger.info('[UPLOAD] Track updated with analysis', { trackId: analyzedTrack.trackId, bpm, camelotKey, energyStars: analyzedTrack.energyStars });
 
     const payload: AudioMetadataPayload = {
+      content_hash: contentHash,
       filename: file.name,
       duration_ms: analysisInput.durationMs,
       size_bytes: file.size,
@@ -655,6 +839,7 @@ function MixPlanAppContent({
     logger.info('[PERSIST] Persisting analyzed track', { trackId: analyzedTrack.trackId });
     const persisted = await persistAnalyzed({
       track: analyzedTrack,
+      contentHash,
       fileName: file.name,
       sizeBytes: file.size,
       durationMs: analysisInput.durationMs,

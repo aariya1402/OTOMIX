@@ -15,6 +15,7 @@ export interface CatalogFeature {
   readonly groove_mode: string;
   readonly registry_json: Record<string, unknown>;
   readonly analyzed_at: string;
+  readonly deep_analysis?: import('@otomix/workers').DeepAnalysisFeatures;
 }
 
 export interface TracksResponse {
@@ -23,6 +24,7 @@ export interface TracksResponse {
 }
 
 export interface AudioMetadataPayload {
+  readonly content_hash: string;
   readonly filename: string;
   readonly duration_ms: number;
   readonly size_bytes: number;
@@ -83,6 +85,68 @@ function readNumber(record: Record<string, unknown>, key: string, index: number)
   return parsed;
 }
 
+function parseDeepAnalysis(value: unknown, index: number): import('@otomix/workers').DeepAnalysisFeatures | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isRecord(value)) {
+    throw new Error(`Catalog response item ${index} has an invalid deep_analysis`);
+  }
+
+  const beatTicks = value.beatTicks;
+  const kickPositions = value.kickPositions;
+  const segments = value.segments;
+  if (
+    !Array.isArray(beatTicks) ||
+    !beatTicks.every((beat) => typeof beat === 'number' && Number.isFinite(beat)) ||
+    !Array.isArray(kickPositions) ||
+    !kickPositions.every((beat) => typeof beat === 'number' && Number.isFinite(beat)) ||
+    !Array.isArray(segments)
+  ) {
+    throw new Error(`Catalog response item ${index} has invalid deep_analysis arrays`);
+  }
+
+  const parsedSegments = segments.map((segment) => {
+    if (
+      !isRecord(segment) ||
+      typeof segment.start !== 'number' ||
+      !Number.isFinite(segment.start) ||
+      typeof segment.end !== 'number' ||
+      !Number.isFinite(segment.end) ||
+      (segment.label !== undefined && typeof segment.label !== 'string')
+    ) {
+      throw new Error(`Catalog response item ${index} has an invalid deep_analysis segment`);
+    }
+    return {
+      start: segment.start,
+      end: segment.end,
+      label: segment.label as string | undefined,
+    };
+  });
+
+  const camelotKey = readString(value, 'camelotKey', index);
+  if (!/^(?:1[0-2]|[1-9])[AB]$/.test(camelotKey)) {
+    throw new Error(`Catalog response item ${index} has an invalid deep_analysis camelotKey`);
+  }
+  const energy = readNumber(value, 'energy', index);
+  if (energy < 0 || energy > 1) {
+    throw new Error(`Catalog response item ${index} has an invalid deep_analysis energy`);
+  }
+  const hasKick = value.hasKick;
+  if (typeof hasKick !== 'boolean') {
+    throw new Error(`Catalog response item ${index} has an invalid deep_analysis hasKick`);
+  }
+
+  return {
+    bpm: readNumber(value, 'bpm', index),
+    camelotKey,
+    energy,
+    T0Beats: readNumber(value, 'T0Beats', index),
+    hasKick,
+    beatTicks,
+    segments: parsedSegments,
+    kickPositions,
+  };
+}
+
 function parseFeature(value: unknown, index: number): CatalogFeature {
   if (!isRecord(value)) {
     throw new Error(`Catalog response item ${index} is not an object`);
@@ -101,6 +165,7 @@ function parseFeature(value: unknown, index: number): CatalogFeature {
   if (url !== undefined && url !== null && typeof url !== 'string') {
     throw new Error(`Catalog response item ${index} has an invalid url`);
   }
+  const deepAnalysis = parseDeepAnalysis(value.deep_analysis ?? registry.deep_analysis, index);
 
   return {
     feature_id: readString(value, 'feature_id', index),
@@ -120,6 +185,7 @@ function parseFeature(value: unknown, index: number): CatalogFeature {
     groove_mode: readString(value, 'groove_mode', index),
     registry_json: registry,
     analyzed_at: readString(value, 'analyzed_at', index),
+    ...(deepAnalysis ? { deep_analysis: deepAnalysis } : {}),
   };
 }
 
@@ -165,6 +231,32 @@ export async function fetchTracks(
 
   const body: unknown = await response.json();
   return parseTracksResponse(body);
+}
+
+export async function fetchTrackByHash(contentHash: string, signal?: AbortSignal): Promise<CatalogFeature | null> {
+  if (!/^[0-9a-f]{64}$/i.test(contentHash)) {
+    throw new TypeError('contentHash must be a 64-character SHA-256 hex string');
+  }
+
+  const request: RequestInit = { method: 'GET', credentials: 'include' };
+  const token = getAccessToken();
+  if (token) request.headers = { Authorization: `Bearer ${token}` };
+  if (signal) request.signal = signal;
+
+  const response = await fetch(
+    `/api/v1/catalog/features/by-hash/${encodeURIComponent(contentHash.toLowerCase())}`,
+    request
+  );
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error(`Track lookup failed: HTTP ${response.status} ${response.statusText}`.trim());
+  }
+
+  const body: unknown = await response.json();
+  if (!isRecord(body) || !('item' in body)) {
+    throw new Error('Track lookup response must contain an item');
+  }
+  return body.item === null ? null : parseFeature(body.item, 0);
 }
 
 function parseAudioMetadataResult(value: unknown): AudioMetadataResult {

@@ -199,9 +199,10 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     expect(transition.plan.reason).toContain('Incoming track has no kick');
     expect(transition.plan.tInSeconds).toBe(1);
     expect(transition.plan.tOutSeconds).toBe(70);
-    expect(schedule.trackStartsBeats).toEqual([0, 136]);
+    expect(schedule.trackStartOffsetsSeconds).toEqual([2, 1]);
+    expect(schedule.trackStartsBeats).toEqual([0, 132]);
     expect(transition.fadeBeats).toBe(64);
-    expect(schedule.totalBeats).toBe(336);
+    expect(schedule.totalBeats).toBe(330);
   });
 
   it('(d) safely falls back when a measured kick-present pair remains RUNG_NONE', () => {
@@ -218,8 +219,8 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     );
     expect(schedule.transitions[0]?.plan.rung).toBe('RUNG_FOUR_BAR_CROSSFADE');
     expect(schedule.transitions[0]?.plan.reason).toBe('Safety net: grid-independent 4-bar crossfade');
-    expect(schedule.trackStartsBeats).toEqual([0, 184]);
-    expect(schedule.totalBeats).toBe(384);
+    expect(schedule.trackStartsBeats).toEqual([0, 183]);
+    expect(schedule.totalBeats).toBe(380);
   });
 
   it('uses the beat-preserving safety net when a short-track planner rung maps a non-120 BPM', () => {

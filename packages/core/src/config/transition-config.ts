@@ -1,3 +1,5 @@
+export const DEFAULT_BPM_TOLERANCE = 0.10;
+
 export interface UserFacingConfig {
   entryBeat: number;
   exitBeat: number;

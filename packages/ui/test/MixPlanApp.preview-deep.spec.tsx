@@ -70,7 +70,7 @@ describe('MixPlanApp preview deep grid integration', () => {
     expect(schedule?.gainRamps).toHaveLength(2);
     expect(player.scheduleTransition).toHaveBeenCalledOnce();
     expect(player.scheduleTransition.mock.calls[0]?.[0]).toMatchObject({
-      startDelayBeats: 137,
+      startDelayBeats: 133,
       plan: schedule?.transitions[0]?.plan,
     });
     expect(player.playMix).toHaveBeenCalledWith(
@@ -79,6 +79,7 @@ describe('MixPlanApp preview deep grid integration', () => {
         schedule: expect.objectContaining({
           bpm: 120,
           trackStartsBeats: schedule?.trackStartsBeats,
+          trackStartOffsetsSeconds: [2, 1],
         }),
       })
     );

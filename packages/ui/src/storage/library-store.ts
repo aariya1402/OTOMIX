@@ -20,6 +20,7 @@ export type AnalysisStage = 'fast' | 'deep';
 
 export interface PersistedTrack {
   readonly trackId: string;
+  readonly contentHash: string;
   readonly title: string;
   readonly bpm: number;
   readonly camelotKey: string;

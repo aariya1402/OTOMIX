@@ -35,6 +35,8 @@ export interface PreviewSchedule {
   readonly bpm: number;
   readonly totalBeats: number;
   readonly trackStartsBeats: readonly number[];
+  /** Source position (seconds) to seek to before each track starts. */
+  readonly trackStartOffsetsSeconds: readonly number[];
   readonly transitions: readonly PreviewTransition[];
   readonly gainRamps: readonly PlaybackGainRamp[];
 }
@@ -64,7 +66,20 @@ export function buildPreviewSchedule(timings: readonly PreviewTrackTiming[], sam
   }
 
   const bpm = PREVIEW_TIMELINE_BPM;
-  const lengthsBeats = timings.map((timing) => (timing.durationBeats * bpm) / timing.bpm);
+  const startOffsetsBeats = timings.map((timing) =>
+    typeof timing.T0Beats === 'number' &&
+    Number.isFinite(timing.T0Beats) &&
+    timing.T0Beats >= 0 &&
+    timing.T0Beats < timing.durationBeats
+      ? timing.T0Beats
+      : 0
+  );
+  const trackStartOffsetsSeconds = timings.map((timing, index) =>
+    beatsToSeconds(startOffsetsBeats[index]!, timing.bpm)
+  );
+  const lengthsBeats = timings.map((timing, index) =>
+    ((timing.durationBeats - startOffsetsBeats[index]!) * bpm) / timing.bpm
+  );
   const framesPerBeat = beatsToSeconds(1, bpm) * sampleRate;
   const trackStartsBeats: number[] = [0];
   const transitions: PreviewTransition[] = [];
@@ -79,7 +94,9 @@ export function buildPreviewSchedule(timings: readonly PreviewTrackTiming[], sam
     const outgoingT0Beats = outgoing.T0Beats;
     const gridDataComplete =
       typeof incomingT0Beats === 'number' && Number.isFinite(incomingT0Beats) && incomingT0Beats >= 0 &&
+      incomingT0Beats < incoming.durationBeats &&
       typeof outgoingT0Beats === 'number' && Number.isFinite(outgoingT0Beats) && outgoingT0Beats >= 0 &&
+      outgoingT0Beats < outgoing.durationBeats &&
       typeof incoming.hasKick === 'boolean' &&
       typeof outgoing.hasKick === 'boolean';
 
@@ -159,5 +176,5 @@ export function buildPreviewSchedule(timings: readonly PreviewTrackTiming[], sam
     totalBeats = Math.max(totalBeats, offsetBeats + lengthsBeats[toIndex]!);
   }
 
-  return { sampleRate, bpm, totalBeats, trackStartsBeats, transitions, gainRamps };
+  return { sampleRate, bpm, totalBeats, trackStartsBeats, trackStartOffsetsSeconds, transitions, gainRamps };
 }

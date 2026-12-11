@@ -19,6 +19,8 @@ export interface PlaybackSchedule {
   readonly bpm: number;
   /** Start position (beats) of each queued track, index-aligned with the tracks passed to `playMix`. */
   readonly trackStartsBeats: readonly number[];
+  /** Source seek position (seconds) for each queued track, normally its analyzed first downbeat. */
+  readonly trackStartOffsetsSeconds?: readonly number[];
   readonly gainRamps: readonly PlaybackGainRamp[];
 }
 

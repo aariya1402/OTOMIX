@@ -15,6 +15,7 @@ import { hostileWav } from '../../workers/test/qc/hostile-fixtures';
 import type { HostileKind } from '../../workers/test/qc/hostile-fixtures';
 
 vi.mock('../src/api/client', () => ({
+  fetchTrackByHash: vi.fn().mockResolvedValue(null),
   fetchTracks: vi.fn(),
   ingestAudioMetadata: vi.fn(),
 }));

@@ -16,7 +16,9 @@ import {
 import type { AnalysisResult, DecodeResult, FileQcResult } from '../../adapter/src/ingest/decode-worker';
 
 const persistenceMocks = vi.hoisted(() => ({
+  findTrackByContentHash: vi.fn().mockResolvedValue(undefined),
   persistAnalyzed: vi.fn(),
+  persistFetchedTrack: vi.fn().mockResolvedValue(true),
   persistTrackAnalysis: vi.fn(),
 }));
 
@@ -25,7 +27,9 @@ vi.mock('../src/storage/usePersistentLibrary', () => ({
     hydrating: false,
     needsFileIds: new Set(),
     serverTrackIds: new Set(),
+    findTrackByContentHash: persistenceMocks.findTrackByContentHash,
     persistAnalyzed: persistenceMocks.persistAnalyzed,
+    persistFetchedTrack: persistenceMocks.persistFetchedTrack,
     persistTrackAnalysis: persistenceMocks.persistTrackAnalysis,
     restoreAccess: vi.fn(),
     attachPickedFile: vi.fn(),
@@ -34,6 +38,7 @@ vi.mock('../src/storage/usePersistentLibrary', () => ({
 }));
 
 vi.mock('../src/api/client', () => ({
+  fetchTrackByHash: vi.fn().mockResolvedValue(null),
   fetchTracks: vi.fn(),
   ingestAudioMetadata: vi.fn(),
 }));

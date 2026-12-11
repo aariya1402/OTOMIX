@@ -77,19 +77,54 @@ export function createCatalogFeaturesHandler(deps: CatalogFeaturesDeps) {
   };
 }
 
+export function createCatalogFeatureByHashHandler(deps: CatalogFeaturesDeps) {
+  const repo = new FeaturesRepository(deps.pool);
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const claims = (req as any).claims as { sub?: string; tenant_id?: string } | undefined;
+      if (!claims?.sub || !claims.tenant_id) {
+        res.status(403).json({ error: 'PERMISSION_DENIED', message: 'No user or tenant context' });
+        return;
+      }
+      const contentHash = req.params.hash;
+      if (typeof contentHash !== 'string' || !/^[0-9a-f]{64}$/i.test(contentHash)) {
+        res.status(400).json({ error: 'INVALID_ARGUMENT', message: 'Invalid content hash' });
+        return;
+      }
+
+      const item = await repo.findByContentHash(
+        claims.tenant_id,
+        claims.sub,
+        contentHash.toLowerCase()
+      );
+      if (!item) {
+        res.status(404).json({ error: 'NOT_FOUND' });
+        return;
+      }
+      res.status(200).json({ item });
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
 export interface MountCatalogFeaturesRouteDeps extends CatalogFeaturesDeps {
   interceptor?: (req: Request, res: Response, next: NextFunction) => void | Promise<void>;
 }
 
 export function mountCatalogFeaturesRoute(app: Express, deps: MountCatalogFeaturesRouteDeps): Express {
   const handler = createCatalogFeaturesHandler(deps);
+  const hashHandler = createCatalogFeatureByHashHandler(deps);
+  const intercept = deps.interceptor
+    ? async (req: Request, res: Response, next: NextFunction) => {
+        await deps.interceptor!(req, res, next);
+      }
+    : (_req: Request, _res: Response, next: NextFunction) => next();
+
+  app.get('/api/v1/catalog/features/by-hash/:hash', intercept, hashHandler);
   app.get(
     '/api/v1/catalog/features',
-    deps.interceptor
-      ? async (req: Request, res: Response, next: NextFunction) => {
-          await deps.interceptor!(req, res, next);
-        }
-      : (_req: Request, _res: Response, next: NextFunction) => next(),
+    intercept,
     handler
   );
   return app;

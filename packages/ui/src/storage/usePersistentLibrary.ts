@@ -27,12 +27,22 @@ export interface PersistenceOptions {
 
 export interface PersistAnalyzedInput {
   readonly track: LibraryTrack;
+  readonly contentHash: string;
   readonly fileName: string;
   readonly sizeBytes: number;
   readonly durationMs: number;
   readonly handle?: FileHandleLike | undefined;
   /** JSON metadata queued for the gateway backup. */
   readonly payload: AudioMetadataPayload;
+}
+
+export interface PersistFetchedTrackInput {
+  readonly track: LibraryTrack;
+  readonly contentHash: string;
+  readonly fileName: string;
+  readonly sizeBytes: number;
+  readonly durationMs: number;
+  readonly serverTrackId: string;
 }
 
 export type AttachPickedResult =
@@ -169,6 +179,7 @@ export function usePersistentLibrary(options: PersistenceOptions) {
 
     const record: PersistedTrack = {
       trackId: input.track.trackId,
+      contentHash: input.contentHash,
       title: input.track.title,
       bpm: input.track.bpm,
       camelotKey: input.track.camelotKey,
@@ -209,6 +220,69 @@ export function usePersistentLibrary(options: PersistenceOptions) {
     await drain(true);
     return true;
   }, [drain, refreshQueueMarkers]);
+
+  const findTrackByContentHash = useCallback(async (contentHash: string): Promise<PersistedTrack | undefined> => {
+    const store = storeRef.current;
+    if (!store) return undefined;
+    try {
+      const tracks = await store.listTracks();
+      for (let index = tracks.length - 1; index >= 0; index--) {
+        const track = tracks[index];
+        if (track?.contentHash !== contentHash) continue;
+        if (track.analysisConfigVersion !== currentAnalysisConfigVersion()) continue;
+        recordsRef.current.set(track.trackId, track);
+        if (track.serverTrackId) {
+          setServerTrackIds((current) => new Set([...current, track.serverTrackId!]));
+        }
+        return track;
+      }
+      return undefined;
+    } catch (error: unknown) {
+      const message = `Could not search saved track metadata: ${errorMessage(error)}`;
+      optionsRef.current.onStorageError(message);
+      throw error;
+    }
+  }, []);
+
+  const persistFetchedTrack = useCallback(async (input: PersistFetchedTrackInput): Promise<boolean> => {
+    const store = storeRef.current;
+    if (!store) {
+      optionsRef.current.onStorageError('Local library is unavailable; fetched track metadata could not be cached.');
+      return false;
+    }
+    const record: PersistedTrack = {
+      trackId: input.track.trackId,
+      contentHash: input.contentHash,
+      title: input.track.title,
+      bpm: input.track.bpm,
+      camelotKey: input.track.camelotKey,
+      energyStars: input.track.energyStars,
+      mixability: input.track.mixability,
+      T0Beats: input.track.T0Beats,
+      hasKick: input.track.hasKick,
+      partialFactors: (input.track.partialFactors ?? []).filter((factor): factor is PersistedPartialFactor =>
+        PERSISTED_FACTORS.includes(factor)
+      ),
+      qcIssueCodes: input.track.qcIssueCodes ?? [],
+      analysisConfigVersion: currentAnalysisConfigVersion(),
+      fileName: input.fileName,
+      sizeBytes: input.sizeBytes,
+      durationMs: input.durationMs,
+      createdAt: Date.now(),
+      analysisStage: input.track.analysisStage,
+      ...(input.track.deepAnalysis ? { deepAnalysis: input.track.deepAnalysis } : {}),
+      serverTrackId: input.serverTrackId,
+    };
+    try {
+      await store.putTrack(record);
+      recordsRef.current.set(record.trackId, record);
+      setServerTrackIds((current) => new Set([...current, input.serverTrackId]));
+      return true;
+    } catch (error: unknown) {
+      optionsRef.current.onStorageError(`Could not cache "${record.title}" locally: ${errorMessage(error)}`);
+      return false;
+    }
+  }, []);
 
   const clearNeedsFile = useCallback((trackId: string) => {
     setNeedsFileIds((current) => {
@@ -316,6 +390,8 @@ export function usePersistentLibrary(options: PersistenceOptions) {
     needsFileIds,
     serverTrackIds,
     persistAnalyzed,
+    findTrackByContentHash,
+    persistFetchedTrack,
     persistTrackAnalysis,
     clearLocalLibrary,
     restoreAccess,

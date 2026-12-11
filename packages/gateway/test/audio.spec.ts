@@ -8,6 +8,7 @@ import { PostgreSqlContainer, StartedPostgreSqlContainer } from '@testcontainers
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mountAudioRoutes } from '../src/routes/audio.js';
+import { createCatalogFeatureByHashHandler } from '../src/routes/catalog-features.js';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const TENANT_ID = 'otomix';
@@ -67,6 +68,7 @@ describe('POST /api/v1/ingest-metadata', () => {
       next();
     });
     mountAudioRoutes(app, { pool, audioDirectory });
+    app.get('/api/v1/catalog/features/by-hash/:hash', createCatalogFeatureByHashHandler({ pool }));
   }, TEST_TIMEOUT);
 
   afterAll(async () => {
@@ -77,6 +79,7 @@ describe('POST /api/v1/ingest-metadata', () => {
   }, TEST_TIMEOUT);
 
   const metadata = {
+    content_hash: 'a'.repeat(64),
     filename: 'local-track.mp3',
     duration_ms: 187_500,
     size_bytes: 78 * 1024 * 1024,
@@ -111,8 +114,26 @@ describe('POST /api/v1/ingest-metadata', () => {
     expect(Number(feature.rows[0]?.bpm)).toBe(metadata.bpm);
     expect(feature.rows[0]?.camelot_key).toBe(metadata.camelot_key);
     expect(Number(feature.rows[0]?.energy_scalar)).toBe(metadata.energy);
+    const storedHash = await adminClient.query<{ content_hash: string }>(
+      `SELECT encode(content_sha256, 'hex') AS content_hash FROM tracks WHERE track_id = $1`,
+      [result.body.track_id]
+    );
+    expect(storedHash.rows[0]?.content_hash).toBe(metadata.content_hash);
+    const lookup = await request(app).get(`/api/v1/catalog/features/by-hash/${metadata.content_hash}`);
+    expect(lookup.status).toBe(200);
+    expect(lookup.body.item).toMatchObject({
+      track_id: result.body.track_id,
+      camelot_key: metadata.camelot_key,
+    });
+    expect(Number(lookup.body.item.bpm)).toBe(metadata.bpm);
     expect(await readdir(audioDirectory)).toEqual([]);
   }, TEST_TIMEOUT);
+
+  it('rejects malformed content hashes on lookup', async () => {
+    const result = await request(app).get('/api/v1/catalog/features/by-hash/not-a-hash');
+    expect(result.status).toBe(400);
+    expect(result.body.error).toBe('INVALID_ARGUMENT');
+  });
 
   it('rejects out-of-range BPM', async () => {
     const result = await request(app)

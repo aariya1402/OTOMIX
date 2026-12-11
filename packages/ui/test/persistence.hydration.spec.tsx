@@ -1,8 +1,9 @@
 // Item 6 · IndexedDB hydration. The production store (openIndexedDbLibraryStore) runs on the
 // in-repo FakeIDBFactory; analysis and decoding are the real Essentia / FLAC paths.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { fetchTracks, ingestAudioMetadata } from '../src/api/client';
+import { fetchTrackByHash, fetchTracks, ingestAudioMetadata } from '../src/api/client';
 import { runAnalysisWorkerLocal, runDecodeWorkerLocal, runQcWorkerLocal } from '../../adapter/src/ingest/decode-worker';
 import type { AnalysisResult, DecodeResult, FileQcResult } from '../../adapter/src/ingest/decode-worker';
 import { decodeAll } from '../../workers/src/decode';
@@ -16,6 +17,7 @@ import { createFakeIndexedDb } from './helpers/fake-idb';
 import { CountingURL, ImmediateAudio, flacFile, renderApp } from './helpers/persistence-fixtures';
 
 vi.mock('../src/api/client', () => ({
+  fetchTrackByHash: vi.fn(),
   fetchTracks: vi.fn(),
   ingestAudioMetadata: vi.fn(),
 }));
@@ -27,6 +29,7 @@ vi.mock('../../adapter/src/ingest/decode-worker', () => ({
 }));
 
 const mockedFetchTracks = vi.mocked(fetchTracks);
+const mockedFetchTrackByHash = vi.mocked(fetchTrackByHash);
 const mockedIngest = vi.mocked(ingestAudioMetadata);
 
 function fileHandle(file: File, permission: () => PermissionState): FileHandleLike {
@@ -42,6 +45,7 @@ function fileHandle(file: File, permission: () => PermissionState): FileHandleLi
 function seedRecord(overrides: Partial<PersistedTrack> = {}): PersistedTrack {
   return {
     trackId: 'local-seeded',
+    contentHash: 'a'.repeat(64),
     title: 'Seeded Track',
     bpm: 126,
     camelotKey: '8A',
@@ -63,6 +67,7 @@ function seedRecord(overrides: Partial<PersistedTrack> = {}): PersistedTrack {
 describe('MixPlanApp IndexedDB persistence — hydration', () => {
   beforeEach(() => {
     mockedFetchTracks.mockReset().mockResolvedValue({ items: [], next_cursor: null });
+    mockedFetchTrackByHash.mockReset().mockResolvedValue(null);
     mockedIngest.mockReset().mockResolvedValue({
       track_id: 'server-1',
       title: 'persisted.flac',
@@ -110,6 +115,7 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
     const [stored] = factory.dump(LIBRARY_DB_NAME, 'tracks') as unknown as PersistedTrack[];
     expect(stored).toMatchObject({
       title: 'persisted.flac',
+      contentHash: createHash('sha256').update(Buffer.from(await file.arrayBuffer())).digest('hex'),
       fileName: 'persisted.flac',
       sizeBytes: file.size,
       partialFactors: ['mixability', 'energy'],
@@ -238,17 +244,37 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
     expect(factory.dump(LIBRARY_DB_NAME, 'tracks')).toHaveLength(1);
   });
 
-  it('clears local tracks and pending sync work from the UI and IndexedDB', async () => {
+  it('clears the Library UI while preserving IndexedDB metadata and pending sync work', async () => {
     const factory = createFakeIndexedDb();
     const store = await openIndexedDbLibraryStore(factory);
     await store.putTrack(seedRecord());
+    mockedFetchTracks.mockResolvedValue({
+      items: [{
+        feature_id: 'feature-server-seeded',
+        tenant_id: 'otomix',
+        track_id: 'server-seeded',
+        title: 'Server Seeded',
+        url: null,
+        schema_version: '1.0.0',
+        bpm: 126,
+        camelot_key: '8A',
+        energy_scalar: 0.5,
+        energy_stars: 3,
+        mixability: 0.5,
+        groove_mode: 'straight',
+        registry_json: { grid: { t0_seconds: 0.5, has_kick: true } },
+        analyzed_at: '2026-01-01T00:00:00.000Z',
+      }],
+      next_cursor: null,
+    });
     renderApp(store);
 
-    await screen.findByTestId('audio-upload-dropzone');
+    await screen.findByTestId('track-row-server-seeded');
     expect(screen.queryByTestId('track-row-local-seeded')).not.toBeInTheDocument();
     await store.putQueueItem({
       trackId: 'local-seeded',
       payload: {
+        content_hash: 'a'.repeat(64),
         filename: 'seeded.flac',
         duration_ms: 5000,
         size_bytes: 1234,
@@ -267,11 +293,66 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
     fireEvent.click(screen.getByTestId('clear-local-library'));
 
     await waitFor(() => {
+      expect(screen.queryByTestId('track-row-server-seeded')).not.toBeInTheDocument();
       expect(screen.queryByTestId('track-row-local-seeded')).not.toBeInTheDocument();
-      expect(factory.dump(LIBRARY_DB_NAME, 'tracks')).toHaveLength(0);
-      expect(factory.dump(LIBRARY_DB_NAME, 'syncQueue')).toHaveLength(0);
+      expect(factory.dump(LIBRARY_DB_NAME, 'tracks')).toHaveLength(1);
+      expect(factory.dump(LIBRARY_DB_NAME, 'syncQueue')).toHaveLength(1);
     });
     expect(screen.queryByTestId('storage-error')).not.toBeInTheDocument();
+  });
+
+  it('reuses server metadata by raw file hash without running analysis', async () => {
+    const file = flacFile();
+    const contentHash = createHash('sha256')
+      .update(Buffer.from(await file.arrayBuffer()))
+      .digest('hex');
+    const factory = createFakeIndexedDb();
+    const store = await openIndexedDbLibraryStore(factory);
+    mockedFetchTrackByHash.mockResolvedValue({
+      feature_id: 'feature-cached',
+      tenant_id: 'otomix',
+      track_id: 'server-cached',
+      title: 'Cached Track',
+      url: null,
+      schema_version: '1.2.0',
+      bpm: 126,
+      camelot_key: '8A',
+      energy_scalar: 0.5,
+      energy_stars: 3,
+      mixability: 0.5,
+      groove_mode: 'straight',
+      registry_json: { grid: { t0_seconds: 0.5, has_kick: true } },
+      analyzed_at: '2026-01-01T00:00:00.000Z',
+      deep_analysis: {
+        bpm: 126,
+        camelotKey: '8A',
+        energy: 0.5,
+        T0Beats: 2,
+        hasKick: true,
+        beatTicks: [2, 4, 6],
+        segments: [{ start: 0, end: 8, label: 'intro' }],
+        kickPositions: [2, 4, 6],
+      },
+    });
+    renderApp(store);
+
+    await screen.findByTestId('audio-upload-dropzone');
+    fireEvent.change(screen.getByLabelText('Browse audio files'), { target: { files: [file] } });
+
+    const row = await screen.findByTestId('track-row-server-cached');
+    expect(row).toHaveAttribute('data-analysis-stage', 'deep');
+    expect(mockedFetchTrackByHash).toHaveBeenCalledWith(contentHash);
+    expect(vi.mocked(runDecodeWorkerLocal)).not.toHaveBeenCalled();
+    expect(vi.mocked(runAnalysisWorkerLocal)).not.toHaveBeenCalled();
+    expect(vi.mocked(runQcWorkerLocal)).not.toHaveBeenCalled();
+    expect(mockedIngest).not.toHaveBeenCalled();
+    const [stored] = factory.dump(LIBRARY_DB_NAME, 'tracks') as unknown as PersistedTrack[];
+    expect(stored).toMatchObject({
+      trackId: 'server-cached',
+      contentHash,
+      deepAnalysis: { beatTicks: [2, 4, 6] },
+      serverTrackId: 'server-cached',
+    });
   });
 
   it('re-grants a prompt-state handle on click without asking for a re-pick', async () => {

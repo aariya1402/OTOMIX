@@ -60,6 +60,14 @@ let originalFetch: typeof fetch | null = null;
 let isInitialized = false;
 let storageTimer: ReturnType<typeof setTimeout> | null = null;
 
+function createSessionId(): string {
+  const cryptoApi = globalThis.crypto;
+  if (typeof cryptoApi?.randomUUID === 'function') return cryptoApi.randomUUID();
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+let sessionId = createSessionId();
+
 function truncate(value: string, maximum = MAX_STRING_LENGTH): string {
   return value.length > maximum ? `${value.slice(0, maximum)}…[truncated]` : value;
 }
@@ -138,36 +146,15 @@ function safeSanitizeValue(value: unknown): unknown {
   }
 }
 
-function isLogEntry(value: unknown): value is LogEntry {
-  if (typeof value !== 'object' || value === null) return false;
-  const entry = value as Partial<LogEntry>;
-  return (
-    typeof entry.timestamp === 'number' &&
-    (entry.level === 'info' || entry.level === 'warn' || entry.level === 'error') &&
-    typeof entry.message === 'string'
-  );
-}
-
 function normalizeEntry(entry: LogEntry): LogEntry {
   const data = entry.data === undefined ? undefined : safeSanitizeValue(entry.data);
   return {
     timestamp: Number.isFinite(entry.timestamp) ? entry.timestamp : Date.now(),
     level: entry.level,
     message: truncate(entry.message, MAX_MESSAGE_LENGTH),
+    ...(entry.sessionId ? { sessionId: truncate(entry.sessionId, 120) } : {}),
     ...(data === undefined ? {} : { data }),
   };
-}
-
-function loadFromStorage(): void {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (!stored) return;
-    const parsed: unknown = JSON.parse(stored);
-    if (!Array.isArray(parsed)) return;
-    entries.replace(parsed.filter(isLogEntry).map(normalizeEntry));
-  } catch {
-    entries.clear();
-  }
 }
 
 function saveToStorage(): void {
@@ -196,6 +183,7 @@ function addEntry(level: LogEntry['level'], message: string, data?: unknown): vo
     timestamp: Date.now(),
     level,
     message,
+    sessionId,
     ...(data === undefined ? {} : { data }),
   }));
   scheduleStorageSave();
@@ -220,7 +208,17 @@ export const logger = {
   init(): void {
     if (isInitialized || typeof window === 'undefined' || typeof document === 'undefined') return;
     isInitialized = true;
-    loadFromStorage();
+    if (storageTimer) {
+      clearTimeout(storageTimer);
+      storageTimer = null;
+    }
+    entries.clear();
+    sessionId = createSessionId();
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch (error: unknown) {
+      console.warn('[LOGGER] Could not clear persisted logs', error);
+    }
 
     const appStartedAt = performance.now();
     const logAppLoad = () => addEntry('info', '[APP] load', { elapsedMs: elapsedSince(appStartedAt) });
@@ -379,6 +377,7 @@ export const logger = {
 
   clear(): void {
     entries.clear();
+    sessionId = createSessionId();
     saveToStorage();
   },
 

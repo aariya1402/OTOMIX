@@ -2,16 +2,18 @@
 
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { useState } from 'react';
 import { MixPlanApp } from '../src/components/MixPlanApp';
 import type { LibraryTrack } from '../src/state/library';
 import type { LibraryState } from '../src/state/library';
 import type { QueueState } from '../src/state/queue';
 import { emptyLibraryState, addTracks, selectAllTracks } from '../src/state/library';
-import { emptyQueueState, addToQueue, setStarterTrack } from '../src/state/queue';
+import { emptyQueueState, addToQueue, removeFromQueue, setStarterTrack } from '../src/state/queue';
 import { fetchTracks } from '../src/api/client';
 import type { CatalogFeature } from '../src/api/client';
 
 vi.mock('../src/api/client', () => ({
+  fetchTrackByHash: vi.fn().mockResolvedValue(null),
   fetchTracks: vi.fn(),
 }));
 
@@ -77,6 +79,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
     
     // Build library state
     libraryState = addTracks(emptyLibraryState(), libraryTracks);
@@ -145,6 +148,43 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     expect(screen.getByTestId('track-row-track-wildcard')).toBeInTheDocument();
   });
 
+  it('keeps the library empty after clearing and remounting', async () => {
+    const tracks = [
+      createTrack({ trackId: 'cleared-server-a', title: 'Server Track A' }),
+      createTrack({ trackId: 'cleared-server-b', title: 'Server Track B' }),
+    ];
+    mockCatalogTracks(tracks);
+
+    const renderApp = () => render(
+      <MixPlanApp
+        libraryState={emptyLibraryState()}
+        queueState={emptyQueueState()}
+        onAddToQueue={mockOnAddToQueue}
+        onRemoveFromQueue={mockOnRemoveFromQueue}
+        onReorderQueue={mockOnReorderQueue}
+        onSetStarterTrack={mockOnSetStarterTrack}
+        onTrackSelect={mockOnTrackSelect}
+      />
+    );
+
+    const firstRender = renderApp();
+    await screen.findByTestId('track-row-cleared-server-a');
+    await screen.findByTestId('track-row-cleared-server-b');
+    expect(mockedFetchTracks).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('clear-local-library'));
+    expect(await screen.findByTestId('library-empty')).toHaveTextContent('No tracks in library');
+    expect(window.localStorage.getItem('library-cleared')).toBe('true');
+
+    firstRender.unmount();
+    renderApp();
+
+    expect(await screen.findByTestId('library-empty')).toHaveTextContent('No tracks in library');
+    expect(screen.queryByTestId('track-row-cleared-server-a')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('track-row-cleared-server-b')).not.toBeInTheDocument();
+    expect(mockedFetchTracks).toHaveBeenCalledTimes(1);
+  });
+
   it('renders QueueColumn with queue tracks', async () => {
     render(<MixPlanApp
       libraryState={libraryState}
@@ -208,6 +248,68 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Generate MixPlan' }));
 
     expect(mockOnAddToQueue).toHaveBeenCalledWith('key-match');
+  });
+
+  it('builds a consecutive BPM-compatible chain and skips later out-of-range tracks', async () => {
+    const tracks = [
+      createTrack({ trackId: 'chain-a', bpm: 120, url: '/audio/a.mp3', mixability: 0.8 }),
+      createTrack({ trackId: 'chain-b', bpm: 125, url: '/audio/b.mp3', mixability: 0.9 }),
+      createTrack({ trackId: 'chain-c', bpm: 140, url: '/audio/c.mp3', mixability: 0.7 }),
+    ];
+    libraryState = addTracks(emptyLibraryState(), tracks);
+    queueState = emptyQueueState();
+    mockCatalogTracks(tracks);
+
+    function QueueHarness() {
+      const [managedQueueState, setManagedQueueState] = useState(emptyQueueState());
+      return (
+        <MixPlanApp
+          libraryState={libraryState}
+          queueState={managedQueueState}
+          onAddToQueue={(trackId) => setManagedQueueState((state) => addToQueue(state, trackId))}
+          onRemoveFromQueue={(trackId) => setManagedQueueState((state) => removeFromQueue(state, trackId))}
+          onReorderQueue={() => {}}
+          onSetStarterTrack={(trackId) => setManagedQueueState((state) => setStarterTrack(state, trackId))}
+          onTrackSelect={() => {}}
+        />
+      );
+    }
+
+    render(<QueueHarness />);
+
+    await screen.findByTestId('track-row-chain-a');
+    fireEvent.click(screen.getByRole('button', { name: 'Generate MixPlan' }));
+
+    expect(await screen.findByTestId('queue-row-chain-a')).toBeInTheDocument();
+    expect(await screen.findByTestId('queue-row-chain-b')).toBeInTheDocument();
+    expect(screen.queryByTestId('queue-row-chain-c')).not.toBeInTheDocument();
+  });
+
+  it('uses the BPM tolerance from UserFacingConfig when provided', async () => {
+    const tracks = [
+      createTrack({ trackId: 'configured-a', bpm: 120, url: '/audio/a.mp3', mixability: 0.8 }),
+      createTrack({ trackId: 'configured-b', bpm: 125, url: '/audio/b.mp3', mixability: 0.9 }),
+    ];
+    libraryState = addTracks(emptyLibraryState(), tracks);
+    queueState = emptyQueueState();
+    mockCatalogTracks(tracks);
+
+    render(<MixPlanApp
+      libraryState={libraryState}
+      queueState={queueState}
+      userConfig={{ bpmTolerance: 0.03 }}
+      onAddToQueue={mockOnAddToQueue}
+      onRemoveFromQueue={mockOnRemoveFromQueue}
+      onReorderQueue={mockOnReorderQueue}
+      onSetStarterTrack={mockOnSetStarterTrack}
+      onTrackSelect={mockOnTrackSelect}
+    />);
+
+    await screen.findByTestId('track-row-configured-a');
+    fireEvent.click(screen.getByRole('button', { name: 'Generate MixPlan' }));
+
+    expect(mockOnAddToQueue).toHaveBeenCalledWith('configured-a');
+    expect(mockOnAddToQueue).not.toHaveBeenCalledWith('configured-b');
   });
 
   it('marks selectable tracks correctly (excludes low mixability and wildcards)', async () => {

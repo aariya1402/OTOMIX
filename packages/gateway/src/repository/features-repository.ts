@@ -24,6 +24,10 @@ export interface FeatureRow {
   analyzed_at: string;
 }
 
+export interface FeatureByHashRow extends FeatureRow {
+  deep_analysis: object | null;
+}
+
 export class FeaturesRepository extends BaseRepository {
   constructor(pool: Pool) {
     super(pool);
@@ -35,6 +39,35 @@ export class FeaturesRepository extends BaseRepository {
         'SELECT * FROM features ORDER BY feature_id DESC'
       );
       return result.rows;
+    });
+  }
+
+  async findByContentHash(
+    tenantId: string,
+    ownerId: string,
+    contentHash: string
+  ): Promise<FeatureByHashRow | null> {
+    return this.withTenant(tenantId as TenantId, async (client) => {
+      const result = await client.query<FeatureByHashRow>(
+        `
+        SELECT f.feature_id, f.tenant_id, f.track_id, f.url,
+               COALESCE(NULLIF(f.title, ''), f.track_id::text) AS title,
+               f.schema_version, f.bpm, f.camelot_key, f.energy_scalar,
+               f.energy_stars, f.mixability, f.groove_mode, f.registry_json,
+               f.registry_json -> 'deep_analysis' AS deep_analysis, f.analyzed_at
+        FROM tracks t
+        INNER JOIN features f
+          ON f.track_id = t.track_id
+         AND f.tenant_id = t.tenant_id
+        WHERE t.tenant_id = current_setting('app.tenant_id', true)
+          AND t.owner_id = $1
+          AND t.content_sha256 = decode($2, 'hex')
+        ORDER BY f.analyzed_at DESC
+        LIMIT 1
+        `,
+        [ownerId, contentHash]
+      );
+      return result.rows[0] ?? null;
     });
   }
 

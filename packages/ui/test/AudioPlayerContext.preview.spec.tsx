@@ -58,6 +58,14 @@ class FakeAudio extends EventTarget {
   readonly duration = 1;
   readonly readyState = 1;
   readonly currentSrc = 'blob:audio';
+  private currentTimeValue = 0;
+  get currentTime(): number {
+    return this.currentTimeValue;
+  }
+  set currentTime(value: number) {
+    this.currentTimeValue = value;
+    this.dispatchEvent(new Event('seeked'));
+  }
   src = '';
   preload = '';
   paused = true;
@@ -212,6 +220,36 @@ describe('AudioPlayerContext scheduled playback (P08-T06-S01-M01)', () => {
     expect(finished).toBe(false);
     await act(async () => endAudio(1));
     await waitFor(() => expect(finished).toBe(true));
+  });
+
+  it('seeks to each analyzed downbeat and crossfades on the scheduled beat', async () => {
+    renderPlayer();
+    const controller = createPreviewController({ player: api, leadBeats: 0 });
+    const previewTracks = [
+      { ...tracks[0]!, bpm: 120, durationBeats: 0.4, T0Beats: 0.1, hasKick: false },
+      { ...tracks[1]!, bpm: 120, durationBeats: 0.4, T0Beats: 0.15, hasKick: false },
+    ];
+    const running = controller.preview(previewTracks);
+
+    await waitFor(() => expect(FakeAudio.instances[1]?.play).toHaveBeenCalledOnce());
+    expect(FakeAudio.instances[0]!.currentTime).toBeCloseTo(0.05);
+    expect(FakeAudio.instances[1]!.currentTime).toBeCloseTo(0.075);
+
+    const schedule = controller.getState().schedule!;
+    expect(schedule.gainRamps).toHaveLength(2);
+    const context = FakeAudioContext.instances[0]!;
+    const [, gainA, gainB] = context.gains as [FakeGain, FakeGain, FakeGain];
+    expect(gainA.gain.linearRampToValueAtTime).toHaveBeenCalledWith(
+      0,
+      CONTEXT_TIME + secondsAt(schedule.gainRamps[0]!.endBeat, schedule.bpm)
+    );
+    expect(gainB.gain.linearRampToValueAtTime).toHaveBeenCalledWith(
+      1,
+      CONTEXT_TIME + secondsAt(schedule.gainRamps[1]!.endBeat, schedule.bpm)
+    );
+
+    await act(async () => endAudio(1));
+    await running;
   });
 
   it('(f) without an AudioWorklet the gain ramps still apply to the native track gains', async () => {

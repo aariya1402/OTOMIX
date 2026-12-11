@@ -2,7 +2,7 @@
 // The real api client runs against a stubbed fetch, so these tests also prove what goes over the wire.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { fetchTracks } from '../src/api/client';
+import { fetchTrackByHash, fetchTracks } from '../src/api/client';
 import { runAnalysisWorkerLocal, runDecodeWorkerLocal, runQcWorkerLocal } from '../../adapter/src/ingest/decode-worker';
 import type { AnalysisResult, DecodeResult, FileQcResult } from '../../adapter/src/ingest/decode-worker';
 import { decodeAll } from '../../workers/src/decode';
@@ -15,7 +15,7 @@ import { CountingURL, ImmediateAudio, flacFile, renderApp } from './helpers/pers
 
 vi.mock('../src/api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/api/client')>();
-  return { ...actual, fetchTracks: vi.fn() };
+  return { ...actual, fetchTrackByHash: vi.fn().mockResolvedValue(null), fetchTracks: vi.fn() };
 });
 
 vi.mock('../../adapter/src/ingest/decode-worker', () => ({
@@ -49,6 +49,7 @@ describe('MixPlanApp IndexedDB persistence — sync queue', () => {
 
   beforeEach(() => {
     vi.mocked(fetchTracks).mockReset().mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(fetchTrackByHash).mockReset().mockResolvedValue(null);
     vi.mocked(runDecodeWorkerLocal).mockReset().mockImplementation(
       async (bytes, format) => (await decodeAll(bytes, format, 't', 's')) as DecodeResult
     );

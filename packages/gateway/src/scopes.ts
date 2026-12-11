@@ -32,6 +32,7 @@ export const ROUTE_SCOPES: RouteScopeEntry[] = [
   { method: 'POST', path: '/api/v1/ingest', scopes: ['local:process'] },
   { method: 'POST', path: '/api/v1/ingest-metadata', scopes: ['local:process'] },
   { method: 'GET', path: '/api/v1/catalog/features', scopes: ['user:read'] },
+  { method: 'GET', path: '/api/v1/catalog/features/by-hash/{hash}', scopes: ['user:read'] },
   { method: 'GET', path: '/audio/{tenantId}/{filename}', scopes: ['user:read'] },
   { method: 'POST', path: '/api/v1/sets', scopes: ['local:process'] },
   { method: 'GET', path: '/api/v1/sets', scopes: ['local:process'] },

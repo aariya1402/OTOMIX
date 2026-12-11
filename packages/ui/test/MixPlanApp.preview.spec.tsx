@@ -7,6 +7,7 @@ import { fetchAudioBlob, fetchTracks } from '../src/api/client';
 import type { CatalogFeature } from '../src/api/client';
 
 vi.mock('../src/api/client', () => ({
+  fetchTrackByHash: vi.fn().mockResolvedValue(null),
   fetchTracks: vi.fn(),
   fetchAudioBlob: vi.fn(),
 }));

@@ -5,6 +5,7 @@ import { emptyLibraryState } from '../src/state/library';
 import { emptyQueueState } from '../src/state/queue';
 
 vi.mock('../src/api/client', () => ({
+  fetchTrackByHash: () => new Promise<never>(() => {}),
   fetchTracks: () => new Promise<never>(() => {}),
 }));
 

@@ -1,4 +1,4 @@
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import express from 'express';
 import type { Express, NextFunction, Request, Response } from 'express';
 import type { Pool } from 'pg';
@@ -14,6 +14,7 @@ export interface AudioRoutesDeps {
 }
 
 interface AudioMetadataPayload {
+  content_hash: string;
   filename: string;
   duration_ms: number;
   size_bytes: number;
@@ -42,6 +43,8 @@ function parseAudioMetadata(value: unknown): AudioMetadataPayload | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const body = value as Record<string, unknown>;
   if (
+    typeof body.content_hash !== 'string' ||
+    !/^[0-9a-f]{64}$/i.test(body.content_hash) ||
     typeof body.filename !== 'string' ||
     typeof body.title !== 'string' ||
     typeof body.duration_ms !== 'number' ||
@@ -86,6 +89,7 @@ function parseAudioMetadata(value: unknown): AudioMetadataPayload | null {
   if (extension !== 'mp3' && extension !== 'wav' && extension !== 'flac') return null;
 
   return {
+    content_hash: body.content_hash.toLowerCase(),
     filename,
     duration_ms: body.duration_ms,
     size_bytes: body.size_bytes,
@@ -165,16 +169,7 @@ async function handleMetadataIngest(
     await setTenantId(client, claims.tenant_id);
 
     const durationMs = metadata.duration_ms;
-    const fingerprint = JSON.stringify({
-      tenantId: claims.tenant_id,
-      ownerId: claims.sub,
-      filename: metadata.filename,
-      title: metadata.title,
-      size: metadata.size_bytes,
-      durationMs,
-      nonce: randomUUID(),
-    });
-    const contentSha256 = createHash('sha256').update(fingerprint).digest();
+    const contentSha256 = Buffer.from(metadata.content_hash, 'hex');
     const trackId = await commitIngestTransaction(client, {
       tenantId: claims.tenant_id,
       ownerId: claims.sub,

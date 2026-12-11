@@ -138,6 +138,41 @@ function waitForMetadata(audio: HTMLAudioElement, signal: AbortSignal): Promise<
   });
 }
 
+function seekTo(audio: HTMLAudioElement, seconds: number, signal: AbortSignal): Promise<void> {
+  if (!Number.isFinite(seconds) || seconds < 0 || seconds >= audio.duration) {
+    return Promise.reject(new RangeError('Preview track start offset is outside the audio duration'));
+  }
+  if (seconds === 0 || audio.currentTime === seconds) return Promise.resolve();
+
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      audio.removeEventListener('seeked', onSeeked);
+      audio.removeEventListener('error', onError);
+      signal.removeEventListener('abort', onAbort);
+    };
+    const onSeeked = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error(`Audio seek failed: ${audio.currentSrc || audio.src}`));
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException('Playback was stopped', 'AbortError'));
+    };
+    audio.addEventListener('seeked', onSeeked);
+    audio.addEventListener('error', onError);
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    audio.currentTime = seconds;
+  });
+}
+
 function waitForEnded(audio: HTMLAudioElement, signal: AbortSignal): Promise<void> {
   if (audio.ended) return Promise.resolve();
   return new Promise((resolve, reject) => {
@@ -303,12 +338,23 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     if (schedule.trackStartsBeats.length !== tracks.length) {
       throw new Error('Preview schedule does not match the queued tracks');
     }
+    if (
+      schedule.trackStartOffsetsSeconds !== undefined &&
+      schedule.trackStartOffsetsSeconds.length !== tracks.length
+    ) {
+      throw new Error('Preview source offsets do not match the queued tracks');
+    }
     const { context } = engine;
     // unit boundary: beats -> seconds (all AudioParam times below)
     const at = (beats: number) => schedule.startAt + beatsToSeconds(beats, schedule.bpm);
     let lastEnded: Promise<void> = Promise.resolve();
     for (const [index, track] of tracks.entries()) {
       const prepared = await prepareAudio(track, session, engine, index === 0 ? 1 : 0);
+      await seekTo(
+        prepared.audio,
+        schedule.trackStartOffsetsSeconds?.[index] ?? 0,
+        session.controller.signal
+      );
       for (const ramp of schedule.gainRamps) {
         if (ramp.trackIndex !== index) continue;
         prepared.gain.gain.setValueAtTime(ramp.startGain, at(ramp.startBeat));
