@@ -355,6 +355,25 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
     });
   });
 
+  it('defaults saved tracks without a QC verdict to not-checked', async () => {
+    const file = flacFile();
+    const contentHash = createHash('sha256')
+      .update(Buffer.from(await file.arrayBuffer()))
+      .digest('hex');
+    const factory = createFakeIndexedDb();
+    const store = await openIndexedDbLibraryStore(factory);
+    await store.putTrack(seedRecord({ contentHash, fileName: file.name }));
+    renderApp(store);
+
+    await screen.findByTestId('audio-upload-dropzone');
+    fireEvent.change(screen.getByLabelText('Browse audio files'), { target: { files: [file] } });
+
+    expect(await screen.findByTestId('track-row-local-seeded')).toBeInTheDocument();
+    expect(screen.getByTestId('qc-status-local-seeded')).toHaveTextContent('❌');
+    expect(screen.getByTestId('qc-status-local-seeded')).toHaveAttribute('aria-label', 'QC not checked');
+    expect(vi.mocked(runQcWorkerLocal)).not.toHaveBeenCalled();
+  });
+
   it('re-grants a prompt-state handle on click without asking for a re-pick', async () => {
     const factory = createFakeIndexedDb();
     const store = await openIndexedDbLibraryStore(factory);

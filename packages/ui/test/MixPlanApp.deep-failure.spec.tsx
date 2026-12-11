@@ -150,8 +150,9 @@ describe('MixPlanApp deep analysis failure', () => {
       target: { files: [file] },
     });
 
-    expect(await screen.findByTestId(/^track-row-local-/)).toBeInTheDocument();
+    const row = await screen.findByTestId(/^track-row-local-/);
+    expect(row).toHaveAttribute('data-analysis-stage', 'fast');
     await waitFor(() => expect(mockedRunDeepAnalysisWorkerLocal).toHaveBeenCalledOnce());
-    expect(screen.getByTestId(/^track-row-local-/)).toBeInTheDocument();
+    expect(row).toHaveAttribute('data-analysis-stage', 'fast');
   }, 30000);
 });

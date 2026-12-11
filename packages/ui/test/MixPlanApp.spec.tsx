@@ -5,7 +5,11 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { useState } from 'react';
 import { MixPlanApp } from '../src/components/MixPlanApp';
 import { ingestLocal } from '../../adapter/src/ingest/ingest-local';
-import { runAnalysisWorkerLocal } from '../../adapter/src/ingest/decode-worker';
+import {
+  runAnalysisWorkerLocal,
+  runDeepAnalysisWorkerLocal,
+  runQcWorkerLocal,
+} from '../../adapter/src/ingest/decode-worker';
 import type { LibraryTrack } from '../src/state/library';
 import type { LibraryState } from '../src/state/library';
 import type { QueueState } from '../src/state/queue';
@@ -17,6 +21,13 @@ import type { CatalogFeature } from '../src/api/client';
 vi.mock('../src/api/client', () => ({
   fetchTrackByHash: vi.fn().mockResolvedValue(null),
   fetchTracks: vi.fn(),
+  ingestAudioMetadata: vi.fn().mockResolvedValue({
+    track_id: 'server-track',
+    title: 'batch-upload.wav',
+    bpm: 128,
+    camelot_key: '8A',
+    energy: 0.5,
+  }),
 }));
 
 vi.mock('../../adapter/src/ingest/ingest-local', async (importOriginal) => {
@@ -34,6 +45,8 @@ vi.mock('../../adapter/src/ingest/decode-worker', () => ({
 const mockedFetchTracks = vi.mocked(fetchTracks);
 const mockedIngestLocal = vi.mocked(ingestLocal);
 const mockedRunAnalysisWorkerLocal = vi.mocked(runAnalysisWorkerLocal);
+const mockedRunQcWorkerLocal = vi.mocked(runQcWorkerLocal);
+const mockedRunDeepAnalysisWorkerLocal = vi.mocked(runDeepAnalysisWorkerLocal);
 
 const createTrack = (overrides: Partial<LibraryTrack> = {}): LibraryTrack => ({
   trackId: 'track-1',
@@ -132,6 +145,8 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     vi.clearAllMocks();
     mockedIngestLocal.mockReset();
     mockedRunAnalysisWorkerLocal.mockReset();
+    mockedRunQcWorkerLocal.mockReset();
+    mockedRunDeepAnalysisWorkerLocal.mockReset();
     window.localStorage.clear();
     
     // Build library state
@@ -249,8 +264,19 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
       displayMetadata: { title: filename },
     }));
     mockedRunAnalysisWorkerLocal.mockResolvedValue({
+      ok: true,
+      value: {
+        bpm: 128,
+        camelotKey: '8A',
+        energy: 0.5,
+        T0Beats: 0,
+        hasKick: true,
+      },
+    });
+    mockedRunQcWorkerLocal.mockResolvedValue({ ok: true, value: { ok: true, issues: [] } });
+    mockedRunDeepAnalysisWorkerLocal.mockResolvedValue({
       ok: false,
-      error: { code: 'ANALYSIS_FAILED', message: 'Stop after creating the local track' },
+      error: { code: 'ANALYSIS_FAILED', message: 'Deep test complete' },
     });
     vi.stubGlobal('Audio', ImmediateAudio);
     vi.stubGlobal('URL', TestURL);
@@ -286,6 +312,85 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
       'valid-a.wav',
       'valid-b.wav',
     ]);
+  });
+
+  it('frees PCM after deep analysis fails for a track without a QC report', async () => {
+    mockedIngestLocal.mockImplementation(async ({ filename }) => ({
+      format: 'wav',
+      sampleRate: 44_100,
+      pcm: new Float32Array(16),
+      sha256: 'fast-phase-hash',
+      durationMs: 1000,
+      displayMetadata: { title: filename },
+    }));
+    mockedRunAnalysisWorkerLocal.mockResolvedValue({
+      ok: true,
+      value: {
+        bpm: 128,
+        camelotKey: '8A',
+        energy: 0.5,
+        T0Beats: 0,
+        hasKick: true,
+      },
+    });
+    mockedRunDeepAnalysisWorkerLocal.mockResolvedValue({
+      ok: false,
+      error: { code: 'ANALYSIS_FAILED', message: 'Deep test complete' },
+    });
+    const freedPcmLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.stubGlobal('Audio', ImmediateAudio);
+    vi.stubGlobal('URL', TestURL);
+
+    render(<MixPlanApp
+      libraryState={emptyLibraryState()}
+      queueState={emptyQueueState()}
+      onAddToQueue={mockOnAddToQueue}
+      onRemoveFromQueue={mockOnRemoveFromQueue}
+      onReorderQueue={mockOnReorderQueue}
+      onSetStarterTrack={mockOnSetStarterTrack}
+      onTrackSelect={mockOnTrackSelect}
+    />);
+
+    await screen.findByTestId('audio-upload-dropzone');
+    fireEvent.change(screen.getByLabelText('Browse audio files'), {
+      target: { files: [createSizedUpload('fast-track.wav', 1024)] },
+    });
+
+    const row = await screen.findByTestId(/^track-row-local-/);
+    expect(row).toHaveAttribute('data-analysis-stage', 'fast');
+    await waitFor(() => expect(mockedRunDeepAnalysisWorkerLocal).toHaveBeenCalledOnce());
+    const trackId = row.getAttribute('data-testid')?.replace('track-row-', '');
+    await waitFor(() => {
+      expect(freedPcmLog).toHaveBeenCalledWith('[PIPELINE] Freed PCM memory for trackId:', trackId);
+    });
+  });
+
+  it('does not add a QC-rejected file when ingest reports a rejection', async () => {
+    mockedIngestLocal.mockRejectedValue(
+      new Error('INVALID_ARGUMENT: File QC rejected the file: DISCONTINUITY_DETECTED')
+    );
+    vi.stubGlobal('Audio', ImmediateAudio);
+    vi.stubGlobal('URL', TestURL);
+
+    render(<MixPlanApp
+      libraryState={emptyLibraryState()}
+      queueState={emptyQueueState()}
+      onAddToQueue={mockOnAddToQueue}
+      onRemoveFromQueue={mockOnRemoveFromQueue}
+      onReorderQueue={mockOnReorderQueue}
+      onSetStarterTrack={mockOnSetStarterTrack}
+      onTrackSelect={mockOnTrackSelect}
+    />);
+
+    await screen.findByTestId('audio-upload-dropzone');
+    fireEvent.change(screen.getByLabelText('Browse audio files'), {
+      target: { files: [createSizedUpload('qc-rejected.wav', 1024)] },
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('File QC rejected the file');
+    expect(screen.queryByTestId(/^track-row-local-/)).not.toBeInTheDocument();
+    expect(mockOnAddToQueue).not.toHaveBeenCalled();
+    expect(mockedRunAnalysisWorkerLocal).not.toHaveBeenCalled();
   });
 
   it('renders QueueColumn with queue tracks', async () => {
@@ -350,7 +455,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     await screen.findByTestId('track-row-tempo-match');
     fireEvent.click(screen.getByRole('button', { name: 'Generate MixPlan' }));
 
-    expect(mockOnAddToQueue).toHaveBeenCalledWith('key-match');
+    expect(mockOnAddToQueue).toHaveBeenCalledWith('tempo-match');
   });
 
   it('builds a consecutive BPM-compatible chain and skips later out-of-range tracks', async () => {
@@ -388,7 +493,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     expect(screen.queryByTestId('queue-row-chain-c')).not.toBeInTheDocument();
   });
 
-  it('uses the BPM tolerance from UserFacingConfig when provided', async () => {
+  it('uses the configured BPM difference tolerance as a hard chain filter', async () => {
     const tracks = [
       createTrack({ trackId: 'configured-a', bpm: 120, url: '/audio/a.mp3', mixability: 0.8 }),
       createTrack({ trackId: 'configured-b', bpm: 125, url: '/audio/b.mp3', mixability: 0.9 }),
@@ -400,12 +505,12 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     render(<MixPlanApp
       libraryState={libraryState}
       queueState={queueState}
-      userConfig={{ bpmTolerance: 0.03 }}
       onAddToQueue={mockOnAddToQueue}
       onRemoveFromQueue={mockOnRemoveFromQueue}
       onReorderQueue={mockOnReorderQueue}
       onSetStarterTrack={mockOnSetStarterTrack}
       onTrackSelect={mockOnTrackSelect}
+      userConfig={{ bpmTolerance: 0.02 }}
     />);
 
     await screen.findByTestId('track-row-configured-a');

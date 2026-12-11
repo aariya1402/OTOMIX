@@ -57,6 +57,8 @@ describe('LibraryColumn (P08-T02-S01-M01)', () => {
     expect(screen.getByTestId('key-track-a')).toHaveTextContent('8A');
     expect(screen.getByTestId('energy-track-a')).toHaveTextContent('★★★☆☆');
     expect(screen.getByTestId('mixability-track-a')).toHaveTextContent('80%');
+    expect(screen.getByTestId('qc-status-track-a')).toHaveTextContent('❌');
+    expect(screen.getByTestId('qc-status-track-a')).toHaveAttribute('aria-label', 'QC not checked');
 
     // Check track-b
     expect(screen.getByTestId('bpm-track-b')).toHaveTextContent('124.5 BPM');
@@ -102,6 +104,62 @@ describe('LibraryColumn (P08-T02-S01-M01)', () => {
 
     expect(screen.getByTestId('wildcard-badge-wildcard')).toHaveTextContent('Wildcard');
     expect(screen.queryByTestId('wildcard-badge-normal')).not.toBeInTheDocument();
+  });
+
+  it('renders the icon and accessible status for every QC state', () => {
+    const tracks = [
+      createTrack({ trackId: 'pending', qcStatus: 'pending' }),
+      createTrack({ trackId: 'clean', qcStatus: 'clean' }),
+      createTrack({ trackId: 'warning', qcStatus: 'warning', qcIssueCodes: ['CLICK_DETECTED'] }),
+      createTrack({ trackId: 'rejected', qcStatus: 'rejected', qcIssueCodes: ['DISCONTINUITY_DETECTED'] }),
+      createTrack({ trackId: 'not-checked', qcStatus: 'not-checked' }),
+    ];
+    render(
+      <LibraryColumn
+        tracks={tracks}
+        loading={false}
+        selectableIds={tracks.map((track) => track.trackId)}
+        onTrackClick={mockOnTrackClick}
+      />
+    );
+
+    expect(screen.getByTestId('qc-status-pending')).toHaveTextContent('⏳');
+    expect(screen.getByTestId('qc-status-pending')).toHaveAttribute('aria-label', 'QC pending');
+    expect(screen.getByTestId('qc-status-clean')).toHaveTextContent('✅');
+    expect(screen.getByTestId('qc-status-clean')).toHaveAttribute('aria-label', 'QC passed');
+    expect(screen.getByTestId('qc-status-warning')).toHaveTextContent('⚠️');
+    expect(screen.getByTestId('qc-status-warning')).toHaveAttribute('title', 'QC: CLICK_DETECTED');
+    expect(screen.getByTestId('qc-status-rejected')).toHaveTextContent('❌');
+    expect(screen.getByTestId('qc-status-rejected')).toHaveAttribute('title', 'QC: DISCONTINUITY_DETECTED');
+    expect(screen.getByTestId('qc-status-not-checked')).toHaveTextContent('❌');
+    expect(screen.getByTestId('qc-status-not-checked')).toHaveAttribute('aria-label', 'QC not checked');
+  });
+
+  it('shows QC progress only while tracks remain pending QC', () => {
+    const tracks = [createTrack({ qcStatus: 'pending' })];
+    const { rerender } = render(
+      <LibraryColumn
+        tracks={tracks}
+        loading={false}
+        selectableIds={['track-1']}
+        onTrackClick={mockOnTrackClick}
+        qcProgress={{ completed: 3, total: 10 }}
+      />
+    );
+
+    expect(screen.getByTestId('qc-progress')).toHaveTextContent('QC Progress: 3 / 10 completed');
+    expect((screen.getByLabelText('QC progress') as HTMLProgressElement).value).toBe(3);
+
+    rerender(
+      <LibraryColumn
+        tracks={[createTrack({ qcStatus: 'clean' })]}
+        loading={false}
+        selectableIds={['track-1']}
+        onTrackClick={mockOnTrackClick}
+        qcProgress={{ completed: 10, total: 10 }}
+      />
+    );
+    expect(screen.queryByTestId('qc-progress')).not.toBeInTheDocument();
   });
 
   it('calls onTrackClick when a track row is clicked', () => {

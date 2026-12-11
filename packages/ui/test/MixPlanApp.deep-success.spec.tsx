@@ -171,7 +171,20 @@ describe('MixPlanApp deep analysis persistence', () => {
     vi.stubGlobal('Audio', ImmediateAudio);
     vi.stubGlobal('URL', TestURL);
     persistenceMocks.persistTrackAnalysis.mockResolvedValue(true);
-    mockedRunDeepAnalysisWorkerLocal.mockResolvedValue({
+    let releaseDeep: ((result: Awaited<ReturnType<typeof runDeepAnalysisWorkerLocal>>) => void) | undefined;
+    mockedRunDeepAnalysisWorkerLocal.mockImplementation(() => new Promise((resolve) => {
+      releaseDeep = resolve;
+    }));
+
+    renderApp();
+    await uploadFile();
+
+    const row = await screen.findByTestId(/^track-row-local-/);
+    expect(row).toHaveAttribute('data-analysis-stage', 'fast');
+    await waitFor(() => expect(mockedRunDeepAnalysisWorkerLocal).toHaveBeenCalledOnce());
+    expect(persistenceMocks.persistTrackAnalysis).not.toHaveBeenCalled();
+
+    releaseDeep?.({
       ok: true,
       value: {
         beatTicks: [1, 2],
@@ -185,9 +198,6 @@ describe('MixPlanApp deep analysis persistence', () => {
       },
     });
 
-    renderApp();
-    await uploadFile();
-
     await waitFor(() => expect(persistenceMocks.persistTrackAnalysis).toHaveBeenCalledOnce());
     const updatedTrack = persistenceMocks.persistTrackAnalysis.mock.calls[0]?.[0];
     expect(updatedTrack).toMatchObject({
@@ -198,11 +208,10 @@ describe('MixPlanApp deep analysis persistence', () => {
         segments: [],
       },
     });
-    const row = await screen.findByTestId(/^track-row-local-/);
     expect(row).toHaveAttribute('data-analysis-stage', 'deep');
   }, 30000);
 
-  it('keeps the track at fast and surfaces storage error when deep persistence fails', async () => {
+  it('keeps the fast stage and surfaces a storage error when deep persistence fails', async () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>());
     vi.stubGlobal('Audio', ImmediateAudio);
     vi.stubGlobal('URL', TestURL);

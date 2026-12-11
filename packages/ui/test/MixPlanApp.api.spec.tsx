@@ -224,11 +224,13 @@ describe('MixPlanApp catalog integration', () => {
     expect(analyzedPcm?.length).toBeGreaterThan(44100 * 4);
     expect(mockedRunAnalysisWorkerLocal.mock.calls[0]?.[1]).toBe(44100);
 
-    // (e) no sync while analysis is still running
-    expect(await screen.findByText(file.name)).toBeInTheDocument();
+    // The local track is visible while Fast Analysis is still pending.
+    const fastRow = await screen.findByTestId(/^track-row-local-/);
+    expect(fastRow).toHaveAttribute('data-analysis-stage', 'fast');
     expect(mockedIngestAudioMetadata).not.toHaveBeenCalled();
 
     releaseAnalysis();
+    expect(await screen.findByText(file.name)).toBeInTheDocument();
     await waitFor(() => expect(mockedIngestAudioMetadata).toHaveBeenCalledOnce());
 
     // (b)(c)(d) real values, not the old mock constants
@@ -301,7 +303,7 @@ describe('MixPlanApp catalog integration', () => {
     assertNoAudioUpload(fetchSpy);
   }, 30000);
 
-  it('keeps the local track, skips sync and shows an analysis error when analysis fails', async () => {
+  it('keeps the local track but does not sync when fast analysis fails', async () => {
     mockedFetchTracks.mockResolvedValue({ items: [], next_cursor: null });
     const fetchSpy = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', fetchSpy);
@@ -320,6 +322,7 @@ describe('MixPlanApp catalog integration', () => {
     expect(await screen.findByTestId('analysis-error')).toHaveTextContent('ANALYSIS_FAILED');
     expect(screen.queryByTestId('sync-error')).not.toBeInTheDocument();
     expect(screen.getByText(file.name)).toBeInTheDocument();
+    expect(screen.getByTestId(/^track-row-local-/)).toHaveAttribute('data-analysis-stage', 'fast');
     expect(mockedIngestAudioMetadata).not.toHaveBeenCalled();
     assertNoAudioUpload(fetchSpy);
   }, 30000);
@@ -347,27 +350,44 @@ describe('MixPlanApp catalog integration', () => {
   it.each([
     ['discontinuity', 'DISCONTINUITY_DETECTED'],
     ['truePeakReject', 'TRUE_PEAK_EXCEEDED'],
-  ] as const)('rejects a hostile %s file with INVALID_ARGUMENT and never adds the track', async (kind, code) => {
+  ] as const)('keeps a QC-flagged %s file in the library with a warning', async (kind, code) => {
     mockedFetchTracks.mockResolvedValue({ items: [], next_cursor: null });
     const fetchSpy = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', fetchSpy);
     vi.stubGlobal('Audio', ImmediateAudio);
     vi.stubGlobal('URL', TestURL);
     useRealDecodeTransport();
-    useRealAnalysisTransport();
+    mockedRunAnalysisWorkerLocal.mockResolvedValue({
+      ok: true,
+      value: {
+        bpm: 128,
+        camelotKey: '8A',
+        energy: 0.5,
+        T0Beats: 0,
+        hasKick: true,
+      },
+    });
+    mockedIngestAudioMetadata.mockResolvedValue({
+      track_id: 'server-track',
+      title: `${kind}.wav`,
+      bpm: 128,
+      camelot_key: '8A',
+      energy: 0.5,
+    });
     renderApp();
 
     const file = createWavFile(kind);
     await selectFlac(file);
 
-    // (c) error names INVALID_ARGUMENT and the detector code; the track is absent
-    const alert = await screen.findByText(/Unable to process local audio/);
-    expect(alert).toHaveTextContent('INVALID_ARGUMENT');
-    expect(alert).toHaveTextContent(code);
-    expect(screen.queryByText(file.name)).not.toBeInTheDocument();
-    expect(screen.queryByTestId(/^track-row-local-/)).not.toBeInTheDocument();
-    expect(mockedRunAnalysisWorkerLocal).not.toHaveBeenCalled();
-    expect(mockedIngestAudioMetadata).not.toHaveBeenCalled();
+    const row = await screen.findByTestId(/^track-row-local-/);
+    expect(row).toBeInTheDocument();
+    const status = await screen.findByTestId(/^qc-status-local-/);
+    expect(status).toHaveAttribute('aria-label', 'QC warning');
+    expect(status).toHaveAttribute('title', expect.stringContaining(code));
+    expect(await screen.findByTestId(/^qc-badge-local-/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(mockedRunQcWorkerLocal).toHaveBeenCalledOnce();
+    await waitFor(() => expect(mockedRunAnalysisWorkerLocal).toHaveBeenCalledOnce());
     // (d) no audio bytes reach /api/v1/ingest
     assertNoAudioUpload(fetchSpy);
   }, 30000);
@@ -395,6 +415,10 @@ describe('MixPlanApp catalog integration', () => {
     // (e) the flagged track is added, carries the QC marker, and still goes on to analysis
     const badge = await screen.findByTestId(/^qc-badge-local-/);
     expect(badge).toHaveAttribute('title', expect.stringContaining('CLICK_DETECTED'));
+    const status = await screen.findByTestId(/^qc-status-local-/);
+    expect(status).toHaveTextContent('⚠️');
+    expect(status).toHaveAttribute('aria-label', 'QC warning');
+    expect(status).toHaveAttribute('title', expect.stringContaining('CLICK_DETECTED'));
     expect(screen.getByText(file.name)).toBeInTheDocument();
     await waitFor(() => expect(mockedRunAnalysisWorkerLocal).toHaveBeenCalledOnce());
     expect(screen.queryByText(/INVALID_ARGUMENT/)).not.toBeInTheDocument();

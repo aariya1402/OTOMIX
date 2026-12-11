@@ -4,6 +4,8 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { QueueColumn } from '../src/components/QueueColumn';
 import type { LibraryTrack } from '../src/state/library';
+import { DEFAULT_MIXPLAN_FILTERS } from '../src/state/mixplan-selection';
+import type { MixPlanFilterState } from '../src/state/mixplan-selection';
 
 const createTrack = (overrides: Partial<LibraryTrack> = {}): LibraryTrack => ({
   trackId: 'track-1',
@@ -23,6 +25,7 @@ describe('QueueColumn (P08-T02-S01-M02)', () => {
   const mockOnRemoveFromQueue = vi.fn();
   const mockOnReorderQueue = vi.fn();
   const mockOnSetStarterTrack = vi.fn();
+  const mockOnMixPlanFiltersChange = vi.fn();
 
   const libraryTracks = {
     'track-a': createTrack({ trackId: 'track-a', bpm: 128.0, camelotKey: '8A', energyStars: 3, mixability: 0.8 }),
@@ -54,6 +57,61 @@ describe('QueueColumn (P08-T02-S01-M02)', () => {
     expect(screen.getByTestId('queue-empty-state')).toBeInTheDocument();
     expect(screen.getByTestId('empty-title')).toHaveTextContent('Drop tracks here to start your mix');
     expect(screen.getByTestId('empty-subtitle')).toHaveTextContent('Drag tracks from the library to build your queue');
+  });
+
+  it.each([{ queueIds: [] }, { queueIds: ['track-a'] }])(
+    'shows controlled MixPlan filters above Generate with queue %j',
+    ({ queueIds }) => {
+    const filters: MixPlanFilterState = { ...DEFAULT_MIXPLAN_FILTERS };
+    render(<QueueColumn
+      queueIds={queueIds}
+      libraryTracks={libraryTracks}
+      onAddToQueue={mockOnAddToQueue}
+      onRemoveFromQueue={mockOnRemoveFromQueue}
+      onReorderQueue={mockOnReorderQueue}
+      onSetStarterTrack={mockOnSetStarterTrack}
+      mixPlanFilters={filters}
+      onMixPlanFiltersChange={mockOnMixPlanFiltersChange}
+      onGenerateMixPlan={vi.fn()}
+    />);
+
+    expect(screen.getByTestId('mixplan-filters')).toBeInTheDocument();
+    expect(screen.getByLabelText('Track count')).toHaveValue(10);
+    expect(screen.getByLabelText('Minimum BPM')).toHaveValue('120');
+    expect(screen.getByLabelText('Maximum BPM')).toHaveValue('140');
+    expect(screen.getByLabelText('BPM difference tolerance')).toHaveValue('10');
+      expect(screen.getByTestId('mixplan-filters').compareDocumentPosition(
+        screen.getByRole('button', { name: 'Generate MixPlan' })
+      ) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Decrease track count' }));
+      expect(mockOnMixPlanFiltersChange).toHaveBeenCalledWith({ ...filters, trackCount: 9 });
+    }
+  );
+
+  it('keeps BPM slider directions intuitive and clamps crossing handles', () => {
+    const filters: MixPlanFilterState = { ...DEFAULT_MIXPLAN_FILTERS };
+    render(<QueueColumn
+      queueIds={[]}
+      libraryTracks={libraryTracks}
+      onAddToQueue={mockOnAddToQueue}
+      onRemoveFromQueue={mockOnRemoveFromQueue}
+      onReorderQueue={mockOnReorderQueue}
+      onSetStarterTrack={mockOnSetStarterTrack}
+      mixPlanFilters={filters}
+      onMixPlanFiltersChange={mockOnMixPlanFiltersChange}
+      onGenerateMixPlan={vi.fn()}
+    />);
+
+    fireEvent.change(screen.getByLabelText('Minimum BPM'), { target: { value: '130' } });
+    expect(mockOnMixPlanFiltersChange).toHaveBeenLastCalledWith({ ...filters, minBpm: 130 });
+    fireEvent.change(screen.getByLabelText('Minimum BPM'), { target: { value: '150' } });
+    expect(mockOnMixPlanFiltersChange).toHaveBeenLastCalledWith({ ...filters, minBpm: 139 });
+
+    fireEvent.change(screen.getByLabelText('Maximum BPM'), { target: { value: '150' } });
+    expect(mockOnMixPlanFiltersChange).toHaveBeenLastCalledWith({ ...filters, maxBpm: 150 });
+    fireEvent.change(screen.getByLabelText('Maximum BPM'), { target: { value: '100' } });
+    expect(mockOnMixPlanFiltersChange).toHaveBeenLastCalledWith({ ...filters, maxBpm: 121 });
   });
 
   it('renders queue with tracks when not empty', () => {
@@ -341,11 +399,26 @@ describe('QueueColumn (P08-T02-S01-M02)', () => {
     });
 
     it('shows the export stage and locks the selector while exporting', () => {
-      render(<QueueColumn {...base} onExportFormatChange={vi.fn()} isExporting exportStage="rendering" />);
+      render(
+        <QueueColumn
+          {...base}
+          onExportFormatChange={vi.fn()}
+          isExporting
+          exportStage="rendering"
+          exportProgress={40}
+        />
+      );
 
-      expect(screen.getByRole('status')).toHaveTextContent('Rendering mix...');
+      expect(document.querySelector('.export-stage')).toHaveTextContent('Rendering mix...');
+      expect(screen.getByTestId('export-progress')).toHaveTextContent('Export Progress: 40%');
+      expect((screen.getByLabelText('Export progress') as HTMLProgressElement).value).toBe(40);
       expect(screen.getByLabelText('Export format')).toBeDisabled();
       expect(screen.getByRole('button', { name: /Exporting/ })).toBeDisabled();
+    });
+
+    it('hides the export progress bar when idle', () => {
+      render(<QueueColumn {...base} onExportFormatChange={vi.fn()} exportProgress={0} />);
+      expect(screen.queryByTestId('export-progress')).not.toBeInTheDocument();
     });
   });
 
