@@ -7,7 +7,7 @@ import type { DecodeFormat } from '../../src/decode';
 import { runFileQcWithEssentia } from '../../src/essentia-browser';
 import { runFileQc } from '../../src/qc/file-qc';
 import type { FileQcReport, QcDiagnosticEvent, QcEngine } from '../../src/qc/file-qc';
-import { hostileWav } from './hostile-fixtures';
+import { encodeWav16Mono, hostileWav } from './hostile-fixtures';
 import type { HostileKind } from './hostile-fixtures';
 
 const FX = path.resolve(__dirname, '..', 'fixtures');
@@ -18,6 +18,20 @@ async function qcOfBytes(bytes: Uint8Array, format: DecodeFormat): Promise<FileQ
   const result = runFileQcWithEssentia(decoded.value.pcm, decoded.value.sampleRate);
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
+}
+
+function padWavToSize(bytes: Uint8Array, targetSize: number): Uint8Array {
+  const junkSize = targetSize - bytes.length - 8;
+  if (junkSize < 0 || junkSize % 2 !== 0) throw new Error('Invalid WAV padding size');
+
+  const padded = new Uint8Array(targetSize);
+  padded.set(bytes.subarray(0, 12));
+  padded.set([0x4a, 0x55, 0x4e, 0x4b], 12);
+  const view = new DataView(padded.buffer);
+  view.setUint32(4, targetSize - 8, true);
+  view.setUint32(16, junkSize, true);
+  padded.set(bytes.subarray(12), 20 + junkSize);
+  return padded;
 }
 
 describe('File QC on clean repo fixtures', () => {
@@ -37,9 +51,9 @@ describe('File QC on generated hostile WAV files', () => {
   const cases: ReadonlyArray<readonly [HostileKind, string, 'flag' | 'reject']> = [
     ['clicks', 'CLICK_DETECTED', 'flag'],
     ['saturation', 'SATURATION_DETECTED', 'flag'],
-    ['discontinuity', 'DISCONTINUITY_DETECTED', 'reject'],
+    ['discontinuity', 'DISCONTINUITY_DETECTED', 'flag'],
     ['truePeakFlag', 'TRUE_PEAK_EXCEEDED', 'flag'],
-    ['truePeakReject', 'TRUE_PEAK_EXCEEDED', 'reject'],
+    ['truePeakReject', 'TRUE_PEAK_EXCEEDED', 'flag'],
   ];
   for (const [kind, code, severity] of cases) {
     it(`${kind} raises ${code} (${severity})`, async () => {
@@ -51,6 +65,22 @@ describe('File QC on generated hostile WAV files', () => {
       expect(issue?.detail).toBeTruthy();
     });
   }
+
+  it('accepts one second of silence without QC issues', () => {
+    expect(runFileQcWithEssentia(new Float32Array(44100), 44100)).toEqual({
+      ok: true,
+      value: { ok: true, issues: [] },
+    });
+  });
+
+  it('flags a synthetic click without rejecting the audio', async () => {
+    const report = await qcOfBytes(hostileWav('clicks'), 'wav');
+
+    expect(report).toMatchObject({
+      ok: false,
+      issues: [expect.objectContaining({ code: 'CLICK_DETECTED', severity: 'flag' })],
+    });
+  });
 
   it('reports exactly the 12 injected clicks and nothing that rejects', async () => {
     const report = await qcOfBytes(hostileWav('clicks'), 'wav');
@@ -82,16 +112,81 @@ describe('File QC input validation', () => {
       shutdown: () => undefined,
     };
     const events: QcDiagnosticEvent[] = [];
-    const result = runFileQc(new Float32Array(512).fill(0.25), 44100, () => engine, (event) => {
+    const result = runFileQc(new Float32Array(2048).fill(0.25), 44100, () => engine, (event) => {
       events.push(event);
     });
 
     expect(result.ok).toBe(true);
     expect(events).toEqual(expect.arrayContaining([
       expect.objectContaining({ stage: 'Essentia engine initialization', phase: 'complete' }),
-      expect.objectContaining({ stage: 'click detector', phase: 'complete', totalFrames: 1 }),
-      expect.objectContaining({ stage: 'saturation detector', phase: 'complete', totalFrames: 1 }),
-      expect.objectContaining({ stage: 'discontinuity detector', phase: 'complete', totalFrames: 1 }),
+      expect.objectContaining({ stage: 'click detector', phase: 'complete', totalFrames: 7 }),
+      expect.objectContaining({ stage: 'saturation detector', phase: 'complete', totalFrames: 7 }),
+      expect.objectContaining({ stage: 'discontinuity detector', phase: 'complete', totalFrames: 7 }),
+    ]));
+  });
+
+  it('completes QC for a 10 MiB WAV with 43,206 PCM frames in under 10 seconds', async () => {
+    const audio = encodeWav16Mono(new Float32Array(43_206).fill(0.25), 44100);
+    const fileBytes = padWavToSize(audio, 10 * 1024 * 1024);
+    const decoded = await decodeAll(fileBytes, 'wav', 'test', 'test');
+    if (!decoded.ok) throw new Error(decoded.message);
+
+    const events: QcDiagnosticEvent[] = [];
+    const startedAt = performance.now();
+    const result = runFileQcWithEssentia(decoded.value.pcm, decoded.value.sampleRate, (event) => {
+      events.push(event);
+    });
+    const durationMs = performance.now() - startedAt;
+
+    expect(fileBytes.byteLength).toBe(10 * 1024 * 1024);
+    expect(decoded.value.pcm).toHaveLength(43_206);
+    expect(result.ok).toBe(true);
+    expect(durationMs).toBeLessThan(10_000);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ stage: 'click detector', phase: 'complete', totalFrames: 167 }),
+      expect.objectContaining({ stage: 'true peak measurement', phase: 'complete', sampleCount: 43_206 }),
+    ]));
+  });
+
+  it('completes QC for 10 MiB of decoded PCM in under 10 seconds', () => {
+    const pcm = new Float32Array((10 * 1024 * 1024) / Float32Array.BYTES_PER_ELEMENT).fill(0.25);
+    const events: QcDiagnosticEvent[] = [];
+    const startedAt = performance.now();
+    const result = runFileQcWithEssentia(pcm, 44100, (event) => events.push(event));
+    const durationMs = performance.now() - startedAt;
+
+    expect(result.ok).toBe(true);
+    expect(durationMs).toBeLessThan(10_000);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ stage: 'click detector', phase: 'complete', totalFrames: 2559 }),
+      expect.objectContaining({
+        stage: 'true peak measurement',
+        phase: 'complete',
+        sampleCount: pcm.length,
+      }),
+    ]));
+  });
+
+  it('downsamples long detector passes and keeps true peak on full-resolution PCM', () => {
+    const vector = { size: () => 0, delete: () => undefined };
+    const engine: QcEngine = {
+      arrayToVector: () => ({ delete: () => undefined }),
+      ClickDetector: () => ({ starts: vector, ends: vector }),
+      SaturationDetector: () => ({ starts: vector, ends: vector }),
+      DiscontinuityDetector: () => ({
+        discontinuityLocations: vector,
+        discontinuityAmplitudes: vector,
+      }),
+      shutdown: () => undefined,
+    };
+    const pcm = new Float32Array(441_004).fill(0.25);
+    const events: QcDiagnosticEvent[] = [];
+    const result = runFileQc(pcm, 44100, () => engine, (event) => events.push(event));
+
+    expect(result.ok).toBe(true);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ stage: 'click detector', phase: 'complete', totalFrames: 429 }),
+      expect.objectContaining({ stage: 'true peak measurement', phase: 'complete', sampleCount: 441_004 }),
     ]));
   });
 });

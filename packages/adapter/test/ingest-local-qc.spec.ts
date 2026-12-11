@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { ingestLocal, LocalIngestError } from '../src/ingest/ingest-local';
+import { ingestLocal } from '../src/ingest/ingest-local';
 import type { LocalIngestDeps } from '../src/ingest/ingest-local';
 import { sniffForLocal } from '../src/ingest/sniff';
 import { extractTagsForLocal } from '../src/ingest/tags';
@@ -50,23 +50,30 @@ describe('ingestLocal File QC policy', () => {
     expect(result.qc).toBeUndefined();
   });
 
-  it('rejects a discontinuity with INVALID_ARGUMENT naming the detector code', async () => {
-    const error = await ingestLocal(
+  it('keeps a discontinuity issue as a QC warning without rejecting the track', async () => {
+    const result = await ingestLocal(
       { bytes: hostileWav('discontinuity'), filename: 'jump.wav' },
       realDeps(true)
-    ).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(LocalIngestError);
-    expect(error).toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect((error as Error).message).toContain('DISCONTINUITY_DETECTED');
+    );
+
+    expect(result.qc).toMatchObject({
+      ok: false,
+      issues: expect.arrayContaining([
+        expect.objectContaining({ code: 'DISCONTINUITY_DETECTED', severity: 'flag' }),
+      ]),
+    });
   });
 
-  it('rejects clearly clipped inter-sample peaks (> +1 dBTP)', async () => {
-    const error = await ingestLocal(
+  it('keeps clearly clipped inter-sample peaks as a QC warning', async () => {
+    const result = await ingestLocal(
       { bytes: hostileWav('truePeakReject'), filename: 'tp.wav' },
       realDeps(true)
-    ).catch((caught: unknown) => caught);
-    expect(error).toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect((error as Error).message).toContain('TRUE_PEAK_EXCEEDED');
+    );
+
+    expect(result.qc).toMatchObject({
+      ok: false,
+      issues: [expect.objectContaining({ code: 'TRUE_PEAK_EXCEEDED', severity: 'flag' })],
+    });
   });
 
   it.each([

@@ -66,6 +66,33 @@ describe('ingestLocal (adapter) P07-T03-S02-M02', () => {
     expect(decodedFormats).toEqual(['flac']);
   });
 
+  it('accepts a track with flag-severity QC issues and returns the report', async () => {
+    const issue = {
+      code: 'TRUE_PEAK_EXCEEDED' as const,
+      severity: 'flag' as const,
+      detail: '1.14 dBTP',
+    };
+    const result = await ingestLocal(
+      { bytes: new Uint8Array([0x49, 0x44, 0x33]), filename: 'flagged.mp3' },
+      mockDeps({
+        qc: async () => ({ ok: false, issues: [issue] }),
+      }),
+    );
+
+    expect(result.qc?.issues).toContainEqual(issue);
+  });
+
+  it('rejects a hard decode failure', async () => {
+    await expect(
+      ingestLocal(
+        { bytes: new Uint8Array([0x49, 0x44, 0x33]), filename: 'broken.mp3' },
+        mockDeps({
+          decode: async () => ({ ok: false, message: 'decoder failed' }),
+        }),
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: 'decoder failed' });
+  });
+
   it('throws INVALID_ARGUMENT for unknown format', async () => {
     const deps = mockDeps({ sniff: () => ({ format: 'unknown' }) });
     await expect(

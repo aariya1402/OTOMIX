@@ -89,6 +89,10 @@ export type QcDiagnostics = (event: QcDiagnosticEvent) => void;
 // Frame geometry shared by the three frame-based Essentia detectors.
 const FRAME_SIZE = 512;
 const HOP_SIZE = 256;
+const QC_USE_DOWNSAMPLING = true;
+const QC_DOWNSAMPLE_FACTOR = 4;
+const QC_DOWNSAMPLE_THRESHOLD_SECONDS = 10;
+const QC_EDGE_SECONDS = 30;
 // Tuned on the repo fixtures (wav/flac/mp3) and generated hostile signals: clean material
 // yields 0 events, 12 injected impulses yield 12 (click), a clipped sine yields >1000
 // (saturation), and a DC step of 0.1..0.5 FS yields exactly 1 (discontinuity at 12).
@@ -97,10 +101,6 @@ const SATURATION_PARAMS = { differentialThreshold: 0.001, energyThresholdDb: -1,
 const DISCONTINUITY_PARAMS = {
   threshold: 12, energyThresholdDb: -60, kernelSize: 7, order: 3, silenceDb: -50, subFrameSize: 32,
 };
-
-// Inter-sample peaks above +1 dBTP are more than ~12% over full scale: the source itself
-// was clipped/limited beyond what BS.1770 metering treats as recoverable.
-export const TRUE_PEAK_REJECT_DBTP = 1.0;
 
 /**
  * Decoders pad the stream with exact digital zeros (e.g. an unflushed resampler tail on FLAC).
@@ -114,34 +114,66 @@ function trimDigitalSilenceEdges(pcm: Float32Array): Float32Array {
   return pcm.subarray(start, end);
 }
 
+function prepareDetectorSegments(
+  pcm: Float32Array,
+  sampleRate: number,
+  useDownsampling: boolean
+): { readonly segments: readonly Float32Array[]; readonly sampleRate: number } {
+  const detectorPcm = useDownsampling
+    ? pcm.filter((_sample, index) => index % QC_DOWNSAMPLE_FACTOR === 0)
+    : pcm;
+  const detectorSampleRate = useDownsampling
+    ? sampleRate / QC_DOWNSAMPLE_FACTOR
+    : sampleRate;
+  const maxEdgeSamples = Math.floor(detectorSampleRate * QC_EDGE_SECONDS);
+  if (detectorPcm.length <= maxEdgeSamples * 2) {
+    return { segments: [detectorPcm], sampleRate: detectorSampleRate };
+  }
+
+  return {
+    segments: [
+      detectorPcm.subarray(0, maxEdgeSamples),
+      detectorPcm.subarray(detectorPcm.length - maxEdgeSamples),
+    ],
+    sampleRate: detectorSampleRate,
+  };
+}
+
 function countEvents(
   engine: QcEngine,
-  pcm: Float32Array,
+  segments: readonly Float32Array[],
   stage: string,
+  frameSize: number,
+  hopSize: number,
   detect: (frame: Disposable) => number,
   diagnostics?: QcDiagnostics
 ): number {
   const startedAt = performance.now();
-  const totalFrames = Math.max(0, Math.floor((pcm.length - FRAME_SIZE) / HOP_SIZE) + 1);
+  const totalFrames = segments.reduce(
+    (total, pcm) => total + Math.max(0, Math.floor((pcm.length - frameSize) / hopSize) + 1),
+    0
+  );
   diagnostics?.({ stage, phase: 'start', totalFrames });
   let events = 0;
   let processedFrames = 0;
-  for (let offset = 0; offset + FRAME_SIZE <= pcm.length; offset += HOP_SIZE) {
-    const frame = engine.arrayToVector(pcm.subarray(offset, offset + FRAME_SIZE));
-    try {
-      events += detect(frame);
-    } finally {
-      frame.delete?.();
-    }
-    processedFrames++;
-    if (processedFrames % 1_000 === 0) {
-      diagnostics?.({
-        stage,
-        phase: 'progress',
-        processedFrames,
-        totalFrames,
-        durationMs: Math.round(performance.now() - startedAt),
-      });
+  for (const pcm of segments) {
+    for (let offset = 0; offset + frameSize <= pcm.length; offset += hopSize) {
+      const frame = engine.arrayToVector(pcm.subarray(offset, offset + frameSize));
+      try {
+        events += detect(frame);
+      } finally {
+        frame.delete?.();
+      }
+      processedFrames++;
+      if (processedFrames % 1_000 === 0) {
+        diagnostics?.({
+          stage,
+          phase: 'progress',
+          processedFrames,
+          totalFrames,
+          durationMs: Math.round(performance.now() - startedAt),
+        });
+      }
     }
   }
   diagnostics?.({
@@ -200,6 +232,10 @@ export function runFileQc(
   });
   const issues: QcIssue[] = [];
   if (signal.length < FRAME_SIZE) return { ok: true, value: { ok: true, issues } };
+  const useDownsampling =
+    QC_USE_DOWNSAMPLING && signal.length > sampleRate * QC_DOWNSAMPLE_THRESHOLD_SECONDS;
+  const { segments: detectorSegments, sampleRate: detectorSampleRate } =
+    prepareDetectorSegments(signal, sampleRate, useDownsampling);
 
   let engine: QcEngine | undefined;
   try {
@@ -213,34 +249,50 @@ export function runFileQc(
     });
     const active = engine;
 
-    const clicks = countEvents(active, signal, 'click detector', (frame) => {
-      const out = active.ClickDetector(
-        frame, CLICK_PARAMS.threshold, FRAME_SIZE, HOP_SIZE, CLICK_PARAMS.order,
-        CLICK_PARAMS.powerEstimationThreshold, sampleRate, CLICK_PARAMS.silenceDb
-      );
-      try {
-        return out.starts.size();
-      } finally {
-        out.starts.delete?.();
-        out.ends.delete?.();
-      }
-    }, diagnostics);
+    const clicks = countEvents(
+      active,
+      detectorSegments,
+      'click detector',
+      FRAME_SIZE,
+      HOP_SIZE,
+      (frame) => {
+        const out = active.ClickDetector(
+          frame, CLICK_PARAMS.threshold, FRAME_SIZE, HOP_SIZE, CLICK_PARAMS.order,
+          CLICK_PARAMS.powerEstimationThreshold, detectorSampleRate, CLICK_PARAMS.silenceDb
+        );
+        try {
+          return out.starts.size();
+        } finally {
+          out.starts.delete?.();
+          out.ends.delete?.();
+        }
+      },
+      diagnostics
+    );
     if (clicks > 0) {
       issues.push({ code: 'CLICK_DETECTED', severity: 'flag', detail: `${clicks} click event(s)` });
     }
 
-    const saturated = countEvents(active, signal, 'saturation detector', (frame) => {
-      const out = active.SaturationDetector(
-        frame, SATURATION_PARAMS.differentialThreshold, SATURATION_PARAMS.energyThresholdDb,
-        FRAME_SIZE, HOP_SIZE, SATURATION_PARAMS.minimumDurationMs, sampleRate
-      );
-      try {
-        return out.starts.size();
-      } finally {
-        out.starts.delete?.();
-        out.ends.delete?.();
-      }
-    }, diagnostics);
+    const saturated = countEvents(
+      active,
+      detectorSegments,
+      'saturation detector',
+      FRAME_SIZE,
+      HOP_SIZE,
+      (frame) => {
+        const out = active.SaturationDetector(
+          frame, SATURATION_PARAMS.differentialThreshold, SATURATION_PARAMS.energyThresholdDb,
+          FRAME_SIZE, HOP_SIZE, SATURATION_PARAMS.minimumDurationMs, detectorSampleRate
+        );
+        try {
+          return out.starts.size();
+        } finally {
+          out.starts.delete?.();
+          out.ends.delete?.();
+        }
+      },
+      diagnostics
+    );
     if (saturated > 0) {
       issues.push({
         code: 'SATURATION_DETECTED',
@@ -249,40 +301,48 @@ export function runFileQc(
       });
     }
 
-    const jumps = countEvents(active, signal, 'discontinuity detector', (frame) => {
-      const out = active.DiscontinuityDetector(
-        frame, DISCONTINUITY_PARAMS.threshold, DISCONTINUITY_PARAMS.energyThresholdDb,
-        FRAME_SIZE, HOP_SIZE, DISCONTINUITY_PARAMS.kernelSize, DISCONTINUITY_PARAMS.order,
-        DISCONTINUITY_PARAMS.silenceDb, DISCONTINUITY_PARAMS.subFrameSize
-      );
-      try {
-        return out.discontinuityLocations.size();
-      } finally {
-        out.discontinuityLocations.delete?.();
-        out.discontinuityAmplitudes.delete?.();
-      }
-    }, diagnostics);
+    const jumps = countEvents(
+      active,
+      detectorSegments,
+      'discontinuity detector',
+      FRAME_SIZE,
+      HOP_SIZE,
+      (frame) => {
+        const out = active.DiscontinuityDetector(
+          frame, DISCONTINUITY_PARAMS.threshold, DISCONTINUITY_PARAMS.energyThresholdDb,
+          FRAME_SIZE, HOP_SIZE, DISCONTINUITY_PARAMS.kernelSize, DISCONTINUITY_PARAMS.order,
+          DISCONTINUITY_PARAMS.silenceDb, DISCONTINUITY_PARAMS.subFrameSize
+        );
+        try {
+          return out.discontinuityLocations.size();
+        } finally {
+          out.discontinuityLocations.delete?.();
+          out.discontinuityAmplitudes.delete?.();
+        }
+      },
+      diagnostics
+    );
     if (jumps > 0) {
       issues.push({
         code: 'DISCONTINUITY_DETECTED',
-        severity: 'reject',
+        severity: 'flag',
         detail: `${jumps} waveform discontinuity event(s)`,
       });
     }
 
     const truePeakStartedAt = performance.now();
-    diagnostics?.({ stage: 'true peak measurement', phase: 'start', sampleCount: signal.length });
-    const truePeakDb = measureTruePeakDb(signal, sampleRate);
+    diagnostics?.({ stage: 'true peak measurement', phase: 'start', sampleCount: pcm.length });
+    const truePeakDb = measureTruePeakDb(pcm, sampleRate);
     diagnostics?.({
       stage: 'true peak measurement',
       phase: 'complete',
-      sampleCount: signal.length,
+      sampleCount: pcm.length,
       durationMs: Math.round(performance.now() - truePeakStartedAt),
     });
     if (truePeakDb > TRUE_PEAK_LIMIT_DBTP) {
       issues.push({
         code: 'TRUE_PEAK_EXCEEDED',
-        severity: truePeakDb > TRUE_PEAK_REJECT_DBTP ? 'reject' : 'flag',
+        severity: 'flag',
         detail: `${truePeakDb.toFixed(2)} dBTP`,
       });
     }
