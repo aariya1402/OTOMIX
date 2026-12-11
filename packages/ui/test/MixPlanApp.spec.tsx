@@ -1,9 +1,11 @@
 // OTOMIX §4.9 · MixPlan App Component Tests (P08-T02-S02-M01)
 
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { MixPlanApp } from '../src/components/MixPlanApp';
+import { ingestLocal } from '../../adapter/src/ingest/ingest-local';
+import { runAnalysisWorkerLocal } from '../../adapter/src/ingest/decode-worker';
 import type { LibraryTrack } from '../src/state/library';
 import type { LibraryState } from '../src/state/library';
 import type { QueueState } from '../src/state/queue';
@@ -17,7 +19,21 @@ vi.mock('../src/api/client', () => ({
   fetchTracks: vi.fn(),
 }));
 
+vi.mock('../../adapter/src/ingest/ingest-local', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../adapter/src/ingest/ingest-local')>();
+  return { ...actual, ingestLocal: vi.fn() };
+});
+
+vi.mock('../../adapter/src/ingest/decode-worker', () => ({
+  runDecodeWorkerLocal: vi.fn(),
+  runAnalysisWorkerLocal: vi.fn(),
+  runQcWorkerLocal: vi.fn(),
+  runDeepAnalysisWorkerLocal: vi.fn(),
+}));
+
 const mockedFetchTracks = vi.mocked(fetchTracks);
+const mockedIngestLocal = vi.mocked(ingestLocal);
+const mockedRunAnalysisWorkerLocal = vi.mocked(runAnalysisWorkerLocal);
 
 const createTrack = (overrides: Partial<LibraryTrack> = {}): LibraryTrack => ({
   trackId: 'track-1',
@@ -58,6 +74,41 @@ function mockCatalogTracks(tracks: readonly LibraryTrack[]): void {
   });
 }
 
+class ImmediateAudio extends EventTarget {
+  readonly duration = 1;
+  preload = '';
+  src = '';
+
+  load(): void {
+    this.dispatchEvent(new Event('loadedmetadata'));
+  }
+
+  removeAttribute(): void {
+    this.src = '';
+  }
+}
+
+class TestURL extends URL {
+  private static nextObjectUrl = 0;
+
+  static override createObjectURL(_object: Blob | MediaSource): string {
+    this.nextObjectUrl += 1;
+    return `blob:upload-${this.nextObjectUrl}`;
+  }
+
+  static override revokeObjectURL(_url: string): void {}
+}
+
+function createSizedUpload(name: string, size: number): File {
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  const arrayBuffer = new ArrayBuffer(bytes.length);
+  new Uint8Array(arrayBuffer).set(bytes);
+  const file = new File([bytes], name, { type: 'audio/wav' });
+  Object.defineProperty(file, 'size', { value: size });
+  Object.defineProperty(file, 'arrayBuffer', { value: () => Promise.resolve(arrayBuffer) });
+  return file;
+}
+
 describe('MixPlanApp (P08-T02-S02-M01)', () => {
   const mockOnAddToQueue = vi.fn();
   const mockOnRemoveFromQueue = vi.fn();
@@ -79,6 +130,8 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockedIngestLocal.mockReset();
+    mockedRunAnalysisWorkerLocal.mockReset();
     window.localStorage.clear();
     
     // Build library state
@@ -93,6 +146,7 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
   });
 
   it('renders app title and two-column layout', () => {
@@ -183,6 +237,55 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     expect(screen.queryByTestId('track-row-cleared-server-a')).not.toBeInTheDocument();
     expect(screen.queryByTestId('track-row-cleared-server-b')).not.toBeInTheDocument();
     expect(mockedFetchTracks).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips oversized files and continues processing valid files in the batch', async () => {
+    mockedIngestLocal.mockImplementation(async ({ filename }) => ({
+      format: 'wav',
+      sampleRate: 44_100,
+      pcm: new Float32Array(16),
+      sha256: 'test-hash',
+      durationMs: 1000,
+      displayMetadata: { title: filename },
+    }));
+    mockedRunAnalysisWorkerLocal.mockResolvedValue({
+      ok: false,
+      error: { code: 'ANALYSIS_FAILED', message: 'Stop after creating the local track' },
+    });
+    vi.stubGlobal('Audio', ImmediateAudio);
+    vi.stubGlobal('URL', TestURL);
+
+    render(<MixPlanApp
+      libraryState={emptyLibraryState()}
+      queueState={emptyQueueState()}
+      onAddToQueue={mockOnAddToQueue}
+      onRemoveFromQueue={mockOnRemoveFromQueue}
+      onReorderQueue={mockOnReorderQueue}
+      onSetStarterTrack={mockOnSetStarterTrack}
+      onTrackSelect={mockOnTrackSelect}
+    />);
+
+    await screen.findByTestId('audio-upload-dropzone');
+    fireEvent.change(screen.getByLabelText('Browse audio files'), {
+      target: {
+        files: [
+          createSizedUpload('valid-a.wav', 10 * 1024 * 1024),
+          createSizedUpload('too-large.wav', 150 * 1024 * 1024),
+          createSizedUpload('valid-b.wav', 10 * 1024 * 1024),
+        ],
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId(/^track-row-local-/)).toHaveLength(2);
+    });
+    expect(screen.getByTestId('skipped-files-error')).toHaveTextContent(
+      'Skipped 1 file: too-large.wav (File is too large. Please select a file under 100MB.)'
+    );
+    expect(mockedIngestLocal.mock.calls.map(([input]) => input.filename)).toEqual([
+      'valid-a.wav',
+      'valid-b.wav',
+    ]);
   });
 
   it('renders QueueColumn with queue tracks', async () => {

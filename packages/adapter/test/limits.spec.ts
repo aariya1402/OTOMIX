@@ -1,4 +1,4 @@
-// OTOMIX §5.2 · Mother §1 · GAP-014
+﻿// OTOMIX Â§5.2 Â· Mother Â§1 Â· GAP-014
 import { describe, it, expect } from 'vitest';
 import { checkLimitsForLocal } from '../src/ingest/limits';
 
@@ -20,6 +20,23 @@ describe('checkLimitsForLocal (P07-T01-S02-M01)', () => {
     const r = checkLimitsForLocal(blob, 10, { maxBytes: 1024, maxDurationSec: 60 });
     expect(r.ok).toBe(false);
     expect(r.reason).toBe('SIZE');
+  });
+
+  it('accepts a 50 MB file under the default size limit', () => {
+    const r = checkLimitsForLocal(fakeBlob(50 * 1024 * 1024), 10, undefined, () => {});
+
+    expect(r.ok).toBe(true);
+  });
+
+  it('rejects a 101 MB file over the default size limit', () => {
+    const r = checkLimitsForLocal(fakeBlob(101 * 1024 * 1024), 10, undefined, () => {});
+
+    expect(r).toMatchObject({
+      ok: false,
+      reason: 'SIZE',
+      limit: 100 * 1024 * 1024,
+      actual: 101 * 1024 * 1024,
+    });
   });
 
   it('over-duration -> DURATION reject', () => {

@@ -8,7 +8,7 @@ import type { LimitsConfig } from '@otomix/core';
 
 // Stricter limits for browser processing to prevent OOM crashes
 const LOCAL_LIMITS: LimitsConfig = {
-  maxBytes: 30 * 1024 * 1024, // 30 MB
+  maxBytes: 100 * 1024 * 1024, // 100 MB
   maxDurationSec: 10 * 60, // 10 minutes
 };
 

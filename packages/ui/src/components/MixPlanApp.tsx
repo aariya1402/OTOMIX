@@ -1,4 +1,4 @@
-// OTOMIX §4.9 · MixPlan App Component (P08-T02-S02-M01)
+﻿// OTOMIX Â§4.9 Â· MixPlan App Component (P08-T02-S02-M01)
 //
 // Main two-column layout combining LibraryColumn and QueueColumn.
 // Connects to Redux-style state slices for library and queue.
@@ -33,6 +33,8 @@ import type { LibraryStore, PersistedTrack } from '../storage/library-store';
 import type { FileHandleLike } from '../storage/file-handles';
 import { beatsToSeconds, secondsToBeats } from '../audio/beat-time';
 import { hasAudioSource } from '../audio/audio-source';
+
+const FILE_SIZE_LIMIT_MESSAGE = 'File is too large. Please select a file under 100MB.';
 
 export interface MixPlanAppProps {
   readonly libraryState: LibraryState;
@@ -248,6 +250,7 @@ function MixPlanAppContent({
   const [apiLoading, setApiLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
   const [localIngestError, setLocalIngestError] = useState<string | null>(null);
+  const [skippedFilesError, setSkippedFilesError] = useState<string | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -255,6 +258,15 @@ function MixPlanAppContent({
   const [repickTrackId, setRepickTrackId] = useState<string | null>(null);
   const [repickError, setRepickError] = useState<string | null>(null);
   const localUrls = useRef(new Set<string>());
+  const skippedFiles = useRef<Array<{ fileName: string; reason: string }>>([]);
+
+  const reportSkippedFile = useCallback((fileName: string, reason: string) => {
+    const nextSkippedFiles = [...skippedFiles.current, { fileName, reason }];
+    skippedFiles.current = nextSkippedFiles;
+    const fileLabel = nextSkippedFiles.length === 1 ? 'file' : 'files';
+    const details = nextSkippedFiles.map((item) => `${item.fileName} (${item.reason})`).join('; ');
+    setSkippedFilesError(`Skipped ${nextSkippedFiles.length} ${fileLabel}: ${details}`);
+  }, []);
 
   const createObjectUrl = useCallback((file: File): string => {
     const url = URL.createObjectURL(file);
@@ -415,6 +427,8 @@ function MixPlanAppContent({
     setApiTracks([]);
     setStorageError(null);
     setLocalIngestError(null);
+    setSkippedFilesError(null);
+    skippedFiles.current = [];
     setAnalysisError(null);
     setSyncError(null);
     setRepickTrackId(null);
@@ -578,6 +592,8 @@ function MixPlanAppContent({
     handles?: readonly (FileHandleLike | undefined)[]
   ) => {
     setLocalIngestError(null);
+    setSkippedFilesError(null);
+    skippedFiles.current = [];
     setAnalysisError(null);
     setSyncError(null);
     setStorageError(null);
@@ -601,10 +617,6 @@ function MixPlanAppContent({
       localUrl = URL.createObjectURL(file);
       const durationSeconds = await getAudioDuration(localUrl);
       logger.info('[UPLOAD] Audio duration', { durationSeconds });
-      const fileBytes = await file.arrayBuffer();
-      const bytes = new Uint8Array(fileBytes);
-      logger.info('[UPLOAD] File read into bytes', { byteLength: bytes.length });
-
       const limits = checkLimitsForLocal(file, durationSeconds);
       if (!limits.ok) {
         if (limits.reason === 'SIZE' && limits.limit !== undefined) {
@@ -613,13 +625,20 @@ function MixPlanAppContent({
             size: file.size,
             limit: limits.limit,
           });
-          throw new LocalIngestError('INVALID_ARGUMENT', `File exceeds the ${limits.limit}-byte size limit`);
+          reportSkippedFile(file.name, FILE_SIZE_LIMIT_MESSAGE);
+          URL.revokeObjectURL(localUrl);
+          localUrl = undefined;
+          return;
         }
         if (limits.reason === 'DURATION' && limits.limit !== undefined) {
           throw new LocalIngestError('INVALID_ARGUMENT', `Audio exceeds the ${limits.limit}-second duration limit`);
         }
         throw new Error('Local audio limit check returned incomplete failure details');
       }
+
+      const fileBytes = await file.arrayBuffer();
+      const bytes = new Uint8Array(fileBytes);
+      logger.info('[UPLOAD] File read into bytes', { byteLength: bytes.length });
 
       contentHash = await hashFileBytes(fileBytes);
       let cachedTrack: PersistedTrack | undefined;
@@ -689,10 +708,7 @@ function MixPlanAppContent({
                   size: file.size,
                   limit: limits.limit,
                 });
-                throw new LocalIngestError(
-                  'INVALID_ARGUMENT',
-                  `File exceeds the ${limits.limit}-byte size limit`
-                );
+                throw new LocalIngestError('INVALID_ARGUMENT', FILE_SIZE_LIMIT_MESSAGE);
               }
               if (limits.reason === 'DURATION' && limits.limit !== undefined) {
                 throw new LocalIngestError(
@@ -895,7 +911,7 @@ function MixPlanAppContent({
       logger.error('[DEEP_ANALYSIS] Deep analysis failed', { trackId: localTrack.trackId, error: deep.error });
     }
     analysisInput.pcm = new Float32Array(0);
-  }, [persistAnalyzed, persistTrackAnalysis]);
+  }, [persistAnalyzed, persistTrackAnalysis, reportSkippedFile]);
   processSingleUploadRef.current = processSingleUpload;
 
   const handlePlayMix = useCallback(
@@ -935,6 +951,11 @@ function MixPlanAppContent({
           {localIngestError && (
             <p className="api-error" role="alert">
               Unable to process local audio: {localIngestError}
+            </p>
+          )}
+          {skippedFilesError && (
+            <p className="api-error" role="alert" data-testid="skipped-files-error">
+              {skippedFilesError}
             </p>
           )}
           {analysisError && (
