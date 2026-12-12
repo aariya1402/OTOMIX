@@ -151,20 +151,29 @@ class StubBiquad extends StubNode {
   }
 }
 
-class StubBufferSource extends StubNode {
+export class StubBufferSource extends StubNode {
+  static instances: StubBufferSource[] = [];
   buffer: StubAudioBuffer | null = null;
-  private when = Infinity;
+  startTime = Infinity;
+  startOffset = 0;
 
-  start(when = 0): void {
-    this.when = when;
+  constructor() {
+    super();
+    StubBufferSource.instances.push(this);
+  }
+
+  start(when = 0, offset = 0): void {
+    this.startTime = when;
+    this.startOffset = offset;
   }
 
   protected compute(_input: Channels, block: number, frames: number, context: StubOfflineContext): Channels {
     const out: Channels = [new Float32Array(frames), new Float32Array(frames)];
     if (!this.buffer) return out;
-    const offset = Math.round(this.when * context.sampleRate);
+    const startFrame = Math.round(this.startTime * context.sampleRate);
+    const sourceOffset = Math.round(this.startOffset * context.sampleRate);
     for (let i = 0; i < frames; i++) {
-      const index = block * BLOCK + i - offset;
+      const index = block * BLOCK + i - startFrame + sourceOffset;
       if (index < 0 || index >= this.buffer.length) continue;
       out[0]![i] = this.buffer.getChannelData(0)[index]!;
       out[1]![i] = this.buffer.getChannelData(this.buffer.numberOfChannels > 1 ? 1 : 0)[index]!;
@@ -289,6 +298,7 @@ export class StubOfflineContext {
 /** Installs AudioWorkletNode and returns a factory to hand to renderMixOffline. */
 export function installOfflineStub(options: StubContextOptions = {}) {
   StubOfflineContext.instances = [];
+  StubBufferSource.instances = [];
   StubWorkletNode.instances = [];
   (globalThis as Record<string, unknown>).AudioWorkletNode = StubWorkletNode;
   return (channels: number, frames: number, sampleRate: number): OfflineAudioContext =>

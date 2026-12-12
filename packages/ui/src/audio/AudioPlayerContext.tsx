@@ -24,6 +24,10 @@ export interface AudioTrackSource {
   readonly title: string;
   readonly url?: string | null;
   readonly localUrl?: string;
+  readonly bpm?: number;
+  /** First downbeat in beats of the track's own tempo. */
+  readonly T0Beats?: number;
+  readonly hasKick?: boolean;
 }
 
 export interface ScheduleTransitionRequest {
@@ -521,6 +525,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
 
         const exported = await exportMixToBytes({
           sources,
+          trackTimings: tracks,
           format: formatId,
           ...(request.transitions ? { transitions: request.transitions } : {}),
           signal: controller.signal,

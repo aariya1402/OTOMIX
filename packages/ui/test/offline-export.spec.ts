@@ -7,6 +7,7 @@ import {
 } from '../src/audio/offline-export';
 import {
   StubAudioBuffer,
+  StubBufferSource,
   StubWorkletNode,
   decodeWavForTest,
   installOfflineStub,
@@ -120,6 +121,7 @@ describe('renderMixOffline', () => {
 
     expect(rendered.duration).toBeCloseTo(6, 9);
     expect(left.length).toBe(6 * RATE);
+    expect(StubBufferSource.instances.map((source) => source.startTime)).toEqual([0, 1]);
     expect(maxDifference(left, dryA, 0, RATE - 10)).toBeLessThan(1e-5);
     const bStart = RATE;
     const tailFrom = 5 * RATE + 1000;
@@ -128,6 +130,47 @@ describe('renderMixOffline', () => {
     }
     const mid = 3 * RATE;
     expect(Math.abs(left[mid]! - 0.5 * (dryA[mid]! + dryB[mid - bStart]!))).toBeLessThan(1e-4);
+  });
+
+  it('uses the preview beat schedule and seeks each source to its first downbeat', async () => {
+    const a = tone(10, 440);
+    const b = tone(10, 880);
+    const rendered = await renderMixOffline({
+      sources: [wavFile(a), wavFile(b)],
+      trackTimings: [
+        { bpm: 120, T0Beats: 4, hasKick: false },
+        { bpm: 120, T0Beats: 4, hasKick: false },
+      ],
+      createContext,
+    });
+
+    expect(StubBufferSource.instances.map((source) => source.startTime)).toEqual([0, 4]);
+    expect(StubBufferSource.instances.map((source) => source.startOffset)).toEqual([2, 2]);
+    expect(rendered.duration).toBe(12);
+    expect(rendered.channels[0]).toHaveLength(12 * RATE);
+    const midpointFrame = 6 * RATE + 137;
+    const midpointTime = midpointFrame / RATE;
+    const incomingGain = (midpointTime - 4) / 4;
+    const dryA = decodeWavForTest(wavFile(a)).channels[0]!;
+    const dryB = decodeWavForTest(wavFile(b)).channels[0]!;
+    const expectedBlend =
+      (1 - incomingGain) * dryA[8 * RATE + 137]! +
+      incomingGain * dryB[4 * RATE + 137]!;
+    expect(rendered.channels[0]![midpointFrame]).toBeCloseTo(expectedBlend, 5);
+  });
+
+  it('uses the duration-based crossfade when BPM or downbeat metadata is missing', async () => {
+    await renderMixOffline({
+      sources: [wavFile(tone(10, 440)), wavFile(tone(12, 880))],
+      trackTimings: [
+        { bpm: 120, T0Beats: 4, hasKick: false },
+        { bpm: 120, hasKick: false },
+      ],
+      createContext,
+    });
+
+    expect(StubBufferSource.instances.map((source) => source.startTime)).toEqual([0, 6]);
+    expect(StubBufferSource.instances.map((source) => source.startOffset)).toEqual([0, 0]);
   });
 
   it('(f) keeps rendering and reports degraded DSP when AudioWorklet is unavailable', async () => {

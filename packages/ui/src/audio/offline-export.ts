@@ -1,7 +1,10 @@
 import { ExportFormatUnavailableError, encodeExport, getExportFormat, planMixLayout } from '@otomix/core';
+import type { MixLayout } from '@otomix/core';
 import type { AudioParamAutomation, ExportFormatId, TransitionPlan } from '@otomix/core';
 import { createDspChain } from './dsp-chain';
 import { encodeMp3 } from './mp3-encoder';
+import { beatsToSeconds } from './beat-time';
+import { buildPreviewSchedule } from '../preview/schedule';
 
 export const EXPORT_SAMPLE_RATE = 44100;
 export const EXPORT_CHANNELS = 2;
@@ -16,11 +19,19 @@ export interface MixTransition {
   readonly startDelay?: number;
 }
 
+export interface TrackTimingMetadata {
+  readonly bpm?: number;
+  readonly T0Beats?: number;
+  readonly hasKick?: boolean;
+}
+
 export type OfflineContextFactory = (channels: number, frames: number, sampleRate: number) => OfflineAudioContext;
 
 export interface RenderMixOptions {
   /** Encoded audio files in queue order. Their buffers are consumed (detached) by decoding. */
   readonly sources: readonly ArrayBuffer[];
+  /** Optional per-track grid metadata in the same order as `sources`. */
+  readonly trackTimings?: readonly TrackTimingMetadata[];
   readonly sampleRate?: number;
   readonly transitions?: readonly MixTransition[];
   readonly createContext?: OfflineContextFactory;
@@ -65,6 +76,79 @@ function pause(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
+interface ScheduledMixLayout extends MixLayout {
+  readonly sourceOffsets: readonly number[];
+}
+
+function pushGainPoint(points: { time: number; value: number }[], point: { time: number; value: number }): void {
+  const last = points[points.length - 1];
+  if (last?.time === point.time) points[points.length - 1] = point;
+  else points.push(point);
+}
+
+function buildMixLayout(
+  durations: readonly number[],
+  trackTimings: readonly TrackTimingMetadata[] | undefined,
+  sampleRate: number
+): ScheduledMixLayout {
+  if (trackTimings && trackTimings.length !== durations.length) {
+    throw new RangeError('Track timing metadata does not match the audio sources');
+  }
+
+  const hasCompleteGrid = trackTimings?.every((timing, index) => {
+    const bpm = timing.bpm;
+    const T0Beats = timing.T0Beats;
+    const durationBeats = durations[index]! * (bpm ?? 0) / 60;
+    return (
+      typeof bpm === 'number' && Number.isFinite(bpm) && bpm > 0 &&
+      typeof T0Beats === 'number' && Number.isFinite(T0Beats) &&
+      T0Beats >= 0 && T0Beats < durationBeats
+    );
+  }) ?? false;
+
+  if (!trackTimings || !hasCompleteGrid) {
+    return {
+      ...planMixLayout(durations),
+      sourceOffsets: durations.map(() => 0),
+    };
+  }
+
+  const schedule = buildPreviewSchedule(
+    trackTimings.map((timing, index) => ({
+      bpm: timing.bpm!,
+      ...(timing.T0Beats !== undefined ? { T0Beats: timing.T0Beats } : {}),
+      ...(timing.hasKick !== undefined ? { hasKick: timing.hasKick } : {}),
+      durationBeats: durations[index]! * timing.bpm! / 60,
+    })),
+    sampleRate
+  );
+  const starts = schedule.trackStartsBeats.map((beat) => beatsToSeconds(beat, schedule.bpm));
+  const gains = durations.map((_, index) => [{ time: 0, value: index === 0 ? 1 : 0 }]);
+  for (const ramp of schedule.gainRamps) {
+    const points = gains[ramp.trackIndex]!;
+    pushGainPoint(points, {
+      time: beatsToSeconds(ramp.startBeat, schedule.bpm),
+      value: ramp.startGain,
+    });
+    pushGainPoint(points, {
+      time: beatsToSeconds(ramp.endBeat, schedule.bpm),
+      value: ramp.endGain,
+    });
+  }
+
+  return {
+    starts,
+    overlaps: starts.map((start, index) =>
+      index === 0
+        ? 0
+        : starts[index - 1]! + durations[index - 1]! - schedule.trackStartOffsetsSeconds[index - 1]! - start
+    ),
+    totalDuration: beatsToSeconds(schedule.totalBeats, schedule.bpm),
+    gains,
+    sourceOffsets: schedule.trackStartOffsetsSeconds,
+  };
+}
+
 /**
  * Renders the queued tracks into one stereo buffer with the same graph the live player uses:
  * per-track crossfade gains -> EQ -> optional filter -> DSP worklet. Transitions are scheduled on
@@ -94,7 +178,11 @@ export async function renderMixOffline(options: RenderMixOptions): Promise<Rende
   }
   throwIfAborted(signal);
 
-  const layout = planMixLayout(buffers.map((buffer) => buffer.duration));
+  const layout = buildMixLayout(
+    buffers.map((buffer) => buffer.duration),
+    options.trackTimings,
+    sampleRate
+  );
   const frames = Math.max(1, Math.ceil(layout.totalDuration * sampleRate));
 
   options.onStage?.('rendering');
@@ -112,7 +200,7 @@ export async function renderMixOffline(options: RenderMixOptions): Promise<Rende
       for (const point of rest) gain.gain.linearRampToValueAtTime(point.value, point.time);
       source.connect(gain);
       gain.connect(chain.input);
-      source.start(layout.starts[index]!);
+      source.start(layout.starts[index]!, layout.sourceOffsets[index]!);
     });
 
     const transitions = options.transitions ?? [];

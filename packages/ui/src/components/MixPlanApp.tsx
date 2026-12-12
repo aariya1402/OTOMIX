@@ -461,6 +461,9 @@ function MixPlanAppContent({
       .map((track): AudioTrackSource => ({
         trackId: track.trackId,
         title: track.title,
+        bpm: track.bpm,
+        ...(!isPartial(track, 'T0') ? { T0Beats: track.T0Beats } : {}),
+        ...(!isPartial(track, 'hasKick') ? { hasKick: track.hasKick } : {}),
         ...(track.url !== undefined ? { url: track.url } : {}),
         ...(track.localUrl ? { localUrl: track.localUrl } : {}),
       })),
