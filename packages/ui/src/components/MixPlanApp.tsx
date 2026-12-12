@@ -995,6 +995,8 @@ function MixPlanAppContent({
                 The original file for this track could not be re-opened. Pick it again to restore playback.
               </span>
               <input
+                id="repick-upload-input"
+                name="repick-upload"
                 type="file"
                 accept=".mp3,.wav,.flac,audio/*"
                 aria-label="Re-pick audio file"

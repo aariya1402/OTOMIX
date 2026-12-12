@@ -2,7 +2,9 @@ import { spawnSync } from 'child_process';
 import { readFileSync, existsSync, writeFileSync } from 'fs';
 import { resolve } from 'path';
 
-const LOG_FILE = resolve(__dirname, '../e2e-run.log');
+const ARTIFACTS_DIR = resolve(__dirname, '../.playwright-temp');
+const LOG_FILE = resolve(ARTIFACTS_DIR, 'e2e-run.log');
+const PROCESS_FILE = resolve(ARTIFACTS_DIR, 'e2e-processes.json');
 
 function log(message: string) {
   const timestamp = new Date().toISOString();
@@ -14,9 +16,8 @@ function log(message: string) {
 async function globalTeardown() {
   log('=== E2E Global Teardown Started ===');
 
-  const processFile = resolve(__dirname, '../e2e-processes.json');
-  if (existsSync(processFile)) {
-    const processes = JSON.parse(readFileSync(processFile, 'utf-8'));
+  if (existsSync(PROCESS_FILE)) {
+    const processes = JSON.parse(readFileSync(PROCESS_FILE, 'utf-8'));
     for (const proc of processes) {
       try {
         if (proc.pid) {

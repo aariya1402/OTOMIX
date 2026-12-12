@@ -256,10 +256,13 @@ describe('LibraryColumn (P08-T02-S01-M01)', () => {
       />
     );
 
-    expect(screen.getByLabelText('Browse audio files')).toHaveAttribute(
+    const uploadInput = screen.getByLabelText('Browse audio files');
+    expect(uploadInput).toHaveAttribute(
       'accept',
       '.mp3,.wav,.flac,audio/mpeg,audio/wav,audio/flac,audio/x-flac'
     );
+    expect(uploadInput).toHaveAttribute('id', 'library-upload-input');
+    expect(uploadInput).toHaveAttribute('name', 'library-upload');
 
     const dataTransfer = new DataTransfer();
     const files = [

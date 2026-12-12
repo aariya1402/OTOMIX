@@ -135,6 +135,14 @@ describe('POST /api/v1/ingest-metadata', () => {
     expect(result.body.error).toBe('INVALID_ARGUMENT');
   });
 
+  it('returns a successful null item when a valid content hash is not in the catalog', async () => {
+    const missingHash = 'b'.repeat(64);
+    const result = await request(app).get(`/api/v1/catalog/features/by-hash/${missingHash}`);
+
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({ item: null });
+  });
+
   it('rejects out-of-range BPM', async () => {
     const result = await request(app)
       .post('/api/v1/ingest-metadata')

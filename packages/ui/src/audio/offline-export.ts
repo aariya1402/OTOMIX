@@ -5,8 +5,6 @@ import { encodeMp3 } from './mp3-encoder';
 
 export const EXPORT_SAMPLE_RATE = 44100;
 export const EXPORT_CHANNELS = 2;
-/** Rendering and encoding are fully in memory, so the mix length is capped. */
-export const MAX_EXPORT_DURATION = 30 * 60;
 const DEFAULT_SETTLE_DELAY_MS = 50;
 
 export type ExportStage = 'loading' | 'rendering' | 'encoding' | 'saving';
@@ -97,9 +95,6 @@ export async function renderMixOffline(options: RenderMixOptions): Promise<Rende
   throwIfAborted(signal);
 
   const layout = planMixLayout(buffers.map((buffer) => buffer.duration));
-  if (layout.totalDuration > MAX_EXPORT_DURATION) {
-    throw new RangeError(`Mix is ${Math.ceil(layout.totalDuration / 60)} min long; export supports up to ${MAX_EXPORT_DURATION / 60} min`);
-  }
   const frames = Math.max(1, Math.ceil(layout.totalDuration * sampleRate));
 
   options.onStage?.('rendering');

@@ -1,13 +1,14 @@
 ﻿import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
-  testDir: './e2e',
-  testMatch: '**/*.spec.ts',
+  testDir: './',
+  testMatch: ['e2e/**/*.spec.ts', 'packages/ui/test/e2e/**/*.e2e.ts'],
+  outputDir: '.playwright-temp/test-results',
   fullyParallel: true,
   reporter: [
     ['list'],
-    ['html', { outputFolder: 'playwright-report', open: 'never' }],
-    ['json', { outputFile: 'e2e-results.json' }]
+    ['html', { outputFolder: '.playwright-temp/report', open: 'never' }],
+    ['json', { outputFile: '.playwright-temp/e2e-results.json' }]
   ],
   use: {
     baseURL: 'http://127.0.0.1:5173',

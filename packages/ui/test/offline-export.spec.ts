@@ -6,6 +6,7 @@ import {
   renderMixOffline,
 } from '../src/audio/offline-export';
 import {
+  StubAudioBuffer,
   StubWorkletNode,
   decodeWavForTest,
   installOfflineStub,
@@ -191,6 +192,34 @@ describe('exportMixToBytes', () => {
       onStage: (stage) => stages.push(stage),
     });
 
+    expect(stages).toEqual(['loading', 'rendering', 'encoding']);
+  });
+
+  it('exports mixes longer than 30 minutes through encoding', async () => {
+    const longDuration = 31 * 60;
+    const decodedBuffer = new StubAudioBuffer([Float32Array.of(0.25)], RATE);
+    Object.defineProperty(decodedBuffer, 'duration', { value: longDuration });
+    const renderedBuffer = new StubAudioBuffer([Float32Array.of(0.25), Float32Array.of(0.25)], RATE);
+    const longDurationContextFactory = (channels: number, frames: number, sampleRate: number) => {
+      const context = createContext(channels, frames, sampleRate);
+      if (frames === 1) {
+        vi.spyOn(context, 'decodeAudioData').mockResolvedValue(decodedBuffer as unknown as AudioBuffer);
+      } else {
+        vi.spyOn(context, 'startRendering').mockResolvedValue(renderedBuffer as unknown as AudioBuffer);
+      }
+      return context;
+    };
+    const stages: string[] = [];
+
+    const exported = await exportMixToBytes({
+      sources: [wavFile(tone(0.5, 440))],
+      createContext: longDurationContextFactory,
+      format: 'wav',
+      onStage: (stage) => stages.push(stage),
+    });
+
+    expect(exported.duration).toBe(longDuration);
+    expect(exported.bytes.byteLength).toBeGreaterThan(0);
     expect(stages).toEqual(['loading', 'rendering', 'encoding']);
   });
 

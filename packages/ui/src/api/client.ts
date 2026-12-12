@@ -256,7 +256,8 @@ export async function fetchTrackByHash(contentHash: string, signal?: AbortSignal
   if (!isRecord(body) || !('item' in body)) {
     throw new Error('Track lookup response must contain an item');
   }
-  return body.item === null ? null : parseFeature(body.item, 0);
+  if (body.item === null) return null;
+  return parseFeature(body.item, 0);
 }
 
 function parseAudioMetadataResult(value: unknown): AudioMetadataResult {

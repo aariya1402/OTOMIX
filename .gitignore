@@ -38,3 +38,4 @@ extract-final.txt
 show-test-state.txt
 test-context.txt
 test-results/
+.playwright-temp/

@@ -147,6 +147,17 @@ describe('fetchTracks', () => {
     await expect(fetchTrackByHash('d'.repeat(64))).resolves.toBeNull();
   });
 
+  it('returns null when the catalog returns a successful cache miss', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ item: null }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+
+    await expect(fetchTrackByHash('e'.repeat(64))).resolves.toBeNull();
+  });
+
   it('fetches protected audio with the saved bearer token', async () => {
     const audio = new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' });
     fetchMock.mockResolvedValue(new Response(audio, { status: 200 }));

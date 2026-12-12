@@ -98,7 +98,7 @@ export function createCatalogFeatureByHashHandler(deps: CatalogFeaturesDeps) {
         contentHash.toLowerCase()
       );
       if (!item) {
-        res.status(404).json({ error: 'NOT_FOUND' });
+        res.status(200).json({ item: null });
         return;
       }
       res.status(200).json({ item });

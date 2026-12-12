@@ -351,15 +351,19 @@ export function LibraryColumn({
         <label className="upload-browse">
           Browse files
           <input
+            id="library-upload-input"
+            name="library-upload"
             type="file"
             accept=".mp3,.wav,.flac,audio/mpeg,audio/wav,audio/flac,audio/x-flac"
             multiple
             disabled={isUploading}
             aria-label="Browse audio files"
             onChange={(event) => {
-              const files = Array.from(event.currentTarget.files ?? []);
-              event.currentTarget.value = '';
-              void handleUpload(files);
+              const input = event.currentTarget;
+              const files = Array.from(input.files ?? []);
+              void handleUpload(files).finally(() => {
+                input.value = '';
+              });
             }}
           />
         </label>

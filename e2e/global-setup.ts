@@ -1,5 +1,6 @@
 import { spawn, ChildProcess } from 'child_process';
-import { writeFileSync, existsSync } from 'fs';
+import { existsSync, mkdirSync, writeFileSync } from 'fs';
+import { Socket } from 'net';
 import { resolve } from 'path';
 
 interface ProcessInfo {
@@ -9,13 +10,30 @@ interface ProcessInfo {
 }
 
 const processes: ProcessInfo[] = [];
-const LOG_FILE = resolve(__dirname, '../e2e-run.log');
+const ARTIFACTS_DIR = resolve(__dirname, '../.playwright-temp');
+const LOG_FILE = resolve(ARTIFACTS_DIR, 'e2e-run.log');
+const PROCESS_FILE = resolve(ARTIFACTS_DIR, 'e2e-processes.json');
 
 function log(message: string) {
   const timestamp = new Date().toISOString();
   const line = '[' + timestamp + '] ' + message;
   console.log(line);
   writeFileSync(LOG_FILE, line + '\n', { flag: 'a' });
+}
+
+function isPortListening(port: number, host = '127.0.0.1'): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = new Socket();
+    const finish = (listening: boolean) => {
+      socket.destroy();
+      resolve(listening);
+    };
+    socket.setTimeout(1000);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+    socket.connect(port, host);
+  });
 }
 
 function waitForPort(port: number, host = '127.0.0.1', timeoutMs = 60000): Promise<void> {
@@ -51,7 +69,12 @@ function waitForPort(port: number, host = '127.0.0.1', timeoutMs = 60000): Promi
   });
 }
 
-async function startProcess(name: string, command: string, args: string[], cwd: string, port?: number, env?: Record<string, string>): Promise<ChildProcess> {
+async function startProcess(name: string, command: string, args: string[], cwd: string, port?: number, env?: Record<string, string>): Promise<void> {
+  if (port && await isPortListening(port)) {
+    log(name + ' is already listening on port ' + port + '; reusing it');
+    return;
+  }
+
   log('Starting ' + name + '...');
   const proc = spawn(command, args, {
     cwd,
@@ -79,10 +102,10 @@ async function startProcess(name: string, command: string, args: string[], cwd: 
     log(name + ' is ready on port ' + port);
   }
 
-  return proc;
 }
 
 async function globalSetup() {
+  mkdirSync(ARTIFACTS_DIR, { recursive: true });
   // Clear log file
   writeFileSync(LOG_FILE, '');
   log('=== E2E Global Setup Started ===');
@@ -156,19 +179,22 @@ async function globalSetup() {
     8443
   );
 
-  // 4. Generate dev token
-  log('Generating dev token...');
-  const tokenGen = spawn('node', ['scripts/generate-dev-token.mjs'], {
-    cwd: resolve(projectRoot, 'packages/ui'),
-    shell: true,
-    stdio: 'inherit',
-  });
-  await new Promise<void>((resolve, reject) => {
-    tokenGen.on('exit', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error('Token generation failed with code ' + code));
+  const uiAlreadyRunning = await isPortListening(5173);
+  if (!uiAlreadyRunning) {
+    // 4. Generate dev token
+    log('Generating dev token...');
+    const tokenGen = spawn('node', ['scripts/generate-dev-token.mjs'], {
+      cwd: resolve(projectRoot, 'packages/ui'),
+      shell: true,
+      stdio: 'inherit',
     });
-  });
+    await new Promise<void>((resolve, reject) => {
+      tokenGen.on('exit', (code) => {
+        if (code === 0) resolve();
+        else reject(new Error('Token generation failed with code ' + code));
+      });
+    });
+  }
 
   // 5. Start Gateway
   await startProcess(
@@ -180,36 +206,39 @@ async function globalSetup() {
     gatewayEnv
   );
 
-  // 6. Start UI - don't wait for port, just wait for Vite ready message
-  log('Starting UI...');
-  const uiProc = spawn('pnpm', ['--filter', '@otomix/ui', 'dev'], {
-    cwd: projectRoot,
-    shell: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, FORCE_COLOR: '1' },
-  });
+  // 6. Start UI only when another process is not already serving it
+  if (uiAlreadyRunning) {
+    log('UI is already listening on port 5173; reusing it');
+  } else {
+    log('Starting UI...');
+    const uiProc = spawn('pnpm', ['--filter', '@otomix/ui', 'dev'], {
+      cwd: projectRoot,
+      shell: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, FORCE_COLOR: '1' },
+    });
 
-  uiProc.stdout?.on('data', (data) => {
-    const msg = data.toString().trim();
-    if (msg) log('[UI] ' + msg);
-  });
-  uiProc.stderr?.on('data', (data) => {
-    const msg = data.toString().trim();
-    if (msg) log('[UI ERROR] ' + msg);
-  });
-  uiProc.on('exit', (code) => {
-    log('UI exited with code ' + code);
-  });
+    uiProc.stdout?.on('data', (data) => {
+      const msg = data.toString().trim();
+      if (msg) log('[UI] ' + msg);
+    });
+    uiProc.stderr?.on('data', (data) => {
+      const msg = data.toString().trim();
+      if (msg) log('[UI ERROR] ' + msg);
+    });
+    uiProc.on('exit', (code) => {
+      log('UI exited with code ' + code);
+    });
 
-  processes.push({ name: 'UI', process: uiProc, port: 5173 });
+    processes.push({ name: 'UI', process: uiProc, port: 5173 });
 
-  // Wait for Vite to report ready, then give it extra time to bind
-  await new Promise(r => setTimeout(r, 15000));
-  log('UI should be ready on port 5173');
+    await new Promise(r => setTimeout(r, 15000));
+    log('UI should be ready on port 5173');
+  }
 
   // Store process info for teardown
   writeFileSync(
-    resolve(__dirname, '../e2e-processes.json'),
+    PROCESS_FILE,
     JSON.stringify(processes.map(p => ({ name: p.name, pid: p.process.pid, port: p.port })))
   );
 
