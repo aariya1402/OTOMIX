@@ -13,6 +13,7 @@ import {
   installOfflineStub,
   removeOfflineStub,
   rms,
+  StubOfflineContext,
 } from './helpers/offline-audio-stub';
 
 const RATE = 44100;
@@ -69,6 +70,57 @@ describe('renderMixOffline', () => {
     expect(maxDifference(rendered.channels[0]!, dry)).toBeLessThan(1e-5);
     expect(maxDifference(rendered.channels[1]!, dry)).toBeLessThan(1e-5);
     expect(StubWorkletNode.instances).toHaveLength(1);
+  });
+
+  it('routes each track through its own EQ branch and applies keyed EQ to only that track', async () => {
+    await renderMixOffline({
+      sources: [wavFile(tone(1, 100)), wavFile(tone(1, 100))],
+      trackTimings: [{ trackId: 'outgoing' }, { trackId: 'incoming' }],
+      createContext,
+      settleDelayMs: 0,
+      transitions: [{
+        plan,
+        automations: [{ paramId: 'eq.outgoing.low.gainDb', targetValue: -24, time: 0, curve: 'step' }],
+      }],
+    });
+
+    const context = StubOfflineContext.instances.at(-1)!;
+    const lows = context.biquads.filter((node) => node.type === 'lowshelf');
+    expect(lows).toHaveLength(2);
+    expect(lows[0]).not.toBe(lows[1]);
+    expect(StubBufferSource.instances[0]!.hasOutput(context.gains[1]!)).toBe(true);
+    expect(StubBufferSource.instances[1]!.hasOutput(context.gains[2]!)).toBe(true);
+    expect(context.gains[1]!.hasOutput(lows[0]!)).toBe(true);
+    expect(context.gains[2]!.hasOutput(lows[1]!)).toBe(true);
+    expect(lows[0]!.gain.scheduledValues).toContain(-24);
+    expect(lows[1]!.gain.scheduledValues).not.toContain(-24);
+    expect(lows[1]!.gain.value).toBe(0);
+  });
+
+  it('renders generated source slices and applies generated track-keyed EQ sweeps', async () => {
+    const kickPositions = Array.from({ length: 40 }, (_, beat) => beat);
+    await renderMixOffline({
+      sources: [wavFile(tone(20, 100)), wavFile(tone(20, 100))],
+      trackTimings: [
+        { trackId: 'outgoing', bpm: 120, T0Beats: 0, hasKick: true, kickPositions },
+        { trackId: 'incoming', bpm: 120, T0Beats: 0, hasKick: true, kickPositions },
+      ],
+      createContext,
+      settleDelayMs: 0,
+    });
+
+    const sliceSources = StubBufferSource.instances.filter((source) => source.startDuration !== undefined);
+    expect(sliceSources.length).toBeGreaterThan(0);
+    expect(sliceSources[0]!.startTime).toBe(10);
+    expect(sliceSources[0]!.startOffset).toBe(0);
+    expect(sliceSources[0]!.startDuration).toBe(0.5);
+
+    const context = StubOfflineContext.instances.at(-1)!;
+    const lows = context.biquads.filter((node) => node.type === 'lowshelf');
+    expect(lows).toHaveLength(2);
+    expect(lows[0]!.gain.scheduledValues).toContain(-24);
+    expect(lows[1]!.gain.scheduledValues).toContain(-24);
+    expect(lows[1]!.gain.scheduledValues).toContain(0);
   });
 
   it('(c) a chop window from DspPort.scheduleTransition silences exactly that range and nothing else', async () => {

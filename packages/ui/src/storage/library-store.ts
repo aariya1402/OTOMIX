@@ -41,7 +41,7 @@ export interface PersistedTrack {
   readonly createdAt: number;
   /** Analysis stage: 'fast' (60s window) or 'deep' (full track). */
   readonly analysisStage: 'fast' | 'deep';
-  /** Deep analysis features (beatTicks, segments, kickPositions in beats from track start). */
+  /** Deep analysis features (kick positions in beats; body/attack phase offset in seconds). */
   readonly deepAnalysis?: DeepAnalysisFeatures;
   /** Set once the gateway acknowledged the metadata; hides the duplicate catalog row. */
   readonly serverTrackId?: string;

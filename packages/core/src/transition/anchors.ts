@@ -7,12 +7,19 @@ import type { BPM } from '../types/bpm.js';
 export interface TransitionAnchors {
   /** Absolute time (seconds) of incoming track's Beat 1 */
   tInSeconds: number;
-  /** Absolute time (seconds) of outgoing track's final 16-beat block start */
+  /** Absolute time (seconds) of the outgoing track's selected transition window start */
   tOutSeconds: number;
   /** Beat index of incoming anchor (always 1) */
   inBeatIndex: number;
-  /** Beat index of outgoing anchor (totalBeats - 63) */
+  /** Beat index of the outgoing anchor for the selected window */
   outBeatIndex: number;
+}
+
+export interface VocalRegion {
+  /** Start of the vocal interval in beats from this track's start. */
+  readonly startBeat: number;
+  /** End of the vocal interval in beats from this track's start. */
+  readonly endBeat: number;
 }
 
 export interface TrackGridParams {
@@ -20,13 +27,17 @@ export interface TrackGridParams {
   bpmSeed: number;
   duration: number;
   preKickBeats?: number;
+  vocalRegions?: readonly VocalRegion[];
+  /** True when vocal analysis used the explicit zero-map fallback instead of inference. */
+  vocalMapAssumedZero?: boolean;
   /** If false, incoming track is kick-less; escalate to STATIC_120_GRID. */
   hasKick?: boolean;
 }
 
 export function computeTransitionAnchors(
   incoming: TrackGridParams,
-  outgoing: TrackGridParams
+  outgoing: TrackGridParams,
+  windowBeats = TRANSITION_WINDOW_BEATS
 ): TransitionAnchors {
   const inBeatIndex = 1;
   const tInSeconds = incoming.T0;
@@ -34,7 +45,7 @@ export function computeTransitionAnchors(
   const beatPeriodOut = 60 / outgoing.bpmSeed;
   const totalBeatsOut = Math.floor(outgoing.duration / beatPeriodOut);
 
-  if (totalBeatsOut < TRANSITION_WINDOW_BEATS) {
+  if (totalBeatsOut < windowBeats) {
     return {
       tInSeconds,
       tOutSeconds: outgoing.T0,
@@ -43,7 +54,7 @@ export function computeTransitionAnchors(
     };
   }
 
-  const outBeatIndex = totalBeatsOut - TRANSITION_WINDOW_BEATS + 1;
+  const outBeatIndex = totalBeatsOut - windowBeats + 1;
   const beatIndexResult = BeatIndex.parse(outBeatIndex);
   if (!beatIndexResult.ok) {
     throw new Error(`Invalid outgoing beat index: ${outBeatIndex}`);

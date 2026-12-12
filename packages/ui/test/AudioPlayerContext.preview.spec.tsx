@@ -23,18 +23,30 @@ class FakeParam {
   cancelScheduledValues = vi.fn();
   linearRampToValueAtTime = vi.fn();
   exponentialRampToValueAtTime = vi.fn();
+  setValueCurveAtTime = vi.fn();
   constructor(value = 0) {
     this.value = value;
   }
 }
 
-class FakeNode {
+class FakeNode extends EventTarget {
   connect = vi.fn();
   disconnect = vi.fn();
 }
 
 class FakeGain extends FakeNode {
   readonly gain = new FakeParam(1);
+}
+
+class FakeBufferSource extends FakeNode {
+  static instances: FakeBufferSource[] = [];
+  buffer: { duration: number } | null = null;
+  start = vi.fn();
+  stop = vi.fn();
+  constructor() {
+    super();
+    FakeBufferSource.instances.push(this);
+  }
 }
 
 class FakeBiquad extends FakeNode {
@@ -102,6 +114,8 @@ class FakeAudioContext {
   createBiquadFilter = vi.fn(() => new FakeBiquad());
   createMediaStreamDestination = vi.fn(() => Object.assign(new FakeNode(), { stream: {} }));
   createMediaElementSource = vi.fn(() => new FakeNode());
+  createBufferSource = vi.fn(() => new FakeBufferSource());
+  decodeAudioData = vi.fn(async () => ({ duration: 8 }) as AudioBuffer);
 
   constructor() {
     this.audioWorklet = withWorklet ? { addModule: vi.fn(async () => {}) } : undefined;
@@ -156,6 +170,7 @@ describe('AudioPlayerContext scheduled playback (P08-T06-S01-M01)', () => {
   beforeEach(() => {
     withWorklet = true;
     FakeAudio.instances = [];
+    FakeBufferSource.instances = [];
     FakeAudioContext.instances = [];
     FakeWorkletNode.instances = [];
     fetchAudioBlobMock.mockReset();
@@ -179,6 +194,50 @@ describe('AudioPlayerContext scheduled playback (P08-T06-S01-M01)', () => {
     expect(handle.isDegraded).toBe(false);
     expect(FakeAudio.instances).toHaveLength(0);
     expect(FakeAudioContext.instances).toHaveLength(1);
+  });
+
+  it('uses buffer sources and source offsets for tracks in a sliced transition', async () => {
+    fetchAudioBlobMock.mockResolvedValue(new Blob([new Uint8Array([1, 2, 3])]));
+    renderPlayer();
+    await act(() => api.preparePreview());
+    const bufferTracks = [
+      { trackId: 'out', title: 'Outgoing', url: '/out.wav', bpm: 120 },
+      { trackId: 'in', title: 'Incoming', url: '/in.wav', bpm: 120 },
+    ];
+    await act(() => api.prepareSlicePlayback(bufferTracks, ['out', 'in'], new AbortController().signal));
+
+    let playback: Promise<void> | undefined;
+    await act(async () => {
+      playback = api.playMix(bufferTracks, {
+        schedule: {
+          startAt: CONTEXT_TIME,
+          bpm: 120,
+          trackStartsBeats: [0, 0],
+          trackStartOffsetsSeconds: [0, 0],
+          gainRamps: [],
+          bufferTrackIds: ['out', 'in'],
+          slices: [{
+            trackId: 'in',
+            transitionStartBeat: 0,
+            startBeat: 0,
+            sourceStartBeat: 1,
+            durationBeats: 1,
+            crossfadeBeats: 1 / 64,
+          }],
+        },
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(FakeBufferSource.instances).toHaveLength(3));
+    const sliceSource = FakeBufferSource.instances.find((source) => source.start.mock.calls[0]?.length === 3)!;
+    expect(sliceSource.start).toHaveBeenCalledWith(CONTEXT_TIME, 0.5, 0.5);
+    expect(FakeAudioContext.instances[0]!.createMediaElementSource).not.toHaveBeenCalled();
+
+    await act(async () => {
+      for (const source of FakeBufferSource.instances) source.dispatchEvent(new Event('ended'));
+      await playback;
+    });
   });
 
   it('(f) preparePreview reports degraded when the AudioWorklet is unavailable', async () => {

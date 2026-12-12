@@ -1,24 +1,16 @@
-import { DEFAULT_ADMIN_TUNING, DSP_PARAM_IDS, STATIC_GRID_BPM, compileTransitionSchedule, planSafetyNetCrossfade, planTransition } from '@otomix/core';
+import { DEFAULT_ADMIN_TUNING, DSP_PARAM_IDS, STATIC_GRID_BPM, buildChopSchedule, compileTransitionSchedule, planSafetyNetCrossfade, planTransition } from '@otomix/core';
 import type { AudioParamAutomation, GainSegment, TransitionPlan } from '@otomix/core';
 import { beatsToSeconds } from '../audio/beat-time';
-import type { PlaybackGainRamp } from '../audio/playback-schedule';
+import type { EqAutomationEvent, PlaybackGainRamp, SliceEvent, TrackTiming, TransitionSchedule } from '../audio/playback-schedule';
 
-export interface PreviewTrackTiming {
-  readonly bpm: number;
-  /** Length of the track in its own beats (`seconds * bpm / 60`, derived once by the probe). */
-  readonly durationBeats: number;
-  /** First downbeat in beats of the track's own tempo. */
-  readonly T0Beats?: number;
-  /** Low-frequency kick presence measured by Essentia/PCM analysis. */
-  readonly hasKick?: boolean;
-}
+export type PreviewTrackTiming = TrackTiming;
 
 export interface PreviewTransition {
   readonly fromIndex: number;
   readonly toIndex: number;
   /** `windowBeats` is the crossfade length in timeline beats. */
   readonly plan: TransitionPlan;
-  /** Automations for `DspPort.scheduleTransition`. Empty until chop placement exists (KI-A16). */
+  /** Transition-relative per-track EQ automations for `DspPort.scheduleTransition`. */
   readonly automations: readonly AudioParamAutomation[];
   /** Beats from the start of the mix to beat 0 of the transition (start of the crossfade). */
   readonly offsetBeats: number;
@@ -29,35 +21,75 @@ export interface PreviewTransition {
   readonly incoming: GainSegment;
 }
 
-export interface PreviewSchedule {
-  readonly sampleRate: number;
-  /** Tempo of the timeline beats: every position below is in beats of this grid. */
-  readonly bpm: number;
-  readonly totalBeats: number;
-  readonly trackStartsBeats: readonly number[];
-  /** Source position (seconds) to seek to before each track starts. */
-  readonly trackStartOffsetsSeconds: readonly number[];
+export interface PreviewSchedule extends TransitionSchedule {
   readonly transitions: readonly PreviewTransition[];
-  readonly gainRamps: readonly PlaybackGainRamp[];
+  readonly bufferTrackIds: readonly string[];
 }
 
 /** Timeline tempo: the safety-net rung maps every transition onto the static grid. */
 export const PREVIEW_TIMELINE_BPM = STATIC_GRID_BPM;
+const EQ_BANDS = ['low', 'mid', 'high'] as const;
+type EqBand = typeof EQ_BANDS[number];
 
 function requirePositive(value: number, what: string): void {
   if (!Number.isFinite(value) || value <= 0) throw new RangeError(`${what} must be a positive number`);
+}
+
+function buildEqSweep(
+  outgoingTrackId: string,
+  incomingTrackId: string,
+  fadeBeats: number,
+  transitionStartBeat: number
+): { events: EqAutomationEvent[]; automations: AudioParamAutomation[] } {
+  const firstThird = fadeBeats / 3;
+  const secondThird = (fadeBeats * 2) / 3;
+  const points: Array<{ trackId: string; band: EqBand; time: number; targetGainDb: number }> = [
+    { trackId: outgoingTrackId, band: 'low', time: 0, targetGainDb: 0 },
+    { trackId: outgoingTrackId, band: 'low', time: firstThird, targetGainDb: -24 },
+    { trackId: outgoingTrackId, band: 'mid', time: firstThird, targetGainDb: 0 },
+    { trackId: outgoingTrackId, band: 'mid', time: secondThird, targetGainDb: -24 },
+    { trackId: outgoingTrackId, band: 'high', time: secondThird, targetGainDb: 0 },
+    { trackId: outgoingTrackId, band: 'high', time: fadeBeats, targetGainDb: -24 },
+    ...EQ_BANDS.map((band) => ({
+      trackId: incomingTrackId,
+      band,
+      time: 0,
+      targetGainDb: -24,
+    })),
+    { trackId: incomingTrackId, band: 'low', time: firstThird, targetGainDb: 0 },
+    { trackId: incomingTrackId, band: 'mid', time: secondThird, targetGainDb: 0 },
+    { trackId: incomingTrackId, band: 'high', time: fadeBeats, targetGainDb: 0 },
+  ];
+  points.sort((left, right) =>
+    left.time - right.time ||
+    left.trackId.localeCompare(right.trackId) ||
+    EQ_BANDS.indexOf(left.band) - EQ_BANDS.indexOf(right.band)
+  );
+  return {
+    events: points.map((point) => ({ ...point, transitionStartBeat })),
+    automations: points.map((point) => ({
+      paramId: `eq.${point.trackId}.${point.band}.gainDb`,
+      targetValue: point.targetGainDb,
+      time: point.time,
+      curve: point.time === 0 ? 'step' as const : 'linear' as const,
+    })),
+  };
 }
 
 /**
  * Builds the preview timeline for a queue, in beats: one crossfade per adjacent pair, compiled with
  * `compileTransitionSchedule` so frames match what the DSP port would produce.
  *
- * Tracks with measured T0/hasKick use planTransition; incomplete legacy records and RUNG_NONE
- * results fall back to the grid-independent safety net. Tracks play at their native rate (no tempo glide yet), so
+ * Tracks with measured T0/hasKick use planTransition; incomplete legacy records use the
+ * grid-independent safety net. Tracks play at their native rate (no tempo glide yet), so
  * a track of `n` own beats at `bpm` occupies `n * PREVIEW_TIMELINE_BPM / bpm` timeline beats. Each
  * fade is at most half of the shorter track, so a track's fade-in and fade-out never overlap.
  */
-export function buildPreviewSchedule(timings: readonly PreviewTrackTiming[], sampleRate: number): PreviewSchedule {
+export function buildPreviewSchedule(
+  timings: readonly PreviewTrackTiming[],
+  sampleRate: number,
+  preferredWindowBars?: number
+): PreviewSchedule {
   if (timings.length === 0) throw new RangeError('A preview needs at least one track');
   requirePositive(sampleRate, 'sampleRate');
   for (const [index, timing] of timings.entries()) {
@@ -84,6 +116,8 @@ export function buildPreviewSchedule(timings: readonly PreviewTrackTiming[], sam
   const trackStartsBeats: number[] = [0];
   const transitions: PreviewTransition[] = [];
   const gainRamps: PlaybackGainRamp[] = [];
+  const slices: SliceEvent[] = [];
+  const eqAutomations: EqAutomationEvent[] = [];
   let totalBeats = lengthsBeats[0]!;
 
   for (let toIndex = 1; toIndex < timings.length; toIndex++) {
@@ -108,22 +142,28 @@ export function buildPreviewSchedule(timings: readonly PreviewTrackTiming[], sam
         bpmSeed: incoming.bpm,
         duration: beatsToSeconds(incoming.durationBeats, incoming.bpm),
         hasKick: incoming.hasKick,
+        ...(incoming.kickPositions ? { kickPositions: incoming.kickPositions } : {}),
+        ...(incoming.vocalRegions ? { vocalRegions: incoming.vocalRegions } : {}),
       };
       const outgoingParams = {
         T0: beatsToSeconds(outgoingT0Beats, outgoing.bpm),
         bpmSeed: outgoing.bpm,
         duration: beatsToSeconds(outgoing.durationBeats, outgoing.bpm),
         hasKick: outgoing.hasKick,
+        ...(outgoing.kickPositions ? { kickPositions: outgoing.kickPositions } : {}),
+        ...(outgoing.vocalRegions ? { vocalRegions: outgoing.vocalRegions } : {}),
       };
-      const planned = planTransition(incomingParams, outgoingParams);
-      if (planned.rung === 'RUNG_NONE') {
-        // Kick-present long pairs remain RUNG_NONE until the core has a concrete locked rung.
-        base = planSafetyNetCrossfade(incomingParams, outgoingParams);
-      } else if (planned.mappedBpm !== bpm) {
-        // RUNG_SILENT_LOOP keeps the incoming BPM; this preview timeline is fixed at 120 BPM.
+      const planned = planTransition(
+        incomingParams,
+        outgoingParams,
+        preferredWindowBars !== undefined ? { preferredWindowBars } : undefined
+      );
+      if (planned.rung === 'RUNG_SILENT_LOOP') {
+        // A silent-loop plan cannot be represented by this preview schedule's live audio sources.
         base = planSafetyNetCrossfade(incomingParams, outgoingParams);
       } else {
-        base = planned;
+        // Preview keeps native source rates; planner BPM mapping is not a time-stretch command.
+        base = { ...planned, mappedBpm: bpm };
       }
     } else {
       // KI-A15 migration/legacy tracks have no measured T0 or hasKick; use the 4-bar safety net.
@@ -160,6 +200,26 @@ export function buildPreviewSchedule(timings: readonly PreviewTrackTiming[], sam
       ],
       options
     ).schedule.gain[1]!;
+    const eq = outgoing.trackId && incoming.trackId
+      ? buildEqSweep(outgoing.trackId, incoming.trackId, fadeBeats, offsetBeats)
+      : { events: [], automations: [] };
+    eqAutomations.push(...eq.events);
+    if (
+      outgoing.trackId &&
+      incoming.trackId &&
+      outgoing.kickPositions?.length &&
+      incoming.kickPositions?.length
+    ) {
+      const transitionSlices = buildChopSchedule(
+        { trackId: outgoing.trackId, bpm: outgoing.bpm, grid: outgoing.kickPositions },
+        { trackId: incoming.trackId, bpm: incoming.bpm, grid: incoming.kickPositions },
+        fadeBeats
+      );
+      slices.push(...transitionSlices.map((slice) => ({
+        ...slice,
+        transitionStartBeat: offsetBeats,
+      })));
+    }
 
     for (const [trackIndex, segment] of [[fromIndex, out], [toIndex, inc]] as const) {
       gainRamps.push({
@@ -172,9 +232,41 @@ export function buildPreviewSchedule(timings: readonly PreviewTrackTiming[], sam
     }
 
     trackStartsBeats.push(offsetBeats);
-    transitions.push({ fromIndex, toIndex, plan, automations: [], offsetBeats, fadeBeats, outgoing: out, incoming: inc });
+    transitions.push({
+      fromIndex,
+      toIndex,
+      plan,
+      automations: eq.automations,
+      offsetBeats,
+      fadeBeats,
+      outgoing: out,
+      incoming: inc,
+    });
     totalBeats = Math.max(totalBeats, offsetBeats + lengthsBeats[toIndex]!);
   }
 
-  return { sampleRate, bpm, totalBeats, trackStartsBeats, trackStartOffsetsSeconds, transitions, gainRamps };
+  const bufferTrackIds = new Set<string>();
+  for (const transition of transitions) {
+    const incomingTrackId = timings[transition.toIndex]!.trackId;
+    if (!incomingTrackId || !slices.some((slice) => slice.trackId === incomingTrackId)) continue;
+    const outgoingTrackId = timings[transition.fromIndex]!.trackId;
+    if (outgoingTrackId) bufferTrackIds.add(outgoingTrackId);
+    bufferTrackIds.add(incomingTrackId);
+  }
+
+  return {
+    windowBeats: 64,
+    sampleRate,
+    bpm,
+    totalBeats,
+    trackStartsBeats,
+    trackStartOffsetsSeconds,
+    transitions,
+    bufferTrackIds: [...bufferTrackIds],
+    gainRamps,
+    slices,
+    eqAutomations: eqAutomations.sort((left, right) =>
+      left.transitionStartBeat + left.time - (right.transitionStartBeat + right.time)
+    ),
+  };
 }

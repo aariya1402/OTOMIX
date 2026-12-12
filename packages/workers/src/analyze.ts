@@ -4,7 +4,16 @@
 // browser Web Worker (ES build) and in the Node engine worker (UMD build).
 // Energy reuses the repo's computeEnergy() so the score keeps the §4.3 semantics.
 
-import { computeEnergy, resampleLinear, secondsToBeats } from '@otomix/core';
+import {
+  computeEnergy,
+  extractAttackGrid,
+  extractBodyGrid,
+  buildZeroVocalMap,
+  phaseOffset as calculatePhaseOffset,
+  resampleLinear,
+  secondsToBeats,
+} from '@otomix/core';
+import type { VocalRegion } from '@otomix/core';
 
 // Optimized: analyze at 22050 Hz (half rate) for BPM/Key - sufficient for DJ analysis
 export const ANALYSIS_SAMPLE_RATE = 22050;
@@ -36,14 +45,19 @@ export type AnalysisResult =
   | { ok: false; error: { code: AnalysisErrorCode; message: string } };
 
 // Deep analysis features (full track analysis)
-// All timing fields are in BEATS from track start (per beat-index architecture; REQ-004 says seconds but codebase uses beats).
 export interface DeepAnalysisFeatures extends AnalysisFeatures {
   // Full beat grid from RhythmExtractor2013 (in beats from track start)
   beatTicks: number[];
   // Structural segments (intro, verse, chorus, etc.) — boundaries in beats from track start
   segments: Array<{ start: number; end: number; label: string | undefined }>;
-  // Full kick detection across entire track (in beats from track start)
+  // Attack Grid onset positions across the full track (in beats from track start)
   kickPositions: number[];
+  // Median Body-minus-Attack peak offset in seconds; null when no body peaks were detected.
+  phaseOffset: number | null;
+  // Track-relative beat intervals; empty when vocal inference is unavailable.
+  vocalRegions?: VocalRegion[];
+  // True means the empty vocal map is an explicit fallback, not measured vocal absence.
+  vocalMapAssumedZero?: boolean;
 }
 
 export type DeepAnalysisResult =
@@ -139,6 +153,14 @@ export function ticksToT0Beats(ticks: EssentiaFloatVector, bpm: number): number 
   const firstTick = ticks.get(0);
   if (!Number.isFinite(firstTick) || firstTick < 0) return undefined;
   return firstTick * bpm / 60;
+}
+
+function median(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((first, second) => first - second);
+  const middle = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[middle]!;
+  return ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
 }
 
 /** Detects repeated low-frequency transients without inventing kick data at the UI or DB boundary. */
@@ -242,6 +264,9 @@ export async function analyzeFullPcm(
   const fullAnalysisPcm = sampleRate === DECODER_SAMPLE_RATE
     ? resampleLinear(pcm, DECODER_SAMPLE_RATE, ANALYSIS_SAMPLE_RATE)
     : pcm;
+  const gridPcm = sampleRate === DECODER_SAMPLE_RATE
+    ? pcm
+    : resampleLinear(pcm, sampleRate, DECODER_SAMPLE_RATE);
 
   const totalSeconds = fullAnalysisPcm.length / ANALYSIS_SAMPLE_RATE;
   const CHUNK_SECONDS = 30;
@@ -352,9 +377,21 @@ export async function analyzeFullPcm(
       end: secondsToBeats(seg.end, globalBpm!),
       label: seg.label,
     }));
-    // Convert kick positions from seconds to beats (placeholder for TASK-006)
-    const kickPositions: number[] = [];
-    const kickPositionsInBeats = kickPositions.map(k => secondsToBeats(k, globalBpm!));
+    const hasKick = detectHasKick(windowPcm, ANALYSIS_SAMPLE_RATE);
+    const vocalFallback = buildZeroVocalMap(0, 'voice_instrumental inference is deferred');
+    const attackOnsets = extractAttackGrid(gridPcm, DECODER_SAMPLE_RATE);
+    const kickPositionsInBeats: number[] = [];
+    const phaseOffsetsSeconds: number[] = [];
+    for (const attackSample of attackOnsets) {
+      const attackSeconds = attackSample / DECODER_SAMPLE_RATE;
+      kickPositionsInBeats.push(secondsToBeats(attackSeconds, globalBpm!));
+      const bodyPeakSample = extractBodyGrid(gridPcm, DECODER_SAMPLE_RATE, attackSample);
+      if (bodyPeakSample !== null) {
+        phaseOffsetsSeconds.push(
+          calculatePhaseOffset(bodyPeakSample / DECODER_SAMPLE_RATE, attackSeconds)
+        );
+      }
+    }
 
     return {
       ok: true,
@@ -363,10 +400,13 @@ export async function analyzeFullPcm(
         camelotKey,
         energy,
         T0Beats,
-        hasKick: detectHasKick(windowPcm, ANALYSIS_SAMPLE_RATE),
+        hasKick,
         beatTicks,
         segments: segmentsInBeats,
         kickPositions: kickPositionsInBeats,
+        phaseOffset: median(phaseOffsetsSeconds),
+        vocalRegions: [],
+        vocalMapAssumedZero: vocalFallback.vocalMapAssumedZero,
       }
     };
   } catch (error: unknown) {

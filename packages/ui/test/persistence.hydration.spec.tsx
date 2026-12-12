@@ -205,6 +205,7 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
         hasKick: true,
         beatTicks: [2, 4],
         kickPositions: [2],
+        phaseOffset: 0.012,
         segments: [],
       },
     }));
@@ -332,6 +333,7 @@ describe('MixPlanApp IndexedDB persistence — hydration', () => {
         beatTicks: [2, 4, 6],
         segments: [{ start: 0, end: 8, label: 'intro' }],
         kickPositions: [2, 4, 6],
+        phaseOffset: 0.012,
       },
     });
     renderApp(store);

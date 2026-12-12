@@ -189,6 +189,7 @@ describe('MixPlanApp deep analysis persistence', () => {
       value: {
         beatTicks: [1, 2],
         kickPositions: [1],
+        phaseOffset: 0.012,
         segments: [],
         bpm: 128,
         camelotKey: '8A',
@@ -205,6 +206,7 @@ describe('MixPlanApp deep analysis persistence', () => {
       deepAnalysis: {
         beatTicks: [1, 2],
         kickPositions: [1],
+        phaseOffset: 0.012,
         segments: [],
       },
     });
@@ -221,6 +223,7 @@ describe('MixPlanApp deep analysis persistence', () => {
       value: {
         beatTicks: [1, 2],
         kickPositions: [1],
+        phaseOffset: 0.012,
         segments: [],
         bpm: 128,
         camelotKey: '8A',

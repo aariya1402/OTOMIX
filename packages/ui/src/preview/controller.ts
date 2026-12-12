@@ -14,6 +14,12 @@ export interface PreviewTrack extends AudioTrackSource {
   readonly T0Beats?: number;
   /** Low-frequency kick presence measured by Essentia/PCM analysis. */
   readonly hasKick?: boolean;
+  /** Track-relative kick positions in beats, used to create chop slices. */
+  readonly kickPositions?: readonly number[];
+  /** Track-relative beat intervals containing vocals, when measured. */
+  readonly vocalRegions?: readonly { readonly startBeat: number; readonly endBeat: number }[];
+  /** True when vocal analysis used the explicit zero-map fallback instead of inference. */
+  readonly vocalMapAssumedZero?: boolean;
   /** Length in the track's own beats. When absent the controller probes it from the file. */
   readonly durationBeats?: number;
 }
@@ -21,6 +27,11 @@ export interface PreviewTrack extends AudioTrackSource {
 /** The slice of the audio player the preview drives (all of it exists on `useAudioPlayer()`). */
 export interface PreviewPlayer {
   preparePreview(): Promise<PreviewHandle>;
+  prepareSlicePlayback?(
+    tracks: readonly AudioTrackSource[],
+    bufferTrackIds: PreviewSchedule['bufferTrackIds'],
+    signal: AbortSignal
+  ): Promise<void>;
   scheduleTransition(request: ScheduleTransitionRequest): void;
   playMix(tracks: readonly AudioTrackSource[], options?: PlayMixOptions): Promise<void>;
   stop(): void;
@@ -43,6 +54,8 @@ export interface PreviewControllerDeps {
   readonly probeDuration?: (track: PreviewTrack, signal: AbortSignal) => Promise<number>;
   /** Head start between pressing Preview and beat 0, so the schedule is in place first. */
   readonly leadBeats?: number;
+  /** Optional per-preview override for the configured default window. */
+  readonly transitionWindowBars?: number;
 }
 
 export interface PreviewController {
@@ -153,11 +166,20 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
         tracks.map((track, index) => ({
           bpm: track.bpm,
           durationBeats: durationsBeats[index]!,
+          trackId: track.trackId,
           ...(track.T0Beats !== undefined ? { T0Beats: track.T0Beats } : {}),
           ...(track.hasKick !== undefined ? { hasKick: track.hasKick } : {}),
+          ...(track.kickPositions !== undefined ? { kickPositions: track.kickPositions } : {}),
+          ...(track.vocalRegions !== undefined ? { vocalRegions: track.vocalRegions } : {}),
+          ...(track.vocalMapAssumedZero !== undefined
+            ? { vocalMapAssumedZero: track.vocalMapAssumedZero }
+            : {}),
         })),
-        handle.sampleRate
+        handle.sampleRate,
+        deps.transitionWindowBars
       );
+      await player.prepareSlicePlayback?.(tracks, schedule.bufferTrackIds, run.signal);
+      if (!isCurrent()) return;
       // unit boundary: beats -> seconds (the AudioContext clock)
       const startAt = handle.now() + beatsToSeconds(leadBeats, schedule.bpm);
       playbackStartAt = startAt;
@@ -183,6 +205,8 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
         trackStartsBeats: schedule.trackStartsBeats,
         trackStartOffsetsSeconds: schedule.trackStartOffsetsSeconds,
         gainRamps: schedule.gainRamps,
+        slices: schedule.slices,
+        bufferTrackIds: schedule.bufferTrackIds,
       },
       });
     } catch (previewError) {

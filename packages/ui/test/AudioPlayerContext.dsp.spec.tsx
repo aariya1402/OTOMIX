@@ -8,6 +8,7 @@ vi.mock('../src/api/client', () => ({ fetchAudioBlob: fetchAudioBlobMock }));
 import { AudioPlayerProvider, useAudioPlayer } from '../src/audio/AudioPlayerContext';
 
 const track = { trackId: 'local-1', title: 'Local', localUrl: 'blob:local-1' };
+const incomingTrack = { trackId: 'local-2', title: 'Incoming', localUrl: 'blob:local-2' };
 
 const plan: TransitionPlan = {
   rung: 'RUNG_FOUR_BAR_CROSSFADE',
@@ -135,6 +136,7 @@ function Probe(): React.ReactElement {
   return (
     <div>
       <button onClick={() => void player.playTrack(track)}>Play</button>
+      <button onClick={() => void player.playMix([track, incomingTrack])}>Play both</button>
       <button onClick={player.stop}>Stop</button>
       <button
         onClick={() =>
@@ -150,6 +152,18 @@ function Probe(): React.ReactElement {
         }
       >
         Schedule
+      </button>
+      <button
+        onClick={() =>
+          player.scheduleTransition({
+            plan,
+            automations: [
+              { paramId: 'eq.local-1.low.gainDb', targetValue: -24, time: 4, curve: 'linear' },
+            ],
+          })
+        }
+      >
+        Schedule keyed EQ
       </button>
       <output data-testid="degraded">{String(player.isDspDegraded)}</output>
       <output data-testid="track">{player.currentTrackId ?? 'stopped'}</output>
@@ -188,6 +202,17 @@ describe('AudioPlayerContext DSP chain (Item 7)', () => {
     return FakeAudioContext.instances[0]!;
   }
 
+  async function startPairPlayback() {
+    render(
+      <AudioPlayerProvider>
+        <Probe />
+      </AudioPlayerProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Play both' }));
+    await waitFor(() => expect(FakeAudio.instances[1]?.play).toHaveBeenCalledOnce());
+    return FakeAudioContext.instances[0]!;
+  }
+
   it('loads the worklet module and routes tracks through EQ and the worklet to the master gain', async () => {
     const context = await startPlayback();
     expect(context.audioWorklet!.addModule).toHaveBeenCalledOnce();
@@ -197,7 +222,11 @@ describe('AudioPlayerContext DSP chain (Item 7)', () => {
     expect(worklet.name).toBe('otomix-processor');
     expect(worklet.options).toMatchObject({ channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2] });
 
-    const [eqLow, eqMid, eqHigh] = context.biquads as [FakeBiquad, FakeBiquad, FakeBiquad];
+    const [eqLow, eqMid, eqHigh] = context.biquads.filter((node) => node.type !== 'lowpass') as [
+      FakeBiquad,
+      FakeBiquad,
+      FakeBiquad,
+    ];
     expect([eqLow.type, eqMid.type, eqHigh.type]).toEqual(['lowshelf', 'peaking', 'highshelf']);
     expect(eqLow.outputs).toEqual([eqMid]);
     expect(eqMid.outputs).toEqual([eqHigh]);
@@ -224,12 +253,12 @@ describe('AudioPlayerContext DSP chain (Item 7)', () => {
     expect(message.schedule.gain[0]).toMatchObject({ startFrame: 480000, endFrame: 480000 + 48000, endGain: 0 });
     expect(message.schedule.chops[0]!.startFrame).toBe(480000 + 96000);
 
-    const [eqLow] = context.biquads;
-    expect(eqLow!.gain.linearRampToValueAtTime).toHaveBeenCalledWith(-12, 12);
+    const eqLow = context.biquads.find((node) => node.type === 'lowshelf')!;
+    expect(eqLow.gain.linearRampToValueAtTime).toHaveBeenCalledWith(-12, 12);
 
-    const filter = context.biquads[3]!;
+    const filter = context.biquads.find((node) => node.type === 'lowpass')!;
     expect(filter.frequency.exponentialRampToValueAtTime).toHaveBeenCalledWith(800, 12);
-    const eqHigh = context.biquads[2]!;
+    const eqHigh = context.biquads.find((node) => node.type === 'highshelf')!;
     expect(eqHigh.outputs).toEqual([filter]);
     expect(filter.outputs).toEqual([FakeWorkletNode.instances[0]]);
   });
@@ -240,8 +269,22 @@ describe('AudioPlayerContext DSP chain (Item 7)', () => {
     const worklet = FakeWorkletNode.instances[0]!;
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     expect(worklet.port.postMessage).toHaveBeenLastCalledWith({ type: 'clear' });
-    expect(context.biquads[2]!.outputs).toEqual([worklet]);
-    expect(context.biquads[0]!.gain.setValueAtTime).toHaveBeenLastCalledWith(0, 10);
+    expect(context.biquads.find((node) => node.type === 'highshelf')!.outputs).toEqual([worklet]);
+    expect(context.biquads.find((node) => node.type === 'lowshelf')!.gain.setValueAtTime).toHaveBeenLastCalledWith(0, 10);
+  });
+
+  it('routes each track through an independent EQ branch and applies keyed EQ to only that track', async () => {
+    const context = await startPairPlayback();
+    const lows = context.biquads.filter((node) => node.type === 'lowshelf');
+    expect(lows).toHaveLength(2);
+    expect(context.gains[1]!.outputs).toEqual([lows[0]]);
+    expect(context.gains[2]!.outputs).toEqual([lows[1]]);
+    expect(lows[0]).not.toBe(lows[1]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule keyed EQ' }));
+    expect(lows[0]!.gain.linearRampToValueAtTime).toHaveBeenCalledWith(-24, 12);
+    expect(lows[1]!.gain.linearRampToValueAtTime).not.toHaveBeenCalled();
+    expect(lows[1]!.gain.value).toBe(0);
   });
 
   it('(f) without AudioWorklet it still plays, reports degraded, and scheduleTransition does not crash', async () => {
@@ -251,12 +294,12 @@ describe('AudioPlayerContext DSP chain (Item 7)', () => {
     expect(screen.getByTestId('degraded')).toHaveTextContent('true');
     expect(screen.getByTestId('track')).toHaveTextContent('local-1');
 
-    const [, , eqHigh] = context.biquads as [FakeBiquad, FakeBiquad, FakeBiquad];
+    const eqHigh = context.biquads.find((node) => node.type === 'highshelf')!;
     expect(eqHigh.outputs).toEqual([context.gains[0]]);
 
     fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(context.biquads[0]!.gain.linearRampToValueAtTime).toHaveBeenCalledWith(-12, 12);
+    expect(context.biquads.find((node) => node.type === 'lowshelf')!.gain.linearRampToValueAtTime).toHaveBeenCalledWith(-12, 12);
   });
 
   it('(f) if the worklet module fails to load it falls back to native-only and plays', async () => {

@@ -12,14 +12,17 @@ const BLOCK = 128;
 type Channels = Float32Array[];
 
 interface ParamEvent {
-  readonly type: 'set' | 'ramp';
+  readonly type: 'set' | 'ramp' | 'curve';
   readonly time: number;
   readonly value: number;
+  readonly duration?: number;
+  readonly curve?: Float32Array;
 }
 
 export class StubParam {
   private initial: number;
   private events: ParamEvent[] = [];
+  private readonly history: number[] = [];
 
   constructor(value: number) {
     this.initial = value;
@@ -29,18 +32,38 @@ export class StubParam {
     return this.initial;
   }
 
+  get scheduledValues(): readonly number[] {
+    return [...this.history];
+  }
+
   set value(next: number) {
     this.initial = next;
   }
 
   setValueAtTime(value: number, time: number): this {
     this.events.push({ type: 'set', time, value });
+    this.history.push(value);
     this.events.sort((a, b) => a.time - b.time);
     return this;
   }
 
   linearRampToValueAtTime(value: number, time: number): this {
     this.events.push({ type: 'ramp', time, value });
+    this.history.push(value);
+    this.events.sort((a, b) => a.time - b.time);
+    return this;
+  }
+
+  setValueCurveAtTime(curve: Float32Array, time: number, duration: number): this {
+    const values = new Float32Array(curve);
+    this.events.push({
+      type: 'curve',
+      time,
+      value: values[values.length - 1]!,
+      duration,
+      curve: values,
+    });
+    this.history.push(values[values.length - 1]!);
     this.events.sort((a, b) => a.time - b.time);
     return this;
   }
@@ -64,6 +87,15 @@ export class StubParam {
         break;
       }
     }
+    if (previous?.type === 'curve' && previous.curve && previous.duration) {
+      const progress = Math.min(1, Math.max(0, (time - previous.time) / previous.duration));
+      const position = progress * (previous.curve.length - 1);
+      const lower = Math.floor(position);
+      const upper = Math.min(previous.curve.length - 1, lower + 1);
+      const fraction = position - lower;
+      return previous.curve[lower]! + (previous.curve[upper]! - previous.curve[lower]!) * fraction;
+    }
+    if (next?.type === 'curve' && next.curve) return next.curve[0]!;
     if (next?.type === 'ramp') {
       const fromTime = previous?.time ?? 0;
       const fromValue = previous?.value ?? this.initial;
@@ -83,6 +115,10 @@ abstract class StubNode {
     this.outputs.add(target);
     target.inputs.add(this);
     return target;
+  }
+
+  hasOutput(target: StubNode): boolean {
+    return this.outputs.has(target);
   }
 
   disconnect(): void {
@@ -115,7 +151,7 @@ class StubDestination extends StubNode {
   }
 }
 
-class StubGain extends StubNode {
+export class StubGain extends StubNode {
   readonly gain = new StubParam(1);
 
   protected compute(input: Channels, block: number, frames: number, context: StubOfflineContext): Channels {
@@ -128,7 +164,7 @@ class StubGain extends StubNode {
   }
 }
 
-class StubBiquad extends StubNode {
+export class StubBiquad extends StubNode {
   type: BiquadSpec['type'] = 'lowpass';
   readonly frequency = new StubParam(350);
   readonly gain = new StubParam(0);
@@ -156,15 +192,17 @@ export class StubBufferSource extends StubNode {
   buffer: StubAudioBuffer | null = null;
   startTime = Infinity;
   startOffset = 0;
+  startDuration: number | undefined;
 
   constructor() {
     super();
     StubBufferSource.instances.push(this);
   }
 
-  start(when = 0, offset = 0): void {
+  start(when = 0, offset = 0, duration?: number): void {
     this.startTime = when;
     this.startOffset = offset;
+    this.startDuration = duration;
   }
 
   protected compute(_input: Channels, block: number, frames: number, context: StubOfflineContext): Channels {
@@ -174,6 +212,10 @@ export class StubBufferSource extends StubNode {
     const sourceOffset = Math.round(this.startOffset * context.sampleRate);
     for (let i = 0; i < frames; i++) {
       const index = block * BLOCK + i - startFrame + sourceOffset;
+      if (
+        this.startDuration !== undefined &&
+        block * BLOCK + i - startFrame >= this.startDuration * context.sampleRate
+      ) continue;
       if (index < 0 || index >= this.buffer.length) continue;
       out[0]![i] = this.buffer.getChannelData(0)[index]!;
       out[1]![i] = this.buffer.getChannelData(this.buffer.numberOfChannels > 1 ? 1 : 0)[index]!;
@@ -252,6 +294,8 @@ export class StubOfflineContext {
   readonly destination = new StubDestination();
   readonly audioWorklet: { addModule: (url: string) => Promise<void> } | undefined;
   readonly addModuleCalls: string[] = [];
+  readonly gains: StubGain[] = [];
+  readonly biquads: StubBiquad[] = [];
 
   constructor(readonly channels: number, readonly length: number, readonly sampleRate: number, options: StubContextOptions = {}) {
     this.audioWorklet =
@@ -266,11 +310,15 @@ export class StubOfflineContext {
   }
 
   createGain(): StubGain {
-    return new StubGain();
+    const gain = new StubGain();
+    this.gains.push(gain);
+    return gain;
   }
 
   createBiquadFilter(): StubBiquad {
-    return new StubBiquad();
+    const biquad = new StubBiquad();
+    this.biquads.push(biquad);
+    return biquad;
   }
 
   createBufferSource(): StubBufferSource {

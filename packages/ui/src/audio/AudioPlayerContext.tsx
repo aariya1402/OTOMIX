@@ -12,7 +12,8 @@ import type { DspChain } from './dsp-chain';
 import { exportMixToBytes } from './offline-export';
 import type { ExportStage, MixTransition } from './offline-export';
 import { openSaveTarget } from './save-target';
-import type { PlaybackSchedule, PlayMixOptions, PreviewHandle } from './playback-schedule';
+import type { PlaybackSchedule, PlayMixOptions, PreviewHandle, SliceEvent } from './playback-schedule';
+import { scheduleBufferSlices } from './slice-scheduler';
 import { fileTimestamp } from '../utils/file-timestamp';
 import { logger } from '../utils/logger';
 
@@ -28,6 +29,11 @@ export interface AudioTrackSource {
   /** First downbeat in beats of the track's own tempo. */
   readonly T0Beats?: number;
   readonly hasKick?: boolean;
+  /** Track-relative kick positions in beats, used to create chop slices. */
+  readonly kickPositions?: readonly number[];
+  /** Track-relative vocal intervals from deep analysis. */
+  readonly vocalRegions?: readonly { readonly startBeat: number; readonly endBeat: number }[];
+  readonly vocalMapAssumedZero?: boolean;
 }
 
 export interface ScheduleTransitionRequest {
@@ -50,13 +56,18 @@ interface AudioPlayerValue {
   /** Current phase of a running export (null when idle or while the save dialog is open). */
   readonly exportStage: ExportStage | null;
   readonly error: string | null;
-  /** True when the AudioWorklet DSP is unavailable (chop windows are skipped, gain/EQ/filter still apply). */
+  /** True when AudioWorklet effects are unavailable; buffer-scheduled slices and native EQ still apply. */
   readonly isDspDegraded: boolean;
   readonly playTrack: (track: AudioTrackSource) => Promise<void>;
   /** With `options.schedule` the schedule owns track starts and gains; the promise resolves on end or `stop()`. */
   readonly playMix: (tracks: readonly AudioTrackSource[], options?: PlayMixOptions) => Promise<void>;
   /** Creates the audio engine without starting playback, so a transition can be scheduled first. */
   readonly preparePreview: () => Promise<PreviewHandle>;
+  readonly prepareSlicePlayback: (
+    tracks: readonly AudioTrackSource[],
+    bufferTrackIds: readonly string[],
+    signal: AbortSignal
+  ) => Promise<void>;
   /** Drops scheduled worklet events and resets native EQ/filter automation. */
   readonly clearSchedule: () => void;
   /** Renders the queue offline, encodes it and saves it to disk. Call directly from a click handler. */
@@ -76,6 +87,7 @@ interface AudioSession {
   readonly controller: AbortController;
   readonly audios: Set<HTMLAudioElement>;
   readonly sources: Set<MediaElementAudioSourceNode>;
+  readonly bufferSources: Set<AudioBufferSourceNode>;
   readonly gains: Set<GainNode>;
   readonly objectUrls: Set<string>;
 }
@@ -84,6 +96,13 @@ interface PreparedAudio {
   readonly track: AudioTrackSource;
   readonly audio: HTMLAudioElement;
   readonly gain: GainNode;
+}
+
+interface ScheduledTrackAudio {
+  readonly gain: GainNode;
+  readonly slices: readonly SliceEvent[];
+  readonly media?: PreparedAudio;
+  readonly buffer?: AudioBuffer;
 }
 
 const AudioPlayerContext = createContext<AudioPlayerValue | null>(null);
@@ -204,6 +223,26 @@ function waitForEnded(audio: HTMLAudioElement, signal: AbortSignal): Promise<voi
   });
 }
 
+function waitForSourceEnded(source: AudioBufferSourceNode, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      source.removeEventListener('ended', onEnded);
+      signal.removeEventListener('abort', onAbort);
+    };
+    const onEnded = () => {
+      cleanup();
+      resolve();
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException('Playback was stopped', 'AbortError'));
+    };
+    source.addEventListener('ended', onEnded, { once: true });
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+  });
+}
+
 function waitFor(seconds: number, signal: AbortSignal): Promise<void> {
   if (seconds <= 0) return Promise.resolve();
   return new Promise((resolve, reject) => {
@@ -226,6 +265,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
   const unmountedRef = useRef(false);
   const sessionRef = useRef<AudioSession | null>(null);
   const exportRef = useRef<AbortController | null>(null);
+  const preparedBuffersRef = useRef(new Map<string, AudioBuffer>());
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
   const [isPlayingMix, setIsPlayingMix] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -271,11 +311,16 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
       audio.removeAttribute('src');
       audio.load();
     }
+    for (const source of session.bufferSources) {
+      source.stop();
+      source.disconnect();
+    }
     for (const source of session.sources) source.disconnect();
     for (const gain of session.gains) gain.disconnect();
     for (const objectUrl of session.objectUrls) URL.revokeObjectURL(objectUrl);
     session.audios.clear();
     session.sources.clear();
+    session.bufferSources.clear();
     session.gains.clear();
     session.objectUrls.clear();
     if (!alreadyDisposed) engineRef.current?.dsp.driver.flush();
@@ -320,7 +365,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     const gain = engine.context.createGain();
     gain.gain.setValueAtTime(initialGain, engine.context.currentTime);
     source.connect(gain);
-    gain.connect(engine.dsp.input);
+    gain.connect(engine.dsp.inputForTrack(track.trackId));
     session.sources.add(source);
     session.gains.add(gain);
     return { track, audio, gain };
@@ -351,26 +396,97 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     const { context } = engine;
     // unit boundary: beats -> seconds (all AudioParam times below)
     const at = (beats: number) => schedule.startAt + beatsToSeconds(beats, schedule.bpm);
-    let lastEnded: Promise<void> = Promise.resolve();
-    for (const [index, track] of tracks.entries()) {
-      const prepared = await prepareAudio(track, session, engine, index === 0 ? 1 : 0);
-      await seekTo(
-        prepared.audio,
-        schedule.trackStartOffsetsSeconds?.[index] ?? 0,
-        session.controller.signal
-      );
+    const bufferTrackIds = new Set(schedule.bufferTrackIds ?? schedule.slices?.map((slice) => slice.trackId) ?? []);
+    const preparedTracks: ScheduledTrackAudio[] = await Promise.all(tracks.map(async (track, index) => {
+      const trackSlices = schedule.slices?.filter((slice) => slice.trackId === track.trackId) ?? [];
+      if (!bufferTrackIds.has(track.trackId)) {
+        const media = await prepareAudio(track, session, engine, index === 0 ? 1 : 0);
+        return {
+          gain: media.gain,
+          media,
+          slices: trackSlices,
+        };
+      }
+
+      let buffer = preparedBuffersRef.current.get(track.trackId);
+      if (!buffer) {
+        const bytes = await loadTrackBytes(track, session.controller.signal);
+        buffer = await context.decodeAudioData(bytes);
+      }
+      preparedBuffersRef.current.delete(track.trackId);
+      const gain = context.createGain();
+      gain.gain.setValueAtTime(index === 0 ? 1 : 0, context.currentTime);
+      gain.connect(engine.dsp.inputForTrack(track.trackId));
+      session.gains.add(gain);
+      return { gain, buffer, slices: trackSlices };
+    }));
+
+    await Promise.all(preparedTracks.map((prepared, index) =>
+      prepared.media
+        ? seekTo(
+            prepared.media.audio,
+            schedule.trackStartOffsetsSeconds?.[index] ?? 0,
+            session.controller.signal
+          )
+        : Promise.resolve()
+    ));
+
+    for (const [index, prepared] of preparedTracks.entries()) {
       for (const ramp of schedule.gainRamps) {
         if (ramp.trackIndex !== index) continue;
         prepared.gain.gain.setValueAtTime(ramp.startGain, at(ramp.startBeat));
         prepared.gain.gain.linearRampToValueAtTime(ramp.endGain, at(ramp.endBeat));
       }
+    }
+
+    let lastEnded: Promise<void> = Promise.resolve();
+    for (const [index, prepared] of preparedTracks.entries()) {
+      if (prepared.buffer) {
+        let terminalSource: AudioBufferSourceNode;
+        if (prepared.slices.length > 0) {
+          const track = tracks[index]!;
+          if (typeof track.bpm !== 'number' || !Number.isFinite(track.bpm) || track.bpm <= 0) {
+            throw new RangeError(`Track ${track.trackId} needs a positive BPM for slice playback`);
+          }
+          const scheduled = scheduleBufferSlices(
+            context,
+            prepared.buffer,
+            prepared.gain,
+            prepared.slices,
+            track.bpm,
+            schedule.bpm,
+            schedule.startAt
+          );
+          terminalSource = scheduled.finalSource;
+          for (const source of scheduled.sources) {
+            session.bufferSources.add(source);
+            source.addEventListener('ended', () => session.bufferSources.delete(source), { once: true });
+          }
+        } else {
+          const source = context.createBufferSource();
+          source.buffer = prepared.buffer;
+          source.connect(prepared.gain);
+          source.start(at(schedule.trackStartsBeats[index]!), schedule.trackStartOffsetsSeconds?.[index] ?? 0);
+          terminalSource = source;
+          session.bufferSources.add(source);
+          source.addEventListener('ended', () => session.bufferSources.delete(source), { once: true });
+        }
+        if (index === tracks.length - 1) {
+          lastEnded = waitForSourceEnded(terminalSource, session.controller.signal);
+        }
+      }
+    }
+
+    for (const [index, prepared] of preparedTracks.entries()) {
+      if (!prepared.media) continue;
       await waitFor(at(schedule.trackStartsBeats[index]!) - context.currentTime, session.controller.signal);
-      await playPrepared(prepared);
-      // Only the last track is awaited: earlier ones end inside their fade-out and are paused on dispose.
-      if (index === tracks.length - 1) lastEnded = waitForEnded(prepared.audio, session.controller.signal);
+      await playPrepared(prepared.media);
+      if (index === tracks.length - 1) {
+        lastEnded = waitForEnded(prepared.media.audio, session.controller.signal);
+      }
     }
     await lastEnded;
-  }, [prepareAudio]);
+  }, [playPrepared, prepareAudio]);
 
   const runPlayback = useCallback(async (
     tracks: readonly AudioTrackSource[],
@@ -396,6 +512,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
       controller: new AbortController(),
       audios: new Set(),
       sources: new Set(),
+      bufferSources: new Set(),
       gains: new Set(),
       objectUrls: new Set(),
     };
@@ -449,6 +566,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
       }
     } finally {
       disposeSession(session);
+      preparedBuffersRef.current.clear();
       if (sessionRef.current === session) {
         sessionRef.current = null;
         setCurrentTrackId(null);
@@ -474,8 +592,35 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     };
   }, [getEngine]);
 
+  const prepareSlicePlayback = useCallback(async (
+    tracks: readonly AudioTrackSource[],
+    bufferTrackIds: readonly string[],
+    signal: AbortSignal
+  ): Promise<void> => {
+    if (bufferTrackIds.length === 0) return;
+    const engine = await getEngine();
+    await engine.context.resume();
+    const trackIds = new Set(bufferTrackIds);
+    const newlyPrepared: string[] = [];
+    try {
+      for (const track of tracks) {
+        if (!trackIds.has(track.trackId) || preparedBuffersRef.current.has(track.trackId)) continue;
+        if (signal.aborted) throw new DOMException('Playback was stopped', 'AbortError');
+        const bytes = await loadTrackBytes(track, signal);
+        const buffer = await engine.context.decodeAudioData(bytes);
+        if (signal.aborted) throw new DOMException('Playback was stopped', 'AbortError');
+        preparedBuffersRef.current.set(track.trackId, buffer);
+        newlyPrepared.push(track.trackId);
+      }
+    } catch (error) {
+      for (const trackId of newlyPrepared) preparedBuffersRef.current.delete(trackId);
+      throw error;
+    }
+  }, [getEngine]);
+
   const clearSchedule = useCallback(() => {
     engineRef.current?.dsp.driver.flush();
+    preparedBuffersRef.current.clear();
   }, []);
 
   const exportMix = useCallback(
@@ -543,7 +688,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
         setExportStage('saving');
         await target.write(exported.bytes);
         if (exported.dspDegraded && request.transitions?.length) {
-          setError('Exported without chop windows: AudioWorklet DSP is unavailable in this browser');
+          setError('Exported without AudioWorklet effects; buffer-scheduled slices and native EQ were retained');
         }
       } catch (exportError) {
         if (!controller.signal.aborted) {
@@ -614,6 +759,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
     playTrack,
     playMix,
     preparePreview,
+    prepareSlicePlayback,
     clearSchedule,
     exportMix,
     stop,

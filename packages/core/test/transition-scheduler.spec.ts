@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import { CHOP_CROSSFADE_BEATS, MAX_CHOP_WINDOWS, buildChopSchedule } from '../src/index';
+import type { ChopTrackGrid } from '../src/chop/transition-scheduler';
+
+function kicks(count: number): number[] {
+  return Array.from({ length: count }, (_, index) => index);
+}
+
+function track(trackId: string, bpm: number, grid: number[]): ChopTrackGrid {
+  return { trackId, bpm, grid };
+}
+
+describe('buildChopSchedule', () => {
+  it('maps equal-BPM attack grids one-to-one in beats', () => {
+    const schedule = buildChopSchedule(
+      track('outgoing', 120, kicks(65)),
+      track('incoming', 120, kicks(65)),
+      64
+    );
+
+    expect(schedule).toHaveLength(64);
+    expect(schedule[0]).toMatchObject({
+      trackId: 'incoming',
+      startBeat: 0,
+      sourceStartBeat: 0,
+      durationBeats: 1,
+      crossfadeBeats: CHOP_CROSSFADE_BEATS,
+    });
+    expect(schedule[63]).toMatchObject({
+      startBeat: 63,
+      sourceStartBeat: 63,
+      durationBeats: 1,
+    });
+  });
+
+  it('drops faster incoming attacks and repeats slower ones without stretching', () => {
+    const outgoing = track('outgoing', 120, kicks(65));
+    const incomingFast = track('incoming-fast', 128, kicks(81));
+    const fasterSchedule = buildChopSchedule(outgoing, incomingFast, 64);
+
+    expect(fasterSchedule[15]).toMatchObject({
+      startBeat: 15,
+      sourceStartBeat: 16,
+      durationBeats: 16 / 15,
+    });
+    expect(fasterSchedule[22]!.sourceStartBeat).toBe(23);
+    expect(fasterSchedule[23]!.sourceStartBeat).toBe(25);
+    expect(fasterSchedule[23]!.sourceStartBeat - fasterSchedule[22]!.sourceStartBeat).toBe(2);
+
+    const incomingSlow = track('incoming-slow', 112, kicks(81));
+    const slowerSchedule = buildChopSchedule(outgoing, incomingSlow, 64);
+    expect(slowerSchedule[7]!.sourceStartBeat).toBe(7);
+    expect(slowerSchedule[8]!.sourceStartBeat).toBe(7);
+    expect(slowerSchedule[8]!.durationBeats).toBeCloseTo(14 / 15);
+  });
+
+  it('rejects schedules above the worklet capacity and has no playback-rate controls', () => {
+    const denseGrid = Array.from({ length: MAX_CHOP_WINDOWS + 1 }, (_, index) => index / 2);
+    expect(() =>
+      buildChopSchedule(
+        track('outgoing', 120, denseGrid),
+        track('incoming', 120, kicks(81)),
+        64
+      )
+    ).toThrow(/exceeds worklet capacity/);
+
+    const schedule = buildChopSchedule(
+      track('outgoing', 120, kicks(65)),
+      track('incoming', 128, kicks(81)),
+      64
+    );
+    expect(schedule.length).toBeLessThanOrEqual(MAX_CHOP_WINDOWS);
+    expect(schedule.every((event) => !('playbackRate' in event))).toBe(true);
+  });
+});

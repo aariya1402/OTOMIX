@@ -128,6 +128,9 @@ describe('fetchTracks', () => {
         beatTicks: [2, 4, 6],
         segments: [{ start: 0, end: 8, label: 'intro' }],
         kickPositions: [2, 4, 6],
+        phaseOffset: 0.012,
+        vocalRegions: [{ startBeat: 12, endBeat: 20 }],
+        vocalMapAssumedZero: false,
       },
     };
     fetchMock.mockResolvedValue(
@@ -140,6 +143,9 @@ describe('fetchTracks', () => {
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer test-access-token');
     expect(result?.track_id).toBe('track-1');
     expect(result?.deep_analysis?.beatTicks).toEqual([2, 4, 6]);
+    expect(result?.deep_analysis?.phaseOffset).toBe(0.012);
+    expect(result?.deep_analysis?.vocalRegions).toEqual([{ startBeat: 12, endBeat: 20 }]);
+    expect(result?.deep_analysis?.vocalMapAssumedZero).toBe(false);
   });
 
   it('returns null when no track matches a valid content hash', async () => {

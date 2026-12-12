@@ -84,6 +84,7 @@ describe('runDeepAnalysisWorkerLocal', () => {
         hasKick: true,
         beatTicks: [10.5, 11.0, 11.5],
         kickPositions: [10.5, 11.5],
+        phaseOffset: 0.012,
         segments: [
           { start: 10, end: 40, label: 'intro' },
           { start: 40, end: 80, label: 'verse' },
@@ -135,6 +136,7 @@ describe('runDeepAnalysisWorkerLocal', () => {
         hasKick: true,
         beatTicks: [10.5, 11.0, 11.5],
         kickPositions: [10.5, 11.5],
+        phaseOffset: 0.012,
         segments: [
           { start: 10, end: 40, label: 'intro' },
           { start: 40, end: 80, label: 'verse' },

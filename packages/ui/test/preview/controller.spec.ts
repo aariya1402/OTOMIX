@@ -53,6 +53,74 @@ async function flush(): Promise<void> {
 }
 
 describe('preview controller (P08-T06-S01-M01)', () => {
+  it('returns the baseline 64-beat transition schedule contract', () => {
+    const schedule = buildPreviewSchedule([{ bpm: BPM, durationBeats: 200 }], SAMPLE_RATE);
+
+    expect(schedule.windowBeats).toBe(64);
+    expect(schedule.slices).toEqual([]);
+    expect(schedule.eqAutomations).toEqual([]);
+  });
+
+  it('schedules the exact outgoing/incoming EQ sweep in transition-relative beats', () => {
+    const schedule = buildPreviewSchedule(
+      [
+        { trackId: 'outgoing', bpm: BPM, durationBeats: 240, T0Beats: 0, hasKick: true },
+        { trackId: 'incoming', bpm: BPM, durationBeats: 240, T0Beats: 0, hasKick: true },
+      ],
+      SAMPLE_RATE
+    );
+    const transition = schedule.transitions[0]!;
+    const outgoingEvents = schedule.eqAutomations
+      .filter((event) => event.trackId === 'outgoing')
+      .map(({ band, time, targetGainDb }) => [band, time, targetGainDb]);
+    const incomingEvents = schedule.eqAutomations
+      .filter((event) => event.trackId === 'incoming')
+      .map(({ band, time, targetGainDb }) => [band, time, targetGainDb]);
+
+    expect(transition.fadeBeats).toBe(64);
+    expect(schedule.eqAutomations.length).toBeGreaterThan(0);
+    expect(schedule.eqAutomations.every((event) => event.transitionStartBeat === transition.offsetBeats)).toBe(true);
+    expect(schedule.eqAutomations.every((event) => event.time >= 0 && event.time <= transition.fadeBeats)).toBe(true);
+    expect(outgoingEvents).toEqual([
+      ['low', 0, 0],
+      ['low', 64 / 3, -24],
+      ['mid', 64 / 3, 0],
+      ['mid', 128 / 3, -24],
+      ['high', 128 / 3, 0],
+      ['high', 64, -24],
+    ]);
+    expect(incomingEvents).toEqual([
+      ['low', 0, -24],
+      ['mid', 0, -24],
+      ['high', 0, -24],
+      ['low', 64 / 3, 0],
+      ['mid', 128 / 3, 0],
+      ['high', 64, 0],
+    ]);
+    expect(transition.automations.map((event) => event.paramId)).toContain('eq.outgoing.low.gainDb');
+    expect(transition.automations.map((event) => event.paramId)).toContain('eq.incoming.low.gainDb');
+  });
+
+  it('creates bounded source slices from both tracks kick grids', () => {
+    const kickPositions = Array.from({ length: 240 }, (_, beat) => beat);
+    const schedule = buildPreviewSchedule(
+      [
+        { trackId: 'outgoing', bpm: BPM, durationBeats: 240, T0Beats: 0, hasKick: true, kickPositions },
+        { trackId: 'incoming', bpm: BPM, durationBeats: 240, T0Beats: 0, hasKick: true, kickPositions },
+      ],
+      SAMPLE_RATE
+    );
+
+    expect(schedule.slices).toHaveLength(64);
+    expect(schedule.slices.every((slice) => slice.trackId === 'incoming')).toBe(true);
+    expect(schedule.slices.every((slice) => slice.transitionStartBeat === schedule.transitions[0]!.offsetBeats)).toBe(true);
+    expect(schedule.slices.every((slice) =>
+      Number.isFinite(slice.startBeat) &&
+      Number.isFinite(slice.sourceStartBeat) &&
+      slice.durationBeats > 0
+    )).toBe(true);
+  });
+
   it('(a) probes both tracks, schedules one transition at the right beat, then plays with the schedule', async () => {
     const { player, calls, finish } = createFakePlayer();
     const controller = createPreviewController({ player, probeDuration, leadBeats: LEAD_BEATS });
@@ -67,7 +135,9 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     const schedule = controller.getState().schedule!;
     const [transition] = schedule.transitions;
     expect(transition!.plan.rung).toBe('RUNG_FOUR_BAR_CROSSFADE');
-    expect(transition!.automations).toEqual([]);
+    expect(transition!.automations).toHaveLength(12);
+    expect(transition!.automations.some((automation) => automation.paramId.startsWith('eq.a.'))).toBe(true);
+    expect(transition!.automations.some((automation) => automation.paramId.startsWith('eq.b.'))).toBe(true);
     // 4 bars = 16 beats (the safety net), not the 64-beat main transition window.
     expect(transition!.fadeBeats).toBe(16);
     expect(transition!.plan.windowBeats).toBe(16);
@@ -95,6 +165,36 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     finish();
     await running;
     expect(controller.getState()).toMatchObject({ status: 'idle', error: null, schedule: null });
+  });
+
+  it('prepares sliced audio before scheduling its EQ automations for live playback', async () => {
+    const calls: string[] = [];
+    let finishPlayback: () => void = () => {};
+    const { player } = createFakePlayer({
+      prepareSlicePlayback: vi.fn(async () => { calls.push('prepare-slices'); }),
+      scheduleTransition: vi.fn(() => { calls.push('schedule'); }),
+      playMix: vi.fn(() => new Promise<void>((resolve) => {
+        calls.push('play');
+        finishPlayback = resolve;
+      })),
+    });
+    const controller = createPreviewController({ player, probeDuration: async () => 240 });
+    const kickPositions = Array.from({ length: 240 }, (_, beat) => beat);
+    const running = controller.preview([
+      { trackId: 'outgoing', title: 'Outgoing', localUrl: 'blob:out', bpm: BPM, T0Beats: 0, hasKick: true, kickPositions },
+      { trackId: 'incoming', title: 'Incoming', localUrl: 'blob:in', bpm: BPM, T0Beats: 0, hasKick: true, kickPositions },
+    ]);
+    await flush();
+
+    expect(player.prepareSlicePlayback).toHaveBeenCalledOnce();
+    expect(calls.indexOf('prepare-slices')).toBeLessThan(calls.indexOf('schedule'));
+    expect(calls).toEqual(['prepare-slices', 'schedule', 'play']);
+    expect(player.scheduleTransition.mock.calls[0]?.[0].automations.some((automation) =>
+      automation.paramId === 'eq.incoming.low.gainDb'
+    )).toBe(true);
+
+    finishPlayback();
+    await running;
   });
 
   it('(b) the crossfade ramps are whole beats and match gainSegmentValue across the overlap window', () => {
@@ -163,7 +263,7 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     expect(schedule.trackStartsBeats[1]! + first!.fadeBeats).toBeLessThanOrEqual(second!.offsetBeats);
   });
 
-  it('(c) chop is deferred (KI-A16): no chop.mute automation is produced, only the crossfade gain ramps', () => {
+  it('(c) chop is deferred (KI-A16): no chop.mute automation is produced', () => {
     const schedule = buildPreviewSchedule(
       [
         { bpm: BPM, durationBeats: 200 },
@@ -205,7 +305,7 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     expect(schedule.totalBeats).toBe(330);
   });
 
-  it('(d) safely falls back when a measured kick-present pair remains RUNG_NONE', () => {
+  it('(d) preserves the planned main window for a measured kick-present pair', () => {
     const incoming = { T0: 1.5, bpmSeed: 120, duration: 100, hasKick: true };
     const outgoing = { T0: 0.5, bpmSeed: 120, duration: 100, hasKick: true };
     expect(planTransition(incoming, outgoing).rung).toBe('RUNG_NONE');
@@ -217,10 +317,10 @@ describe('preview controller (P08-T06-S01-M01)', () => {
       ],
       SAMPLE_RATE
     );
-    expect(schedule.transitions[0]?.plan.rung).toBe('RUNG_FOUR_BAR_CROSSFADE');
-    expect(schedule.transitions[0]?.plan.reason).toBe('Safety net: grid-independent 4-bar crossfade');
-    expect(schedule.trackStartsBeats).toEqual([0, 183]);
-    expect(schedule.totalBeats).toBe(380);
+    expect(schedule.transitions[0]?.plan.rung).toBe('RUNG_NONE');
+    expect(schedule.transitions[0]?.fadeBeats).toBe(64);
+    expect(schedule.trackStartsBeats).toEqual([0, 135]);
+    expect(schedule.totalBeats).toBe(332);
   });
 
   it('uses the beat-preserving safety net when a short-track planner rung maps a non-120 BPM', () => {

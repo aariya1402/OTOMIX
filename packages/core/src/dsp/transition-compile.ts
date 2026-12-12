@@ -26,7 +26,10 @@ export type NativeParamId =
   | typeof DSP_PARAM_IDS.eqLowGainDb
   | typeof DSP_PARAM_IDS.eqMidGainDb
   | typeof DSP_PARAM_IDS.eqHighGainDb
-  | typeof DSP_PARAM_IDS.filterCutoffHz;
+  | typeof DSP_PARAM_IDS.filterCutoffHz
+  | `eq.${string}.low.gainDb`
+  | `eq.${string}.mid.gainDb`
+  | `eq.${string}.high.gainDb`;
 
 const NATIVE_PARAM_IDS: ReadonlySet<string> = new Set<string>([
   DSP_PARAM_IDS.eqLowGainDb,
@@ -61,7 +64,8 @@ export interface CompiledTransition {
 }
 
 function isNativeParam(paramId: string): paramId is NativeParamId {
-  return NATIVE_PARAM_IDS.has(paramId);
+  return NATIVE_PARAM_IDS.has(paramId) ||
+    /^eq\..+\.(low|mid|high)\.gainDb$/.test(paramId);
 }
 
 function requireFinite(value: number, what: string): void {

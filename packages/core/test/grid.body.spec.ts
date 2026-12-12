@@ -1,7 +1,9 @@
 // OTOMIX §3.2 · Mother §2.2
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
+import { BODY_RMS_WINDOW_SAMPLES, BODY_SEARCH_WINDOW_SAMPLES } from '../src/constants/grid';
+import { CascadedButterworth } from '../src/dsp/butterworth';
 import { extractBodyGrid } from '../src/grid/body';
 
 const SR = 44100;
@@ -34,6 +36,16 @@ describe('extractBodyGrid', () => {
 
   it('returns null for input shorter than RMS window', () => {
     expect(extractBodyGrid(new Float32Array(100), SR)).toBeNull();
+  });
+
+  it('only filters the bounded onset window and its RMS context', () => {
+    const pcm = new Float32Array(SR * 60);
+    const process = vi.spyOn(CascadedButterworth.prototype, 'process');
+
+    extractBodyGrid(pcm, SR, SR * 30);
+
+    expect(process).toHaveBeenCalledTimes(BODY_SEARCH_WINDOW_SAMPLES + BODY_RMS_WINDOW_SAMPLES - 1);
+    process.mockRestore();
   });
 
   it('throws on non-44.1 kHz sample rate', () => {

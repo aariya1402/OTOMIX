@@ -33,11 +33,11 @@ describe('planTransition — RUNG_SILENT_LOOP (P03-T06-S01-M05)', () => {
     expect(plan.paddingBeats).toBe(56);
   });
 
-  it('63-beat outgoing track (just under) → RUNG_SILENT_LOOP', () => {
+  it('63-beat outgoing track (just under 16 bars) → falls back to 8 bars', () => {
     const outgoing = { T0: 0, bpmSeed: BPM_120, duration: 63 * BEAT_PERIOD };
     const plan = planTransition(VALID_INCOMING, outgoing);
-    expect(plan.rung).toBe('RUNG_SILENT_LOOP');
-    expect(plan.paddingBeats).toBe(1);
+    expect(plan.windowBeats).toBe(32);
+    expect(plan.rung).toBe('RUNG_NONE');
   });
 
   it('64-beat outgoing track (exactly boundary) → RUNG_NONE', () => {

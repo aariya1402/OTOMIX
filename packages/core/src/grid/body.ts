@@ -21,6 +21,7 @@ export function extractBodyGrid(
 ): number | null {
   if (sampleRate !== SR) throw new Error(`Only ${SR / 1000} kHz supported`);
   if (pcm.length < RMS_WINDOW_SAMPLES) return null;
+  if (!Number.isFinite(attackOnsetSample)) return null;
 
   const bodyFilter = new CascadedButterworth(BODY_FILTER_ORDER, BODY_CUTOFF_HZ, SR);
   const rmsBuffer = new Float32Array(RMS_WINDOW_SAMPLES);
@@ -28,13 +29,15 @@ export function extractBodyGrid(
   let rmsSumSq = 0;
   let rmsFilled = false;
 
-  const searchStart = Math.max(attackOnsetSample, RMS_WINDOW_SAMPLES - 1);
+  const searchStart = Math.max(Math.floor(attackOnsetSample), RMS_WINDOW_SAMPLES - 1);
+  if (searchStart >= pcm.length) return null;
   const searchEnd = Math.min(searchStart + SEARCH_WINDOW_SAMPLES, pcm.length);
+  const contextStart = Math.max(0, searchStart - RMS_WINDOW_SAMPLES + 1);
 
   let peakIdx = searchStart;
   let peakVal = -Infinity;
 
-  for (let i = 0; i < pcm.length; i++) {
+  for (let i = contextStart; i < searchEnd; i++) {
     const filtered = bodyFilter.process(pcm[i]);
     const squared = filtered * filtered;
 
@@ -56,6 +59,7 @@ export function extractBodyGrid(
     }
   }
 
+  if (peakVal <= 0) return null;
   const correctedPeakIdx = Math.max(0, peakIdx - GROUP_DELAY_SAMPLES);
   return correctedPeakIdx;
 }

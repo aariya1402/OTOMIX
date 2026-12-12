@@ -464,6 +464,15 @@ function MixPlanAppContent({
         bpm: track.bpm,
         ...(!isPartial(track, 'T0') ? { T0Beats: track.T0Beats } : {}),
         ...(!isPartial(track, 'hasKick') ? { hasKick: track.hasKick } : {}),
+        ...(track.deepAnalysis?.kickPositions
+          ? { kickPositions: track.deepAnalysis.kickPositions }
+          : {}),
+        ...(track.deepAnalysis?.vocalRegions
+          ? { vocalRegions: track.deepAnalysis.vocalRegions }
+          : {}),
+        ...(track.deepAnalysis?.vocalMapAssumedZero !== undefined
+          ? { vocalMapAssumedZero: track.deepAnalysis.vocalMapAssumedZero }
+          : {}),
         ...(track.url !== undefined ? { url: track.url } : {}),
         ...(track.localUrl ? { localUrl: track.localUrl } : {}),
       })),
@@ -479,6 +488,15 @@ function MixPlanAppContent({
         bpm: track.bpm,
         ...(!isPartial(track, 'T0') && !isPartial(track, 'hasKick')
           ? { T0Beats: track.T0Beats, hasKick: track.hasKick }
+          : {}),
+        ...(track.deepAnalysis?.kickPositions
+          ? { kickPositions: track.deepAnalysis.kickPositions }
+          : {}),
+        ...(track.deepAnalysis?.vocalRegions
+          ? { vocalRegions: track.deepAnalysis.vocalRegions }
+          : {}),
+        ...(track.deepAnalysis?.vocalMapAssumedZero !== undefined
+          ? { vocalMapAssumedZero: track.deepAnalysis.vocalMapAssumedZero }
           : {}),
         ...(track.url !== undefined ? { url: track.url } : {}),
         ...(track.localUrl ? { localUrl: track.localUrl } : {}),

@@ -94,6 +94,9 @@ function parseDeepAnalysis(value: unknown, index: number): import('@otomix/worke
   const beatTicks = value.beatTicks;
   const kickPositions = value.kickPositions;
   const segments = value.segments;
+  const phaseOffset = value.phaseOffset;
+  const vocalRegions = value.vocalRegions;
+  const vocalMapAssumedZero = value.vocalMapAssumedZero;
   if (
     !Array.isArray(beatTicks) ||
     !beatTicks.every((beat) => typeof beat === 'number' && Number.isFinite(beat)) ||
@@ -102,6 +105,35 @@ function parseDeepAnalysis(value: unknown, index: number): import('@otomix/worke
     !Array.isArray(segments)
   ) {
     throw new Error(`Catalog response item ${index} has invalid deep_analysis arrays`);
+  }
+  if (
+    phaseOffset !== undefined &&
+    phaseOffset !== null &&
+    (typeof phaseOffset !== 'number' || !Number.isFinite(phaseOffset))
+  ) {
+    throw new Error(`Catalog response item ${index} has an invalid deep_analysis phaseOffset`);
+  }
+  let parsedVocalRegions: import('@otomix/core').VocalRegion[] | undefined;
+  if (vocalRegions !== undefined) {
+    if (!Array.isArray(vocalRegions)) {
+      throw new Error(`Catalog response item ${index} has invalid deep_analysis vocalRegions`);
+    }
+    parsedVocalRegions = vocalRegions.map((region) => {
+      if (
+        !isRecord(region) ||
+        typeof region.startBeat !== 'number' ||
+        !Number.isFinite(region.startBeat) ||
+        typeof region.endBeat !== 'number' ||
+        !Number.isFinite(region.endBeat) ||
+        region.endBeat <= region.startBeat
+      ) {
+        throw new Error(`Catalog response item ${index} has an invalid deep_analysis vocal region`);
+      }
+      return { startBeat: region.startBeat, endBeat: region.endBeat };
+    });
+  }
+  if (vocalMapAssumedZero !== undefined && typeof vocalMapAssumedZero !== 'boolean') {
+    throw new Error(`Catalog response item ${index} has an invalid deep_analysis vocalMapAssumedZero`);
   }
 
   const parsedSegments = segments.map((segment) => {
@@ -144,6 +176,9 @@ function parseDeepAnalysis(value: unknown, index: number): import('@otomix/worke
     beatTicks,
     segments: parsedSegments,
     kickPositions,
+    phaseOffset: typeof phaseOffset === 'number' ? phaseOffset : null,
+    ...(parsedVocalRegions !== undefined ? { vocalRegions: parsedVocalRegions } : {}),
+    ...(vocalMapAssumedZero !== undefined ? { vocalMapAssumedZero } : {}),
   };
 }
 

@@ -5,6 +5,8 @@ import { createDspChain } from './dsp-chain';
 import { encodeMp3 } from './mp3-encoder';
 import { beatsToSeconds } from './beat-time';
 import { buildPreviewSchedule } from '../preview/schedule';
+import { scheduleBufferSlices } from './slice-scheduler';
+import type { SliceEvent } from './playback-schedule';
 
 export const EXPORT_SAMPLE_RATE = 44100;
 export const EXPORT_CHANNELS = 2;
@@ -20,9 +22,13 @@ export interface MixTransition {
 }
 
 export interface TrackTimingMetadata {
+  readonly trackId?: string;
   readonly bpm?: number;
   readonly T0Beats?: number;
   readonly hasKick?: boolean;
+  readonly kickPositions?: readonly number[];
+  readonly vocalRegions?: readonly { readonly startBeat: number; readonly endBeat: number }[];
+  readonly vocalMapAssumedZero?: boolean;
 }
 
 export type OfflineContextFactory = (channels: number, frames: number, sampleRate: number) => OfflineAudioContext;
@@ -46,7 +52,7 @@ export interface RenderedMix {
   readonly channels: Float32Array[];
   readonly sampleRate: number;
   readonly duration: number;
-  /** True when the AudioWorklet was unavailable, so chop windows were not applied. */
+  /** True when AudioWorklet effects were unavailable; buffer slices and native EQ still apply. */
   readonly dspDegraded: boolean;
 }
 
@@ -78,6 +84,9 @@ function pause(milliseconds: number): Promise<void> {
 
 interface ScheduledMixLayout extends MixLayout {
   readonly sourceOffsets: readonly number[];
+  readonly slices: readonly SliceEvent[];
+  readonly transitions: readonly MixTransition[];
+  readonly bpm: number;
 }
 
 function pushGainPoint(points: { time: number; value: number }[], point: { time: number; value: number }): void {
@@ -110,14 +119,23 @@ function buildMixLayout(
     return {
       ...planMixLayout(durations),
       sourceOffsets: durations.map(() => 0),
+      slices: [],
+      transitions: [],
+      bpm: 120,
     };
   }
 
   const schedule = buildPreviewSchedule(
     trackTimings.map((timing, index) => ({
+      ...(timing.trackId ? { trackId: timing.trackId } : {}),
       bpm: timing.bpm!,
       ...(timing.T0Beats !== undefined ? { T0Beats: timing.T0Beats } : {}),
       ...(timing.hasKick !== undefined ? { hasKick: timing.hasKick } : {}),
+      ...(timing.kickPositions ? { kickPositions: timing.kickPositions } : {}),
+      ...(timing.vocalRegions ? { vocalRegions: timing.vocalRegions } : {}),
+      ...(timing.vocalMapAssumedZero !== undefined
+        ? { vocalMapAssumedZero: timing.vocalMapAssumedZero }
+        : {}),
       durationBeats: durations[index]! * timing.bpm! / 60,
     })),
     sampleRate
@@ -146,6 +164,13 @@ function buildMixLayout(
     totalDuration: beatsToSeconds(schedule.totalBeats, schedule.bpm),
     gains,
     sourceOffsets: schedule.trackStartOffsetsSeconds,
+    slices: schedule.slices,
+    transitions: schedule.transitions.map((transition) => ({
+      plan: transition.plan,
+      automations: transition.automations,
+      startDelay: beatsToSeconds(transition.offsetBeats, schedule.bpm),
+    })),
+    bpm: schedule.bpm,
   };
 }
 
@@ -192,18 +217,31 @@ export async function renderMixOffline(options: RenderMixOptions): Promise<Rende
   const chain = await createDspChain(context, masterGain, options.workletUrl ? { workletUrl: options.workletUrl } : {});
   try {
     buffers.forEach((buffer, index) => {
-      const source = context.createBufferSource();
-      source.buffer = buffer;
       const gain = context.createGain();
       const [first, ...rest] = layout.gains[index]!;
       gain.gain.setValueAtTime(first!.value, first!.time);
       for (const point of rest) gain.gain.linearRampToValueAtTime(point.value, point.time);
-      source.connect(gain);
-      gain.connect(chain.input);
-      source.start(layout.starts[index]!, layout.sourceOffsets[index]!);
+      gain.connect(chain.inputForTrack(options.trackTimings?.[index]?.trackId ?? `track-${index}`));
+      const trackId = options.trackTimings?.[index]?.trackId;
+      const trackSlices = trackId ? layout.slices.filter((slice) => slice.trackId === trackId) : [];
+      if (trackSlices.length > 0) {
+        scheduleBufferSlices(
+          context,
+          buffer,
+          gain,
+          trackSlices,
+          options.trackTimings?.[index]?.bpm ?? layout.bpm,
+          layout.bpm
+        );
+      } else {
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(gain);
+        source.start(layout.starts[index]!, layout.sourceOffsets[index]!);
+      }
     });
 
-    const transitions = options.transitions ?? [];
+    const transitions = options.transitions ?? layout.transitions;
     for (const transition of transitions) {
       chain.driver.scheduleTransition(transition.plan, transition.automations, transition.startDelay);
     }

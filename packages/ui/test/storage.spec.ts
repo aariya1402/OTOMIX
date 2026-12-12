@@ -158,7 +158,7 @@ describe('IndexedDB library store', () => {
   });
 
   // TASK-005: Deep analysis storage tests
-  it('round-trips deep analysis metadata (beatTicks, kickPositions, segments in beats)', async () => {
+  it('round-trips deep analysis metadata and the Body/Attack phase offset', async () => {
     const factory = createFakeIndexedDb();
     const store = await openIndexedDbLibraryStore(factory);
     const deepTrack = track({
@@ -172,6 +172,9 @@ describe('IndexedDB library store', () => {
         hasKick: true,
         beatTicks: [10.5, 11.0, 11.5, 12.0],
         kickPositions: [10.5, 11.5],
+        phaseOffset: 0.012,
+        vocalRegions: [{ startBeat: 20, endBeat: 32 }],
+        vocalMapAssumedZero: false,
         segments: [
           { start: 10, end: 40, label: 'intro' },
           { start: 40, end: 80, label: 'verse' },
@@ -186,6 +189,9 @@ describe('IndexedDB library store', () => {
     expect(loaded?.deepAnalysis).toBeDefined();
     expect(loaded?.deepAnalysis?.beatTicks).toEqual([10.5, 11.0, 11.5, 12.0]);
     expect(loaded?.deepAnalysis?.kickPositions).toEqual([10.5, 11.5]);
+    expect(loaded?.deepAnalysis?.phaseOffset).toBe(0.012);
+    expect(loaded?.deepAnalysis?.vocalRegions).toEqual([{ startBeat: 20, endBeat: 32 }]);
+    expect(loaded?.deepAnalysis?.vocalMapAssumedZero).toBe(false);
     expect(loaded?.deepAnalysis?.segments).toEqual([
       { start: 10, end: 40, label: 'intro' },
       { start: 40, end: 80, label: 'verse' },
@@ -249,6 +255,7 @@ describe('IndexedDB library store', () => {
         hasKick: true,
         beatTicks: [0, 1, 2],
         kickPositions: [0],
+        phaseOffset: null,
         segments: [],
         // @ts-expect-error - intentionally adding binary for test
         pcm: new Float32Array(8),
@@ -268,6 +275,7 @@ describe('IndexedDB library store', () => {
         hasKick: true,
         beatTicks: [0, 1, 2],
         kickPositions: [0],
+        phaseOffset: null,
         segments: [],
         // @ts-expect-error - intentionally adding binary for test
         buffer: new ArrayBuffer(4),
@@ -287,6 +295,7 @@ describe('IndexedDB library store', () => {
         hasKick: true,
         beatTicks: [0, 1, 2],
         kickPositions: [0],
+        phaseOffset: null,
         segments: [],
         // @ts-expect-error - intentionally adding binary for test
         blob: new Blob(['x']),

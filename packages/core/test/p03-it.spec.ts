@@ -85,7 +85,7 @@ describe('P03-IT: Phase 3 Integration Test Suite (beat-based)', () => {
     expect(realBeats + (plan.paddingBeats as number)).toBe(TRANSITION_WINDOW_BEATS);
   });
 
-  it('P03-IT-4: Boundary 63/64/65 beats produce beat-exact rung windows', () => {
+  it('P03-IT-4: Boundary 63/64/65 beats select the largest fitting window', () => {
     const incoming = makeTrack({ T0: 10, bpmSeed: 100, duration: 200, hasKick: true });
     const BPM = 120;
 
@@ -94,8 +94,8 @@ describe('P03-IT: Phase 3 Integration Test Suite (beat-based)', () => {
     const out65 = makeTrack({ duration: beatsToSeconds(65, BPM), bpmSeed: BPM });
 
     const p63 = planTransition(incoming, out63);
-    expect(p63.rung).toBe('RUNG_SILENT_LOOP');
-    expect(p63.paddingBeats).toBe(1);
+    expect(p63.rung).toBe('RUNG_NONE');
+    expect(p63.windowBeats).toBe(32);
     expect(Number.isInteger(p63.outBeatIndex)).toBe(true);
 
     const p64 = planTransition(incoming, out64);

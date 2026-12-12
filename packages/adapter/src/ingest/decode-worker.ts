@@ -24,6 +24,7 @@ export interface DeepAnalysisFeatures extends AnalysisFeatures {
   beatTicks: number[];
   segments: Array<{ start: number; end: number; label: string }>;
   kickPositions: number[];
+  phaseOffset: number | null;
 }
 export type DeepAnalysisResult =
   | { ok: true; value: DeepAnalysisFeatures }

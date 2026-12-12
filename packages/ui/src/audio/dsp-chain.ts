@@ -13,9 +13,11 @@ const FLAT_EQ = eqProfileToBiquadSpecs({
   high: { frequency: 4000, gainDb: 0, q: 0.7 },
 });
 
+type EqNodes = [BiquadFilterNode, BiquadFilterNode, BiquadFilterNode];
+
 export interface DspChain {
-  /** Connect per-track gains here. */
-  readonly input: AudioNode;
+  /** Returns a neutral-by-default EQ input dedicated to `trackId`. */
+  inputForTrack(trackId: string): AudioNode;
   readonly driver: WorkletDspDriver;
   dispose(): void;
 }
@@ -38,8 +40,8 @@ function supportsWorklet(context: BaseAudioContext): boolean {
 }
 
 /**
- * Native EQ/filter parameters. EQ gains map to the three shelf/peak nodes; `filter.cutoffHz`
- * engages a lowpass that is only wired into the path once a filter automation arrives.
+ * Native EQ/filter parameters. Track-keyed EQ gains target one branch; legacy EQ IDs target all
+ * existing branches. `filter.cutoffHz` engages one lowpass after the branches merge.
  */
 class NativeBiquadSink implements NativeDspSink {
   private readonly tails = new Map<string, number>();
@@ -47,59 +49,72 @@ class NativeBiquadSink implements NativeDspSink {
 
   constructor(
     private readonly context: BaseAudioContext,
-    private readonly eq: readonly [BiquadFilterNode, BiquadFilterNode, BiquadFilterNode],
+    private readonly branches: Map<string, EqNodes>,
+    private readonly getBranch: (trackId: string) => EqNodes,
     private readonly filter: BiquadFilterNode,
-    private readonly rewire: (filter: BiquadFilterNode | null) => void
+    private readonly rewire: (enabled: boolean) => void
   ) {}
 
-  private paramFor(paramId: string): AudioParam | null {
+  private paramsFor(paramId: string): AudioParam[] {
     switch (paramId) {
       case 'eq.low.gainDb':
-        return this.eq[0].gain;
+        return Array.from(this.branches.values(), (eq) => eq[0].gain);
       case 'eq.mid.gainDb':
-        return this.eq[1].gain;
+        return Array.from(this.branches.values(), (eq) => eq[1].gain);
       case 'eq.high.gainDb':
-        return this.eq[2].gain;
+        return Array.from(this.branches.values(), (eq) => eq[2].gain);
       case 'filter.cutoffHz':
-        return this.filter.frequency;
+        return [this.filter.frequency];
       default:
-        return null;
+        break;
     }
+
+    const band = /\.(low|mid|high)\.gainDb$/.exec(paramId)?.[1];
+    if (!band || !paramId.startsWith('eq.')) return [];
+    const trackId = paramId.slice(3, -`.${band}.gainDb`.length);
+    if (!trackId) return [];
+    const eq = this.getBranch(trackId);
+    const index = band === 'low' ? 0 : band === 'mid' ? 1 : 2;
+    return [eq[index].gain];
   }
 
   automate(automation: NativeAutomation): void {
-    const param = this.paramFor(automation.paramId);
-    if (!param) return;
+    const params = this.paramsFor(automation.paramId);
+    if (params.length === 0) return;
     if (automation.paramId === 'filter.cutoffHz' && !this.filterEngaged) {
       this.filter.frequency.value = FILTER_OPEN_HZ;
-      this.rewire(this.filter);
+      this.rewire(true);
       this.filterEngaged = true;
     }
     const now = this.context.currentTime;
     const tail = this.tails.get(automation.paramId);
-    if (tail === undefined || automation.atTime < tail) {
-      param.cancelScheduledValues(now);
-      param.setValueAtTime(param.value, now);
-    }
-    if (automation.curve === 'step') {
-      param.setValueAtTime(automation.value, automation.atTime);
-    } else if (automation.curve === 'exponential' && automation.value > 0 && param.value > 0) {
-      param.exponentialRampToValueAtTime(automation.value, automation.atTime);
-    } else {
-      param.linearRampToValueAtTime(automation.value, automation.atTime);
+    for (const param of params) {
+      if (tail === undefined || automation.atTime < tail) {
+        param.cancelScheduledValues(now);
+        param.setValueAtTime(param.value, now);
+      }
+      if (automation.curve === 'step') {
+        param.setValueAtTime(automation.value, automation.atTime);
+      } else if (automation.curve === 'exponential' && automation.value > 0 && param.value > 0) {
+        param.exponentialRampToValueAtTime(automation.value, automation.atTime);
+      } else {
+        param.linearRampToValueAtTime(automation.value, automation.atTime);
+      }
     }
     this.tails.set(automation.paramId, automation.atTime);
   }
 
   reset(): void {
     const now = this.context.currentTime;
-    for (const node of this.eq) {
-      node.gain.cancelScheduledValues(now);
-      node.gain.setValueAtTime(0, now);
+    for (const eq of this.branches.values()) {
+      for (const node of eq) {
+        node.gain.cancelScheduledValues(now);
+        node.gain.setValueAtTime(0, now);
+      }
     }
     this.filter.frequency.cancelScheduledValues(now);
     if (this.filterEngaged) {
-      this.rewire(null);
+      this.rewire(false);
       this.filterEngaged = false;
     }
     this.tails.clear();
@@ -107,7 +122,8 @@ class NativeBiquadSink implements NativeDspSink {
 }
 
 /**
- * Builds `input -> EQ(low,mid,high) -> [filter] -> worklet -> destination`.
+ * Builds one `track input -> EQ(low,mid,high)` branch per track, merging before the optional
+ * shared filter and worklet.
  * Missing capabilities degrade instead of throwing: without AudioWorklet the worklet node is
  * skipped (the driver reports degraded); without biquad nodes there is no native stage.
  */
@@ -142,35 +158,44 @@ export async function createDspChain(
   if (workletNode) workletNode.connect(destination);
 
   const created: AudioNode[] = [];
-  let input: AudioNode = tail;
+  const branches = new Map<string, EqNodes>();
+  let filterEngaged = false;
   let native: NativeDspSink | null = null;
+  let getBranch: ((trackId: string) => EqNodes) | null = null;
 
   if (hasBiquad) {
-    const eq = FLAT_EQ.map((spec) => {
-      const node = context.createBiquadFilter();
-      applySpec(node, spec);
-      created.push(node);
-      return node;
-    }) as unknown as [BiquadFilterNode, BiquadFilterNode, BiquadFilterNode];
     const filter = context.createBiquadFilter();
     applySpec(filter, filterToBiquadSpec('lowpass', FILTER_OPEN_HZ));
     created.push(filter);
 
-    eq[0].connect(eq[1]);
-    eq[1].connect(eq[2]);
-    eq[2].connect(tail);
-    const rewire = (engaged: BiquadFilterNode | null) => {
-      eq[2].disconnect();
+    const rewire = (enabled: boolean) => {
+      filterEngaged = enabled;
       filter.disconnect();
-      if (engaged) {
-        eq[2].connect(filter);
-        filter.connect(tail);
-      } else {
-        eq[2].connect(tail);
+      for (const eq of branches.values()) {
+        eq[2].disconnect();
+        eq[2].connect(enabled ? filter : tail);
       }
+      if (enabled) filter.connect(tail);
     };
-    input = eq[0];
-    native = new NativeBiquadSink(context, eq, filter, rewire);
+
+    getBranch = (trackId: string): EqNodes => {
+      if (!trackId) throw new TypeError('EQ trackId must not be empty');
+      const existing = branches.get(trackId);
+      if (existing) return existing;
+      const eq = FLAT_EQ.map((spec) => {
+        const node = context.createBiquadFilter();
+        applySpec(node, spec);
+        created.push(node);
+        return node;
+      }) as [BiquadFilterNode, BiquadFilterNode, BiquadFilterNode];
+      eq[0].connect(eq[1]);
+      eq[1].connect(eq[2]);
+      eq[2].connect(filterEngaged ? filter : tail);
+      branches.set(trackId, eq);
+      return eq;
+    };
+
+    native = new NativeBiquadSink(context, branches, getBranch, filter, rewire);
   }
 
   const driver = new WorkletDspDriver({
@@ -182,7 +207,10 @@ export async function createDspChain(
   driver.start();
 
   return {
-    input,
+    inputForTrack(trackId) {
+      if (!trackId) throw new TypeError('EQ trackId must not be empty');
+      return getBranch?.(trackId)[0] ?? tail;
+    },
     driver,
     dispose() {
       driver.stop();

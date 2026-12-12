@@ -57,7 +57,7 @@ export interface LibraryTrack {
   readonly qcStatus?: QcStatus;
   /** Analysis stage: 'fast' (60s window) or 'deep' (full track). */
   readonly analysisStage: 'fast' | 'deep';
-  /** Deep analysis features (beatTicks, segments, kickPositions in beats from track start). */
+  /** Deep analysis features (kick positions in beats; body/attack phase offset in seconds). */
   readonly deepAnalysis?: DeepAnalysisFeatures;
 }
 

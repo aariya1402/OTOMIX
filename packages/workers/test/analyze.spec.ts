@@ -273,7 +273,7 @@ describe('analyzeFullPcm deep analysis contract', () => {
     expect(result).toMatchObject({ ok: false, error: { code: 'INVALID_PCM' } });
   });
 
-  it('returns DeepAnalysisFeatures with beatTicks, segments, kickPositions for multi-chunk track', async () => {
+  it('returns ordered beat-based kick positions and a body/attack phase offset for a multi-chunk track', async () => {
     // Create a 90-second track (3 chunks of 30s each)
     const trackSeconds = 90;
     const pcm = new Float32Array(ANALYSIS_SAMPLE_RATE * trackSeconds);
@@ -295,15 +295,24 @@ describe('analyzeFullPcm deep analysis contract', () => {
     expect(Array.isArray(deep.beatTicks)).toBe(true);
     expect(Array.isArray(deep.segments)).toBe(true);
     expect(Array.isArray(deep.kickPositions)).toBe(true);
-    // Verify units: beatTicks and kickPositions in seconds from track start
+    // beatTicks and kickPositions use beats from track start.
     for (const tick of deep.beatTicks) {
       expect(typeof tick).toBe('number');
       expect(tick).toBeGreaterThanOrEqual(0);
     }
+    expect(deep.kickPositions.length).toBeGreaterThan(0);
     for (const kick of deep.kickPositions) {
       expect(typeof kick).toBe('number');
       expect(kick).toBeGreaterThanOrEqual(0);
     }
+    for (let index = 1; index < deep.kickPositions.length; index += 1) {
+      expect(deep.kickPositions[index]).toBeGreaterThan(deep.kickPositions[index - 1]!);
+    }
+    expect(deep.phaseOffset).not.toBeNull();
+    if (deep.phaseOffset === null) throw new Error('Expected a measured Body/Attack phase offset');
+    expect(Number.isFinite(deep.phaseOffset)).toBe(true);
+    expect(deep.vocalRegions).toEqual([]);
+    expect(deep.vocalMapAssumedZero).toBe(true);
     for (const seg of deep.segments) {
       expect(typeof seg.start).toBe('number');
       expect(typeof seg.end).toBe('number');
@@ -311,7 +320,7 @@ describe('analyzeFullPcm deep analysis contract', () => {
       expect(seg.start).toBeGreaterThanOrEqual(0);
       expect(seg.end).toBeGreaterThan(seg.start);
     }
-  });
+  }, 20000);
 
   it('offsets chunk timestamps from track start (not chunk start)', async () => {
     // 60-second track = 2 chunks
@@ -388,7 +397,7 @@ describe('analyzeFullPcm deep analysis contract', () => {
     expect(engine.arrayToVector).not.toHaveBeenCalled();
   });
 
-  it('does not return placeholder empty arrays as complete analysis', async () => {
+  it('returns valid empty kick data when the analyzed PCM contains no attacks', async () => {
     const pcm = new Float32Array(ANALYSIS_SAMPLE_RATE * 10);
     for (let i = 0; i < pcm.length; i++) {
       pcm[i] = 0.1 * Math.sin(2 * Math.PI * 440 * i / ANALYSIS_SAMPLE_RATE);
@@ -401,11 +410,11 @@ describe('analyzeFullPcm deep analysis contract', () => {
     if (!result.ok) return;
 
     const deep = result.value;
-    // Current implementation returns empty arrays - this test documents expected behavior
-    // After TASK-006 implementation, these should be populated
     expect(Array.isArray(deep.beatTicks)).toBe(true);
     expect(Array.isArray(deep.segments)).toBe(true);
     expect(Array.isArray(deep.kickPositions)).toBe(true);
+    expect(deep.kickPositions).toEqual([]);
+    expect(deep.phaseOffset).toBeNull();
   });
 
   // TASK-007: Memory cleanup and failure path assertions

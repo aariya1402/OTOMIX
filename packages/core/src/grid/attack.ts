@@ -14,9 +14,11 @@ export function extractAttackGrid(pcm: Float32Array, sampleRate: number): number
   const cutoffBin = Math.floor(CUTOFF_HZ / binWidth);
 
   const numFrames = Math.floor((pcm.length - WINDOW_SIZE) / HOP_SIZE) + 1;
-  const magnitudes = new Array<Float32Array>(numFrames);
   const frameRe = new Float32Array(WINDOW_SIZE);
   const frameIm = new Float32Array(WINDOW_SIZE);
+  let previousMagnitudes = new Float32Array(WINDOW_SIZE / 2);
+  let currentMagnitudes = new Float32Array(WINDOW_SIZE / 2);
+  const flux = new Float32Array(numFrames);
 
   for (let f = 0; f < numFrames; f++) {
     const offset = f * HOP_SIZE;
@@ -25,26 +27,22 @@ export function extractAttackGrid(pcm: Float32Array, sampleRate: number): number
       frameIm[i] = 0;
     }
     fft(frameRe, frameIm);
-    const mag = new Float32Array(WINDOW_SIZE / 2);
     for (let k = 0; k < WINDOW_SIZE / 2; k++) {
-      mag[k] = Math.hypot(frameRe[k], frameIm[k]);
+      currentMagnitudes[k] = k <= cutoffBin ? 0 : Math.hypot(frameRe[k], frameIm[k]);
     }
-    for (let k = 0; k <= cutoffBin; k++) mag[k] = 0;
-    magnitudes[f] = mag;
-  }
+    if (f > 0) {
+      let sum = 0;
+      for (let k = cutoffBin + 1; k < WINDOW_SIZE / 2; k++) {
+        const diff = currentMagnitudes[k] - previousMagnitudes[k];
+        if (diff > 0) sum += diff * diff;
+      }
+      flux[f] = sum;
+    }
 
-  const flux = new Float32Array(numFrames);
-  for (let f = 1; f < numFrames; f++) {
-    let sum = 0;
-    const prev = magnitudes[f - 1];
-    const curr = magnitudes[f];
-    for (let k = cutoffBin + 1; k < WINDOW_SIZE / 2; k++) {
-      const diff = curr[k] - prev[k];
-      if (diff > 0) sum += diff * diff;
-    }
-    flux[f] = sum;
+    const swap = previousMagnitudes;
+    previousMagnitudes = currentMagnitudes;
+    currentMagnitudes = swap;
   }
-  flux[0] = 0;
 
   const sortedFlux = new Float32Array(numFrames);
   sortedFlux.set(flux);
