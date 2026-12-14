@@ -10,7 +10,9 @@ import type {
   TransitionSchedule,
 } from '../audio/playback-schedule';
 
-export type PreviewTrackTiming = TrackTiming;
+export type PreviewTrackTiming = TrackTiming & {
+  readonly downbeatPositions?: readonly number[];
+};
 
 export interface PreviewTransition {
   readonly fromIndex: number;
@@ -184,6 +186,7 @@ export function buildPreviewSchedule(
         duration: beatsToSeconds(incoming.durationBeats, incoming.bpm),
         hasKick: incoming.hasKick,
         ...(incoming.kickPositions ? { kickPositions: incoming.kickPositions } : {}),
+        ...(incoming.downbeatPositions ? { downbeatPositions: incoming.downbeatPositions } : {}),
         ...(incoming.vocalRegions ? { vocalRegions: incoming.vocalRegions } : {}),
       };
       const outgoingParams = {
@@ -192,6 +195,7 @@ export function buildPreviewSchedule(
         duration: beatsToSeconds(outgoing.durationBeats, outgoing.bpm),
         hasKick: outgoing.hasKick,
         ...(outgoing.kickPositions ? { kickPositions: outgoing.kickPositions } : {}),
+        ...(outgoing.downbeatPositions ? { downbeatPositions: outgoing.downbeatPositions } : {}),
         ...(outgoing.vocalRegions ? { vocalRegions: outgoing.vocalRegions } : {}),
       };
       const planned = planTransition(
@@ -218,7 +222,12 @@ export function buildPreviewSchedule(
     const fadeBeats = Math.min(base.windowBeats, Math.min(lengthsBeats[fromIndex]!, lengthsBeats[toIndex]!) / 2);
     const plan: TransitionPlan = { ...base, windowBeats: fadeBeats };
 
-    const offsetBeats = trackStartsBeats[fromIndex]! + lengthsBeats[fromIndex]! - fadeBeats;
+    const anchoredWindowStartBeat = plan.windowStartBeat;
+    const offsetBeats = typeof anchoredWindowStartBeat === 'number' &&
+      Number.isFinite(anchoredWindowStartBeat)
+      ? trackStartsBeats[fromIndex]! +
+        ((anchoredWindowStartBeat - startOffsetsBeats[fromIndex]!) * bpm) / outgoing.bpm
+      : trackStartsBeats[fromIndex]! + lengthsBeats[fromIndex]! - fadeBeats;
     const options = {
       sampleRate,
       // unit boundary: beats -> frames (the compiled worklet segments are absolute frames)

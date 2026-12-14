@@ -101,6 +101,39 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     expect(transition.automations.map((event) => event.paramId)).toContain('eq.incoming.low.gainDb');
   });
 
+  it('EQ and gain begin at the anchored windowStartBeat', () => {
+    const schedule = buildPreviewSchedule(
+      [
+        {
+          trackId: 'outgoing',
+          bpm: BPM,
+          durationBeats: 240,
+          T0Beats: 0,
+          hasKick: true,
+          kickPositions: [96, 160],
+          downbeatPositions: [96],
+        },
+        {
+          trackId: 'incoming',
+          bpm: BPM,
+          durationBeats: 240,
+          T0Beats: 0,
+          hasKick: true,
+          kickPositions: [0, 64],
+        },
+      ],
+      SAMPLE_RATE
+    );
+    const transition = schedule.transitions[0]!;
+    const firstEqEvent = schedule.eqAutomations[0]!;
+    const firstGainRamp = schedule.gainRamps[0]!;
+
+    expect(transition.plan.windowStartBeat).toBe(96);
+    expect(transition.offsetBeats).toBeCloseTo(96, 8);
+    expect(firstEqEvent.transitionStartBeat + firstEqEvent.time).toBeCloseTo(transition.offsetBeats, 8);
+    expect(firstGainRamp.startBeat).toBeCloseTo(transition.offsetBeats, 8);
+  });
+
   it('creates bounded source slices from both tracks kick grids', () => {
     const kickPositions = Array.from({ length: 240 }, (_, beat) => beat);
     const schedule = buildPreviewSchedule(
@@ -267,7 +300,12 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     const transition = schedule.transitions[0]!;
 
     expect(schedule.bpm).toBe(122);
-    expect(schedule.totalBeats).toBe(240 - transition.fadeBeats + (160 * 122) / 120);
+    // MT-15: offset now derives from plan.windowStartBeat (anchored
+    // downbeat), not the pre-anchor nominal totalBeats - windowBeats.
+    expect(schedule.totalBeats).toBeCloseTo(
+      Math.max(240, (transition.plan.windowStartBeat! * schedule.bpm) / 122 + (160 * 122) / 120),
+      8
+    );
     expect(transition.outgoing.startFrame).toBe(
       Math.round(transition.offsetBeats * SAMPLE_RATE * 60 / 122)
     );

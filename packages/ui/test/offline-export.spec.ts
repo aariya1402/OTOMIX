@@ -237,6 +237,9 @@ describe('renderMixOffline', () => {
   });
 
   it('uses the preview beat schedule and seeks each source to its first downbeat', async () => {
+    // MT-15: both tracks align to the outgoing anchor
+    // (windowStartBeat = T0Beats = 4). Crossfade runs 0–4s;
+    // mix length reflects both sources' remaining playable durations.
     const a = tone(10, 440);
     const b = tone(10, 880);
     const rendered = await renderMixOffline({
@@ -248,17 +251,17 @@ describe('renderMixOffline', () => {
       createContext,
     });
 
-    expect(StubBufferSource.instances.map((source) => source.startTime)).toEqual([0, 4]);
+    expect(StubBufferSource.instances.map((source) => source.startTime)).toEqual([0, 0]);
     expect(StubBufferSource.instances.map((source) => source.startOffset)).toEqual([2, 2]);
-    expect(rendered.duration).toBe(12);
-    expect(rendered.channels[0]).toHaveLength(12 * RATE);
-    const midpointFrame = 6 * RATE + 137;
+    expect(rendered.duration).toBe(8);
+    expect(rendered.channels[0]).toHaveLength(8 * RATE);
+    const midpointFrame = 2 * RATE + 137;
     const midpointTime = midpointFrame / RATE;
-    const incomingGain = (midpointTime - 4) / 4;
+    const incomingGain = midpointTime / 4;
     const dryA = decodeWavForTest(wavFile(a)).channels[0]!;
     const dryB = decodeWavForTest(wavFile(b)).channels[0]!;
     const expectedBlend =
-      (1 - incomingGain) * dryA[8 * RATE + 137]! +
+      (1 - incomingGain) * dryA[4 * RATE + 137]! +
       incomingGain * dryB[4 * RATE + 137]!;
     expect(rendered.channels[0]![midpointFrame]).toBeCloseTo(expectedBlend, 5);
   });
