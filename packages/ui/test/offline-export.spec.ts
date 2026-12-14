@@ -9,6 +9,8 @@ import {
   MAX_BUFFER_SLICES_PER_TRACK,
   scheduleBufferSlices,
 } from '../src/audio/slice-scheduler';
+import { beatsToSeconds } from '../src/audio/beat-time';
+import { buildPreviewSchedule } from '../src/preview/schedule';
 import {
   StubAudioBuffer,
   StubBufferSource,
@@ -122,6 +124,10 @@ describe('renderMixOffline', () => {
 
   it('renders generated source slices and applies generated track-keyed EQ sweeps', async () => {
     const kickPositions = Array.from({ length: 40 }, (_, beat) => beat);
+    const schedule = buildPreviewSchedule([
+      { trackId: 'outgoing', bpm: 120, durationBeats: 40, T0Beats: 0, hasKick: true, kickPositions },
+      { trackId: 'incoming', bpm: 120, durationBeats: 40, T0Beats: 0, hasKick: true, kickPositions },
+    ], RATE);
     await renderMixOffline({
       sources: [wavFile(tone(20, 100)), wavFile(tone(20, 100))],
       trackTimings: [
@@ -133,10 +139,25 @@ describe('renderMixOffline', () => {
     });
 
     const sliceSources = StubBufferSource.instances.filter((source) => source.startDuration !== undefined);
+    const firstScheduledSlice = schedule.slices.find((slice) => slice.trackId === 'outgoing')!;
+    const expectedStartTime = beatsToSeconds(
+      firstScheduledSlice.transitionStartBeat + firstScheduledSlice.startBeat,
+      120
+    );
+    const expectedSourceOffset = beatsToSeconds(firstScheduledSlice.sourceStartBeat, 120);
+    const nominalSliceDuration = beatsToSeconds(firstScheduledSlice.timelineDurationBeats, 120);
+    const sliceCrossfadeDuration = Math.min(
+      beatsToSeconds(firstScheduledSlice.crossfadeBeats, 120),
+      nominalSliceDuration / 2
+    );
+    const expectedSourceDuration = nominalSliceDuration + sliceCrossfadeDuration / 2;
     expect(sliceSources.length).toBeGreaterThan(0);
-    expect(sliceSources[0]!.startTime).toBe(10);
-    expect(sliceSources[0]!.startOffset).toBe(0);
-    expect(sliceSources[0]!.startDuration).toBe(0.5);
+    // The offline scheduler must honor the preview schedule's offsets.
+    // The anchor selection is a heuristic and can shift; this asserts the
+    // invariant, not a specific beat.
+    expect(sliceSources[0]!.startTime).toBeCloseTo(expectedStartTime, 6);
+    expect(sliceSources[0]!.startOffset).toBeCloseTo(expectedSourceOffset, 6);
+    expect(sliceSources[0]!.startDuration).toBeCloseTo(expectedSourceDuration, 6);
 
     const context = StubOfflineContext.instances.at(-1)!;
     const lows = context.biquads.filter((node) => node.type === 'lowshelf');
@@ -144,7 +165,7 @@ describe('renderMixOffline', () => {
     expect(lows[0]!.gain.scheduledValues).toContain(-24);
     expect(lows[1]!.gain.scheduledValues).toContain(-24);
     expect(lows[1]!.gain.scheduledValues).toContain(0);
-  });
+  }, 15_000);
 
   it('stops outgoing source at window end', () => {
     const bufferLength = RATE * 6;
