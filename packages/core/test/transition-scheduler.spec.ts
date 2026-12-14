@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHOP_CROSSFADE_BEATS, MAX_CHOP_WINDOWS, buildChopSchedule } from '../src/index';
+import { CHOP_CROSSFADE_BEATS, MAX_CHOP_WINDOWS, buildChopSchedule, pairKicks } from '../src/index';
 import type { ChopTrackGrid } from '../src/chop/transition-scheduler';
 
 function kicks(count: number): number[] {
@@ -68,6 +68,22 @@ describe('buildChopSchedule', () => {
     expect(slices[0]!.startBeat).toBe(0);
     expect(slices[0]!.sourceStartBeat).toBe(10);
     expect(slices[0]!.trackId).toBe(incoming.trackId);
+  });
+
+  it('matches every kick across the full window', () => {
+    const outgoing = [176, 177.1, 178.2, 179.3];
+    const incoming = [10, 11.05, 12.1, 13.15];
+    const pairs = pairKicks(outgoing, incoming, 176, 10);
+
+    expect(pairs).toHaveLength(4);
+    expect(pairs.map(({ outgoingBeat, incomingBeat }) => [outgoingBeat, incomingBeat])).toEqual([
+      [176, 10],
+      [177.1, 11.05],
+      [178.2, 12.1],
+      [179.3, 13.15],
+    ]);
+    expect(pairs.every(pair => Number.isFinite(pair.requiredRate))).toBe(true);
+    expect(pairs.every(pair => Math.abs(pair.requiredRate - 1) < 0.1)).toBe(true);
   });
 
   it('rejects schedules above the worklet capacity and has no playback-rate controls', () => {

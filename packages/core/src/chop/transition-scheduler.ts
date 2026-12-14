@@ -15,6 +15,13 @@ export interface ChopScheduleOptions {
   readonly windowStartBeat?: number;
 }
 
+export interface KickPair {
+  readonly outgoingBeat: number;
+  readonly incomingBeat: number;
+  /** Incoming source beats per outgoing timeline beat across the paired window. */
+  readonly requiredRate: number;
+}
+
 /** Incoming slice placement with all time values expressed in beats. */
 export interface ChopSliceEvent {
   readonly trackId: string;
@@ -79,6 +86,95 @@ function nearestBeat(grid: readonly number[], target: number): number {
   const before = grid[afterIndex - 1]!;
   const after = grid[afterIndex]!;
   return target - before <= after - target ? before : after;
+}
+
+function medianKickSpacing(grid: readonly number[]): number | undefined {
+  if (grid.length < 2) return undefined;
+  const intervals = grid.slice(1).map((beat, index) => beat - grid[index]!);
+  intervals.sort((left, right) => left - right);
+  const middle = Math.floor(intervals.length / 2);
+  return intervals.length % 2 === 0
+    ? (intervals[middle - 1]! + intervals[middle]!) / 2
+    : intervals[middle]!;
+}
+
+/**
+ * Pairs every outgoing kick from the transition start with the nearest incoming kick under a
+ * whole-window rate estimate, then refits that rate across all selected pairs.
+ */
+export function pairKicks(
+  outgoingGrid: readonly number[],
+  incomingGrid: readonly number[],
+  windowStartBeat: number,
+  incomingStartBeat: number
+): KickPair[] {
+  for (const [grid, name] of [[outgoingGrid, 'outgoingGrid'], [incomingGrid, 'incomingGrid']] as const) {
+    let previousBeat = -1;
+    for (const beat of grid) {
+      if (!Number.isFinite(beat) || beat < 0 || beat <= previousBeat) {
+        throw new RangeError(`${name} must contain finite, strictly increasing beat positions`);
+      }
+      previousBeat = beat;
+    }
+  }
+  if (!Number.isFinite(windowStartBeat) || windowStartBeat < 0) {
+    throw new RangeError('windowStartBeat must be a non-negative finite number');
+  }
+  if (!Number.isFinite(incomingStartBeat) || incomingStartBeat < 0) {
+    throw new RangeError('incomingStartBeat must be a non-negative finite number');
+  }
+
+  const outgoingKicks = outgoingGrid.filter(beat => beat >= windowStartBeat);
+  if (outgoingKicks.length === 0) return [];
+
+  const firstIncomingIndex = lowerBound(incomingGrid, incomingStartBeat);
+  const incomingKicks = incomingGrid.slice(firstIncomingIndex);
+  if (incomingKicks.length === 0) {
+    throw new RangeError('incomingGrid has no kicks at or after incomingStartBeat');
+  }
+
+  const outgoingSpacing = medianKickSpacing(outgoingKicks);
+  const incomingSpacing = medianKickSpacing(incomingKicks);
+  let requiredRate = outgoingSpacing !== undefined && incomingSpacing !== undefined
+    ? incomingSpacing / outgoingSpacing
+    : 1;
+  if (!Number.isFinite(requiredRate) || requiredRate <= 0) requiredRate = 1;
+
+  const matchAtRate = (rate: number): number[] =>
+    outgoingKicks.map(beat =>
+      nearestBeat(incomingKicks, incomingStartBeat + (beat - windowStartBeat) * rate)
+    );
+  const fitRate = (matchedIncoming: readonly number[]): number => {
+    let numerator = 0;
+    let denominator = 0;
+    for (let index = 0; index < outgoingKicks.length; index += 1) {
+      const outgoingOffset = outgoingKicks[index]! - windowStartBeat;
+      numerator += outgoingOffset * (matchedIncoming[index]! - incomingStartBeat);
+      denominator += outgoingOffset * outgoingOffset;
+    }
+    if (denominator === 0) return requiredRate;
+    const fittedRate = numerator / denominator;
+    return Number.isFinite(fittedRate) && fittedRate > 0 ? fittedRate : requiredRate;
+  };
+
+  let matchedIncoming: number[] = [];
+  for (let iteration = 0; iteration < 8; iteration += 1) {
+    matchedIncoming = matchAtRate(requiredRate);
+    const fittedRate = fitRate(matchedIncoming);
+    if (Math.abs(fittedRate - requiredRate) < 1e-9) {
+      requiredRate = fittedRate;
+      break;
+    }
+    requiredRate = fittedRate;
+  }
+  matchedIncoming = matchAtRate(requiredRate);
+  requiredRate = fitRate(matchedIncoming);
+
+  return outgoingKicks.map((outgoingBeat, index) => ({
+    outgoingBeat,
+    incomingBeat: matchedIncoming[index]!,
+    requiredRate,
+  }));
 }
 
 /**
