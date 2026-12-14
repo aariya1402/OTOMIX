@@ -25,16 +25,21 @@ export interface TrackTiming {
   readonly vocalMapAssumedZero?: boolean;
 }
 
-/** One incoming source slice; every time value is in beats, never seconds. */
+/** One track source slice; every time value is in beats, never seconds. */
 export interface SliceEvent {
   readonly trackId: string;
   /** Beat position at which the containing transition begins on the mix timeline. */
   readonly transitionStartBeat: number;
   /** Position on the transition timeline, measured on the outgoing track's beat grid. */
   readonly startBeat: number;
+  /** Duration of the slice on the transition timeline. */
+  readonly timelineDurationBeats: number;
   /** Source position and duration, measured on this track's own beat grid. */
   readonly sourceStartBeat: number;
   readonly durationBeats: number;
+  /** Source beats per timeline beat at the slice start and end. */
+  readonly playbackRateStart: number;
+  readonly playbackRateEnd: number;
   /** Raised-cosine edge crossfade, measured on this track's own beat grid. */
   readonly crossfadeBeats: number;
 }

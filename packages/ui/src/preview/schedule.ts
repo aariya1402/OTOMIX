@@ -211,11 +211,24 @@ export function buildPreviewSchedule(
       const transitionSlices = buildChopSchedule(
         { trackId: outgoing.trackId, bpm: outgoing.bpm, grid: outgoing.kickPositions },
         { trackId: incoming.trackId, bpm: incoming.bpm, grid: incoming.kickPositions },
-        fadeBeats
+        fadeBeats,
+        {
+          tempoCurve: [
+            { beat: 0, bpm: outgoing.bpm },
+            { beat: fadeBeats, bpm: incoming.bpm },
+          ],
+        }
       );
       slices.push(...transitionSlices.map((slice) => ({
-        ...slice,
+        trackId: slice.trackId,
         transitionStartBeat: offsetBeats,
+        startBeat: slice.startBeat,
+        sourceStartBeat: slice.sourceStartBeat,
+        durationBeats: slice.durationBeats,
+        timelineDurationBeats: slice.timelineDurationBeats,
+        playbackRateStart: slice.playbackRateStart,
+        playbackRateEnd: slice.playbackRateEnd,
+        crossfadeBeats: slice.crossfadeBeats,
       })));
     }
 

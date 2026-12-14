@@ -111,8 +111,9 @@ describe('preview controller (P08-T06-S01-M01)', () => {
       SAMPLE_RATE
     );
 
-    expect(schedule.slices).toHaveLength(64);
-    expect(schedule.slices.every((slice) => slice.trackId === 'incoming')).toBe(true);
+    expect(schedule.slices).toHaveLength(128);
+    expect(schedule.slices.filter((slice) => slice.trackId === 'outgoing')).toHaveLength(64);
+    expect(schedule.slices.filter((slice) => slice.trackId === 'incoming')).toHaveLength(64);
     expect(schedule.slices.every((slice) => slice.transitionStartBeat === schedule.transitions[0]!.offsetBeats)).toBe(true);
     expect(schedule.slices.every((slice) =>
       Number.isFinite(slice.startBeat) &&
@@ -270,6 +271,45 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     expect(transition.outgoing.startFrame).toBe(
       Math.round(transition.offsetBeats * SAMPLE_RATE * 60 / 122)
     );
+  });
+
+  it('slices expose both track IDs, rates, and symmetric overlap', () => {
+    const kickPositions = Array.from({ length: 21 }, (_, beat) => beat);
+    const outgoing = {
+      trackId: 'outgoing',
+      bpm: 122,
+      durationBeats: 20,
+      T0Beats: 0,
+      hasKick: true,
+      kickPositions,
+    };
+    const incoming = {
+      trackId: 'incoming',
+      bpm: 120,
+      durationBeats: 20,
+      T0Beats: 0,
+      hasKick: true,
+      kickPositions,
+    };
+    const schedule = buildPreviewSchedule([outgoing, incoming], SAMPLE_RATE);
+    const outgoingSlices = schedule.slices.filter(slice => slice.trackId === outgoing.trackId);
+    const incomingSlices = schedule.slices.filter(slice => slice.trackId === incoming.trackId);
+
+    expect(outgoingSlices.length).toBeGreaterThan(0);
+    expect(incomingSlices.length).toBeGreaterThan(0);
+    expect(schedule.slices.every(slice =>
+      Number.isFinite(slice.playbackRateStart) &&
+      Number.isFinite(slice.playbackRateEnd) &&
+      slice.playbackRateStart >= 0.9 &&
+      slice.playbackRateStart <= 1.1 &&
+      slice.playbackRateEnd >= 0.9 &&
+      slice.playbackRateEnd <= 1.1
+    )).toBe(true);
+    expect(outgoingSlices[0]!.playbackRateStart).toBeCloseTo(1, 6);
+    expect(incomingSlices[incomingSlices.length - 1]!.playbackRateEnd).toBeCloseTo(1, 6);
+    expect(schedule.slices.every(slice =>
+      slice.timelineDurationBeats > 0 && slice.crossfadeBeats >= 0
+    )).toBe(true);
   });
 
   it('(b) a fade never exceeds half of the shorter track, so fade-in and fade-out cannot overlap', () => {
