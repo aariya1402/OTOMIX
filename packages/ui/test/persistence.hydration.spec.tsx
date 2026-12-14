@@ -17,6 +17,7 @@ import { createFakeIndexedDb } from './helpers/fake-idb';
 import { CountingURL, ImmediateAudio, flacFile, renderApp } from './helpers/persistence-fixtures';
 
 vi.mock('../src/api/client', () => ({
+  fetchAudioBlob: vi.fn(),
   fetchTrackByHash: vi.fn(),
   fetchTracks: vi.fn(),
   ingestAudioMetadata: vi.fn(),

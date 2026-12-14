@@ -11,7 +11,7 @@ import type { QueueState } from '../state/queue';
 import type { LibraryState } from '../state/library';
 import { addTracks, emptyLibraryState, isPartial, selectAllTracks, selectSelectableIds } from '../state/library';
 import { selectQueueIds, selectStarterTrack } from '../state/queue';
-import { fetchTrackByHash, fetchTracks, ingestAudioMetadata } from '../api/client';
+import { fetchAudioBlob, fetchTrackByHash, fetchTracks, ingestAudioMetadata } from '../api/client';
 import type { AudioMetadataPayload, CatalogFeature } from '../api/client';
 import { AudioPlayerProvider, useAudioPlayer } from '../audio/AudioPlayerContext';
 import type { AudioTrackSource } from '../audio/AudioPlayerContext';
@@ -247,18 +247,39 @@ function MixPlanAppContent({
   const [exportFormat, setExportFormat] = useState<ExportFormatId>(DEFAULT_EXPORT_FORMAT);
   const [apiTracks, setApiTracks] = useState<readonly LibraryTrack[]>([]);
   const [localTracks, setLocalTracks] = useState<readonly LibraryTrack[]>([]);
+  const [analyzingTrackIds, setAnalyzingTrackIds] = useState<ReadonlySet<string>>(() => new Set());
   const [apiLoading, setApiLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
   const [localIngestError, setLocalIngestError] = useState<string | null>(null);
   const [skippedFilesError, setSkippedFilesError] = useState<string | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [deepAnalysisErrors, setDeepAnalysisErrors] = useState<Readonly<Record<string, string>>>({});
   const [syncError, setSyncError] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [repickTrackId, setRepickTrackId] = useState<string | null>(null);
   const [repickError, setRepickError] = useState<string | null>(null);
   const localUrls = useRef(new Set<string>());
+  const analyzingTrackIdsRef = useRef(new Set<string>());
   const skippedFiles = useRef<Array<{ fileName: string; reason: string }>>([]);
+
+  const beginTrackAnalysis = useCallback((trackId: string): boolean => {
+    if (analyzingTrackIdsRef.current.has(trackId)) return false;
+    analyzingTrackIdsRef.current.add(trackId);
+    setAnalyzingTrackIds(new Set(analyzingTrackIdsRef.current));
+    setDeepAnalysisErrors((current) => {
+      if (!(trackId in current)) return current;
+      const next = { ...current };
+      delete next[trackId];
+      return next;
+    });
+    return true;
+  }, []);
+
+  const finishTrackAnalysis = useCallback((trackId: string): void => {
+    if (!analyzingTrackIdsRef.current.delete(trackId)) return;
+    setAnalyzingTrackIds(new Set(analyzingTrackIdsRef.current));
+  }, []);
 
   const reportSkippedFile = useCallback((fileName: string, reason: string) => {
     const nextSkippedFiles = [...skippedFiles.current, { fileName, reason }];
@@ -425,11 +446,14 @@ function MixPlanAppContent({
     localUrls.current.clear();
     setLocalTracks([]);
     setApiTracks([]);
+    analyzingTrackIdsRef.current.clear();
+    setAnalyzingTrackIds(new Set());
     setStorageError(null);
     setLocalIngestError(null);
     setSkippedFilesError(null);
     skippedFiles.current = [];
     setAnalysisError(null);
+    setDeepAnalysisErrors({});
     setSyncError(null);
     setRepickTrackId(null);
     setRepickError(null);
@@ -557,6 +581,99 @@ function MixPlanAppContent({
     if (result.ok) attachLocalUrl(repickTrackId, result.url);
     else setRepickError(result.message);
   }, [repickTrackId, attachPickedFile, attachLocalUrl]);
+
+  const runDeepAnalysis = useCallback((
+    trackId: string,
+    pcm: Float32Array,
+    sampleRate: number
+  ) => {
+    logger.info('[DEEP_ANALYSIS] Starting bounded deep analysis', { trackId });
+    return logger.measure(
+      'runDeepAnalysisWorkerLocal',
+      () => runDeepAnalysisWorkerLocal(pcm, sampleRate, decodeWorkerUrl),
+      { pcmLength: pcm.length, sampleRate }
+    );
+  }, []);
+
+  const reAnalyzeTrack = useCallback(async (trackId: string): Promise<void> => {
+    const track = libraryTracksRecord[trackId];
+    if (!track) {
+      logger.error('[DEEP_ANALYSIS] Cannot re-analyze a missing track', { trackId });
+      return;
+    }
+    if (!track.localUrl && !track.url) {
+      const message = 'No audio source is available for deep analysis';
+      setDeepAnalysisErrors((current) => ({ ...current, [trackId]: message }));
+      logger.error('[DEEP_ANALYSIS] Manual analysis has no audio source', { trackId });
+      return;
+    }
+    if (!beginTrackAnalysis(trackId)) return;
+
+    try {
+      let bytes: Uint8Array;
+      if (track.localUrl) {
+        const response = await fetch(track.localUrl);
+        if (!response.ok) throw new Error(`${track.title} could not be read from its local file`);
+        bytes = new Uint8Array(await response.arrayBuffer());
+      } else if (track.url) {
+        const blob = await fetchAudioBlob(track.url);
+        bytes = new Uint8Array(await blob.arrayBuffer());
+      } else {
+        throw new Error(`${track.title} has no audio source`);
+      }
+
+      const format = getDecodeFormat(sniffForLocal(bytes, track.title).format);
+      const decoded = await logger.measure(
+        'runDecodeWorkerLocal (deep re-analysis)',
+        () => runDecodeWorkerLocal(bytes, format, decodeWorkerUrl),
+        { format, byteLength: bytes.length, trackId }
+      );
+      if (!decoded.ok) throw new Error(`${decoded.error}: ${decoded.message}`);
+
+      const deep = await runDeepAnalysis(trackId, decoded.value.pcm, decoded.value.sampleRate);
+      if (!deep.ok) throw new Error(`${deep.error.code}: ${deep.error.message}`);
+      if (!isPublishableAnalysis(deep.value)) {
+        throw new Error('Deep analysis returned values outside the metadata contract');
+      }
+
+      const updatedTrack: LibraryTrack = {
+        ...track,
+        bpm: deep.value.bpm,
+        camelotKey: deep.value.camelotKey,
+        energyStars: computeStars(deep.value.energy, getAnalysisConfig().energy.stars),
+        T0Beats: deep.value.T0Beats,
+        hasKick: deep.value.hasKick,
+        analysisStage: 'deep',
+        deepAnalysis: deep.value,
+        ...(track.partialFactors
+          ? {
+              partialFactors: track.partialFactors.filter(
+                (factor) => factor !== 'T0' && factor !== 'hasKick'
+              ),
+            }
+          : {}),
+      };
+      setLocalTracks((current) =>
+        current.map((item) => item.trackId === trackId ? updatedTrack : item)
+      );
+      setApiTracks((current) =>
+        current.map((item) => item.trackId === trackId ? updatedTrack : item)
+      );
+      if (await persistTrackAnalysis(updatedTrack)) setStorageError(null);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Deep analysis failed';
+      setDeepAnalysisErrors((current) => ({ ...current, [trackId]: message }));
+      logger.error('[DEEP_ANALYSIS] Manual analysis failed', { trackId, error: message });
+    } finally {
+      finishTrackAnalysis(trackId);
+    }
+  }, [
+    beginTrackAnalysis,
+    finishTrackAnalysis,
+    libraryTracksRecord,
+    persistTrackAnalysis,
+    runDeepAnalysis,
+  ]);
 
   const handleGenerateMixPlan = useCallback(() => {
     // MIXPLAN_AUTOFILL: add up to 10 compatible tracks to the queue
@@ -809,6 +926,7 @@ function MixPlanAppContent({
       };
       localUrls.current.add(localUrl);
       setLocalTracks((current) => [...current, localTrack]);
+      beginTrackAnalysis(localTrack.trackId);
       logger.info('[UPLOAD] Local track added to UI', { trackId: localTrack.trackId, title: localTrack.title });
       if (qcIssueCodes.length > 0) {
         logger.info('[UPLOAD] Track added with QC warnings', {
@@ -826,15 +944,25 @@ function MixPlanAppContent({
 
     // The local track is already playable; analysis and sync failures never remove it.
     logger.info('[ANALYSIS] Starting analysis', { trackId: localTrack.trackId });
-    const analysis = await logger.measure(
-      'runAnalysisWorkerLocal (fast)',
-      () => runAnalysisWorkerLocal(
-        analysisInput.pcm,
-        analysisInput.sampleRate,
-        decodeWorkerUrl
-      ),
-      { pcmLength: analysisInput.pcm.length, sampleRate: analysisInput.sampleRate }
-    );
+    let analysis: Awaited<ReturnType<typeof runAnalysisWorkerLocal>>;
+    try {
+      analysis = await logger.measure(
+        'runAnalysisWorkerLocal (fast)',
+        () => runAnalysisWorkerLocal(
+          analysisInput.pcm,
+          analysisInput.sampleRate,
+          decodeWorkerUrl
+        ),
+        { pcmLength: analysisInput.pcm.length, sampleRate: analysisInput.sampleRate }
+      );
+    } catch (error: unknown) {
+      const errorMsg = `${file.name}: ${error instanceof Error ? error.message : 'analysis failed'}`;
+      logger.error('[ANALYSIS] Analysis threw', { error: errorMsg });
+      setAnalysisError(errorMsg);
+      analysisInput.pcm = new Float32Array(0);
+      finishTrackAnalysis(localTrack.trackId);
+      return;
+    }
     if (!analysis.ok || !isPublishableAnalysis(analysis.value)) {
       const errorMsg = analysis.ok
         ? `${file.name}: analysis returned values outside the metadata contract`
@@ -843,6 +971,7 @@ function MixPlanAppContent({
       setAnalysisError(errorMsg);
       // Clear PCM to free memory
       analysisInput.pcm = new Float32Array(0);
+      finishTrackAnalysis(localTrack.trackId);
       return;
     }
     logger.info('[ANALYSIS] Analysis successful', { trackId: localTrack.trackId, bpm: analysis.value.bpm, key: analysis.value.camelotKey, energy: analysis.value.energy });
@@ -904,12 +1033,11 @@ function MixPlanAppContent({
       }
     }
 
-    logger.info('[DEEP_ANALYSIS] Starting bounded deep analysis', { trackId: localTrack.trackId });
     try {
-      const deep = await logger.measure(
-        'runDeepAnalysisWorkerLocal',
-        () => runDeepAnalysisWorkerLocal(analysisInput.pcm, analysisInput.sampleRate, decodeWorkerUrl),
-        { pcmLength: analysisInput.pcm.length, sampleRate: analysisInput.sampleRate }
+      const deep = await runDeepAnalysis(
+        localTrack.trackId,
+        analysisInput.pcm,
+        analysisInput.sampleRate
       );
       if (deep.ok) {
         const updatedTrack: LibraryTrack = {
@@ -947,8 +1075,16 @@ function MixPlanAppContent({
     } finally {
       analysisInput.pcm = new Float32Array(0);
       console.log('[PIPELINE] Freed PCM memory for trackId:', localTrack.trackId);
+      finishTrackAnalysis(localTrack.trackId);
     }
-  }, [persistAnalyzed, persistTrackAnalysis, reportSkippedFile]);
+  }, [
+    beginTrackAnalysis,
+    finishTrackAnalysis,
+    persistAnalyzed,
+    persistTrackAnalysis,
+    reportSkippedFile,
+    runDeepAnalysis,
+  ]);
   processSingleUploadRef.current = processSingleUpload;
 
   const handlePlayMix = useCallback(
@@ -1047,8 +1183,11 @@ function MixPlanAppContent({
             onTrackClick={handleTrackClick}
             onPlayTrack={audioPlayer.playTrack}
             onStopAudio={audioPlayer.stop}
+            analyzingTrackIds={analyzingTrackIds}
+            analysisErrors={deepAnalysisErrors}
             currentTrackId={audioPlayer.currentTrackId}
             onUploadFiles={handleUploadFiles}
+            onReAnalyzeTrack={reAnalyzeTrack}
           />
         </div>
         <div className="column-wrapper queue-wrapper" data-testid="queue-wrapper">

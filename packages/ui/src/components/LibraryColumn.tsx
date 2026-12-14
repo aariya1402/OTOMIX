@@ -17,6 +17,9 @@ export interface LibraryColumnProps {
   readonly onTrackClick: (trackId: string) => void;
   readonly onPlayTrack?: (track: AudioTrackSource) => Promise<void>;
   readonly onStopAudio?: () => void;
+  readonly analyzingTrackIds?: ReadonlySet<string>;
+  readonly analysisErrors?: Readonly<Record<string, string>>;
+  readonly onReAnalyzeTrack?: (trackId: string) => Promise<void>;
   readonly currentTrackId?: string | null;
   readonly qcProgress?: { readonly completed: number; readonly total: number };
   /** `handles` (File System Access) is only passed when the browser produced at least one. */
@@ -85,16 +88,22 @@ function TrackRow({
   onDragStart,
   onPlayTrack,
   onStopAudio,
+  isAnalyzing,
+  analysisError,
+  onReAnalyzeTrack,
 }: {
   readonly track: LibraryTrack;
   readonly isSelectable: boolean;
   readonly isPlaying: boolean;
   readonly isExternallyControlled: boolean;
+  readonly isAnalyzing: boolean;
+  readonly analysisError?: string;
   readonly onClick: () => void;
   readonly onPlay: () => void;
   readonly onDragStart: (event: React.DragEvent, trackId: string) => void;
   readonly onPlayTrack?: (track: AudioTrackSource) => Promise<void>;
   readonly onStopAudio?: () => void;
+  readonly onReAnalyzeTrack?: (trackId: string) => Promise<void>;
 }): React.ReactElement {
   const energyStars = '★'.repeat(track.energyStars) + '☆'.repeat(5 - track.energyStars);
   const mixabilityPercent = Math.round(track.mixability * 100);
@@ -161,6 +170,38 @@ function TrackRow({
             title="The server rejected the metadata backup. The track is kept on this device."
           >
             sync failed
+          </span>
+        )}
+        {isAnalyzing && (
+          <progress
+            className="track-analysis-progress"
+            data-testid={`analysis-progress-${track.trackId}`}
+            aria-label={`Analyzing ${track.title}`}
+          />
+        )}
+        {onReAnalyzeTrack && (
+          <button
+            className="deep-analyze"
+            type="button"
+            data-testid={`deep-analyze-${track.trackId}`}
+            aria-label={`Deep Analyze ${track.title}`}
+            disabled={isAnalyzing || (!track.localUrl && !track.url)}
+            onClick={(event) => {
+              event.stopPropagation();
+              void onReAnalyzeTrack(track.trackId);
+            }}
+          >
+            Deep Analyze
+          </button>
+        )}
+        {analysisError && (
+          <span
+            className="track-analysis-error"
+            data-testid={`analysis-error-${track.trackId}`}
+            role="alert"
+            title={analysisError}
+          >
+            {analysisError}
           </span>
         )}
       </div>
@@ -241,9 +282,12 @@ export function LibraryColumn({
   onTrackClick,
   onPlayTrack,
   onStopAudio,
+  analyzingTrackIds = new Set(),
+  analysisErrors = {},
   currentTrackId,
   qcProgress = { completed: 0, total: 0 },
   onUploadFiles,
+  onReAnalyzeTrack,
 }: LibraryColumnProps): React.ReactElement {
   const [sortBy, setSortBy] = useState<'default' | 'bpm' | 'key'>('default');
   const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
@@ -441,11 +485,16 @@ export function LibraryColumn({
               isSelectable={selectableSet.has(track.trackId)}
               isPlaying={currentTrackId !== undefined ? currentTrackId === track.trackId : playingTrackId === track.trackId}
               isExternallyControlled={currentTrackId !== undefined}
+              isAnalyzing={analyzingTrackIds.has(track.trackId)}
+              {...(analysisErrors[track.trackId]
+                ? { analysisError: analysisErrors[track.trackId] }
+                : {})}
               onClick={() => onTrackClick(track.trackId)}
               onPlay={() => setPlayingTrackId(playingTrackId === track.trackId ? null : track.trackId)}
               onDragStart={handleDragStart}
               {...(onPlayTrack ? { onPlayTrack } : {})}
               {...(onStopAudio ? { onStopAudio } : {})}
+              {...(onReAnalyzeTrack ? { onReAnalyzeTrack } : {})}
             />
           ))
         )}

@@ -16,6 +16,7 @@ import {
 import type { AnalysisResult, DecodeResult, FileQcResult } from '../../adapter/src/ingest/decode-worker';
 
 vi.mock('../src/api/client', () => ({
+  fetchAudioBlob: vi.fn(),
   fetchTrackByHash: vi.fn().mockResolvedValue(null),
   fetchTracks: vi.fn(),
   ingestAudioMetadata: vi.fn(),

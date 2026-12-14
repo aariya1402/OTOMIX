@@ -73,6 +73,33 @@ describe('LibraryColumn (P08-T02-S01-M01)', () => {
     expect(screen.getByTestId('mixability-track-c')).toHaveTextContent('70%');
   });
 
+  it('shows analysis progress and calls the deep-analysis action', () => {
+    const track = createTrack({ localUrl: 'blob:track-1' });
+    const onReAnalyzeTrack = vi.fn().mockResolvedValue(undefined);
+    const props = {
+      tracks: [track],
+      loading: false,
+      selectableIds: ['track-1'],
+      onTrackClick: mockOnTrackClick,
+      onReAnalyzeTrack,
+    };
+    const { rerender } = render(
+      <LibraryColumn {...props} analyzingTrackIds={new Set(['track-1'])} />
+    );
+
+    expect(screen.getByTestId('analysis-progress-track-1')).toHaveAttribute(
+      'aria-label',
+      'Analyzing Track 1'
+    );
+    expect(screen.getByTestId('deep-analyze-track-1')).toBeDisabled();
+
+    rerender(<LibraryColumn {...props} />);
+    expect(screen.queryByTestId('analysis-progress-track-1')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Deep Analyze Track 1' }));
+    expect(onReAnalyzeTrack).toHaveBeenCalledWith('track-1');
+    expect(mockOnTrackClick).not.toHaveBeenCalled();
+  });
+
   it('shows empty state when no tracks and not loading', () => {
     render(<LibraryColumn tracks={[]} loading={false} selectableIds={[]} onTrackClick={mockOnTrackClick} />);
 

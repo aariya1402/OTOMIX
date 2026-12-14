@@ -38,6 +38,7 @@ vi.mock('../src/storage/usePersistentLibrary', () => ({
 }));
 
 vi.mock('../src/api/client', () => ({
+  fetchAudioBlob: vi.fn(),
   fetchTrackByHash: vi.fn().mockResolvedValue(null),
   fetchTracks: vi.fn(),
   ingestAudioMetadata: vi.fn(),
@@ -211,6 +212,105 @@ describe('MixPlanApp deep analysis persistence', () => {
       },
     });
     expect(row).toHaveAttribute('data-analysis-stage', 'deep');
+  }, 30000);
+
+  it('re-decodes a local track for manual deep analysis and persists refreshed features', async () => {
+    const responseBytes = new ArrayBuffer(FLAC_FIXTURE.length);
+    new Uint8Array(responseBytes).set(FLAC_FIXTURE);
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue({
+      ok: true,
+      arrayBuffer: () => Promise.resolve(responseBytes),
+    } as Response);
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('Audio', ImmediateAudio);
+    vi.stubGlobal('URL', TestURL);
+    persistenceMocks.persistTrackAnalysis.mockResolvedValue(true);
+
+    let releaseFast: ((result: AnalysisResult) => void) | undefined;
+    mockedRunAnalysisWorkerLocal.mockImplementationOnce(() => new Promise((resolve) => {
+      releaseFast = resolve;
+    }));
+    let releaseManualDeep:
+      ((result: Awaited<ReturnType<typeof runDeepAnalysisWorkerLocal>>) => void) | undefined;
+    mockedRunDeepAnalysisWorkerLocal
+      .mockResolvedValueOnce({
+        ok: true,
+        value: {
+          beatTicks: [1, 2],
+          kickPositions: [1],
+          phaseOffset: 0.012,
+          segments: [],
+          bpm: 128,
+          camelotKey: '8A',
+          energy: 0.5,
+          T0Beats: 0,
+          hasKick: true,
+        },
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        releaseManualDeep = resolve;
+      }));
+
+    renderApp();
+    await uploadFile();
+
+    const row = await screen.findByTestId(/^track-row-local-/);
+    const trackId = row.getAttribute('data-testid')?.replace('track-row-', '')!;
+    const analyzeButton = screen.getByTestId(`deep-analyze-${trackId}`);
+    expect(screen.getByTestId(`analysis-progress-${trackId}`)).toBeInTheDocument();
+    expect(analyzeButton).toBeDisabled();
+
+    releaseFast?.({
+      ok: true,
+      value: {
+        bpm: 128,
+        camelotKey: '8A',
+        energy: 0.5,
+        T0Beats: 0,
+        hasKick: true,
+      },
+    });
+    await waitFor(() => expect(mockedRunDeepAnalysisWorkerLocal).toHaveBeenCalledOnce());
+    await waitFor(() => expect(persistenceMocks.persistTrackAnalysis).toHaveBeenCalledOnce());
+    await waitFor(() => expect(
+      screen.queryByTestId(`analysis-progress-${trackId}`)
+    ).not.toBeInTheDocument());
+    expect(analyzeButton).toBeEnabled();
+
+    fireEvent.click(analyzeButton);
+    await waitFor(() => expect(mockedRunDeepAnalysisWorkerLocal).toHaveBeenCalledTimes(2));
+    expect(fetchMock).toHaveBeenCalledWith('blob:local-track');
+    expect(mockedRunDecodeWorkerLocal).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId(`analysis-progress-${trackId}`)).toBeInTheDocument();
+    expect(analyzeButton).toBeDisabled();
+
+    releaseManualDeep?.({
+      ok: true,
+      value: {
+        beatTicks: [2, 4],
+        kickPositions: [2, 4],
+        phaseOffset: 0.02,
+        segments: [],
+        bpm: 130,
+        camelotKey: '9A',
+        energy: 0.6,
+        T0Beats: 2,
+        hasKick: true,
+      },
+    });
+
+    await waitFor(() => expect(persistenceMocks.persistTrackAnalysis).toHaveBeenCalledTimes(2));
+    expect(persistenceMocks.persistTrackAnalysis.mock.calls[1]?.[0]).toMatchObject({
+      bpm: 130,
+      camelotKey: '9A',
+      T0Beats: 2,
+      deepAnalysis: { kickPositions: [2, 4] },
+    });
+    expect(screen.getByTestId(`bpm-${trackId}`)).toHaveTextContent('130.0 BPM');
+    await waitFor(() => expect(
+      screen.queryByTestId(`analysis-progress-${trackId}`)
+    ).not.toBeInTheDocument());
+    expect(analyzeButton).toBeEnabled();
   }, 30000);
 
   it('keeps the fast stage and surfaces a storage error when deep persistence fails', async () => {
