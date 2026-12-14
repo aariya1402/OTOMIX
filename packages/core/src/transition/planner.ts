@@ -153,7 +153,7 @@ function planSilentLoop(
   const paddingBeats = Math.max(0, windowBeats - totalBeatsOut);
   const tempoCurve = createTempoCurve(outgoing.bpmSeed, incoming.bpmSeed, windowBeats);
 
-  return {
+  const plan: TransitionPlan = {
     rung: 'RUNG_SILENT_LOOP',
     reason: `Outgoing track has ${totalBeatsOut} beats; padded with ${paddingBeats} beats of silence`,
     tInSeconds: incoming.T0,
@@ -166,6 +166,20 @@ function planSilentLoop(
     tempoCurve,
     paddingBeats,
   };
+
+  if (
+    !Number.isFinite(plan.tInSeconds) ||
+    !Number.isFinite(plan.tOutSeconds) ||
+    !Number.isFinite(plan.alignToSeconds) ||
+    !Number.isFinite(plan.mappedBpm) ||
+    !Number.isFinite(plan.windowBeats) ||
+    !Number.isFinite(plan.paddingBeats) ||
+    !tempoCurve.every((point) => Number.isFinite(point.beat) && Number.isFinite(point.bpm))
+  ) {
+    return planSafetyNetCrossfade(incoming, outgoing);
+  }
+
+  return plan;
 }
 
 /**
