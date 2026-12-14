@@ -101,16 +101,22 @@ export async function rotateRefreshToken(token: string, redis: Redis): Promise<I
         REVOKED_PREFIX
       )
     );
-  } catch (err) {
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'string'
+          ? err
+          : String(err);
     // ioredis 5.x may throw ReplyError for Lua script error returns like {err='REUSE'}
     // The message may be "REUSE", "ERR REUSE", or similar - check for substring
-    if (err instanceof ReplyError && err.message.includes('REUSE')) {
+    if (err instanceof ReplyError && message.includes('REUSE')) {
       throw new RefreshTokenReuseError('Refresh token reuse detected');
     }
-    if (err instanceof ReplyError && err.message.includes('NOT_FOUND')) {
+    if (err instanceof ReplyError && message.includes('NOT_FOUND')) {
       throw new RefreshTokenNotFoundError('Refresh token not found');
     }
-    if (err instanceof ReplyError && err.message.includes('REVOKED')) {
+    if (err instanceof ReplyError && message.includes('REVOKED')) {
       throw new RefreshTokenRevokedError('Refresh token has been revoked');
     }
     throw err;
