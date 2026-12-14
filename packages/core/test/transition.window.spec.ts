@@ -101,6 +101,55 @@ describe('resolveTransitionWindow (P05-ADD-T03-S02-M01)', () => {
       expect(plan.windowFallbackReason).toBeDefined();
       expect(plan.windowStartBeat).toBe(166);
     });
+
+    it('preserves 16-bar window length even if it exceeds track end', () => {
+      const plan = planTransition(incoming, {
+        T0: 0,
+        bpmSeed: 120,
+        duration: 120,
+        kickPositions: [176.3, 208.3, 224.3, 240.3],
+        downbeatPositions: [176.3, 208.3, 224.3],
+      });
+
+      expect(plan.windowStartBeat).toBe(176.3);
+      expect(plan.windowEndBeat).toBe(176.3 + 64);
+      expect(plan.windowEndBeat! - plan.windowStartBeat!).toBe(64);
+      expect(plan.windowEndBeat).toBeLessThanOrEqual(240 + 1.0);
+    });
+
+    it('preserves 8-bar window length', () => {
+      const plan = planTransition(
+        incoming,
+        {
+          T0: 0,
+          bpmSeed: 120,
+          duration: 120,
+          kickPositions: [176.3, 208.3, 224.3, 240.3],
+          downbeatPositions: [176.3, 208.3, 224.3],
+        },
+        { preferredWindowBars: 8 }
+      );
+
+      expect(plan.windowStartBeat).toBe(208.3);
+      expect(plan.windowEndBeat! - plan.windowStartBeat!).toBe(32);
+    });
+
+    it('preserves 4-bar window length', () => {
+      const plan = planTransition(
+        incoming,
+        {
+          T0: 0,
+          bpmSeed: 120,
+          duration: 120,
+          kickPositions: [176.3, 208.3, 224.3, 240.3],
+          downbeatPositions: [176.3, 208.3, 224.3],
+        },
+        { preferredWindowBars: 4 }
+      );
+
+      expect(plan.windowStartBeat).toBe(224.3);
+      expect(plan.windowEndBeat! - plan.windowStartBeat!).toBe(16);
+    });
   });
 
   it('T2: override 32 → returns 32', () => {
