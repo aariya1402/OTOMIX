@@ -22,7 +22,6 @@ const REPO_ROOT = path.resolve(__dirname, '../../..');
 const CORE_SRC = path.resolve(REPO_ROOT, 'packages/core/src');
 const CORE_TEST = path.resolve(REPO_ROOT, 'packages/core/test');
 const RULES_AI = path.resolve(REPO_ROOT, 'Docs/.Agents/AI Agent.MD');
-const RULES_CLINE = path.resolve(REPO_ROOT, '.clinerules/OTOMIX_Cline_Rules.md');
 const README_P04 = path.resolve(
   REPO_ROOT,
   'Docs/ArchitectureBook/narratives/P04/README.md',
@@ -339,19 +338,13 @@ describe('Function signatures — quanta discipline', () => {
 // Section E — Rules files
 // ---------------------------------------------------------------------------
 describe('Rules files — Rule 25 + Rule 26 registered', () => {
-  it('AI Agent.MD contains Rule 25 (Mixability-First) and Rule 26 (Beat-Index)', () => {
+  // .clinerules/OTOMIX_Cline_Rules.md was removed during the config migration (635992e6).
+  it('canonical AI Agent.MD contains Rule 25 and Rule 26 after Cline migration', () => {
     expect(fs.existsSync(RULES_AI)).toBe(true);
     const c = fs.readFileSync(RULES_AI, 'utf-8');
     expect(c).toMatch(/Rule 25[^\n]*Mixability-First/);
     expect(c).toMatch(/Rule 26[^\n]*Beat-Index/);
     expect(c).toMatch(/nothing in the project called seconds|NO such thing as seconds/i);
-  });
-
-  it('OTOMIX_Cline_Rules.md contains Rule 25 and Rule 26', () => {
-    expect(fs.existsSync(RULES_CLINE)).toBe(true);
-    const c = fs.readFileSync(RULES_CLINE, 'utf-8');
-    expect(c).toMatch(/Rule 25[^\n]*Mixability-First/);
-    expect(c).toMatch(/Rule 26[^\n]*Beat-Index/);
   });
 });
 
