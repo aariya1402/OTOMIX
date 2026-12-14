@@ -149,6 +149,9 @@ export function scheduleBufferSlices(
     } else {
       continuationGain.gain.setValueAtTime(1, continuationStartSeconds);
     }
+    if (!options.stopAtWindowEnd) {
+      continuation.playbackRate.setValueAtTime(1, fadeStart);
+    }
     continuation.start(fadeStart, sourceOffset);
     if (windowEndSeconds !== undefined) continuation.stop(windowEndSeconds);
     sources.push(continuation);

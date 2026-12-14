@@ -367,6 +367,69 @@ describe('AudioPlayerContext scheduled playback (P08-T06-S01-M01)', () => {
     expect(incomingEndTime).toBeCloseTo(CONTEXT_TIME + secondsAt(1, 122), 8);
   });
 
+  it('incoming continuation is exactly rate 1.0 at window exit', () => {
+    const buffer = { duration: 20 } as AudioBuffer;
+    const windowBeats = 4;
+    const timelineBpm = 122;
+    const sourcePositionAt = (startSourceBeat: number, trackBpm: number, beat: number) =>
+      startSourceBeat + (122 * beat - 0.25 * beat * beat) / trackBpm;
+    const makeSlices = (trackId: string, trackBpm: number, startSourceBeat: number) =>
+      Array.from({ length: windowBeats }, (_, index) => ({
+        trackId,
+        transitionStartBeat: 0,
+        startBeat: index,
+        sourceStartBeat: sourcePositionAt(startSourceBeat, trackBpm, index),
+        durationBeats:
+          sourcePositionAt(startSourceBeat, trackBpm, index + 1) -
+          sourcePositionAt(startSourceBeat, trackBpm, index),
+        timelineDurationBeats: 1,
+        playbackRateStart: (122 - 0.5 * index) / trackBpm,
+        playbackRateEnd: (122 - 0.5 * (index + 1)) / trackBpm,
+        crossfadeBeats: 0,
+      }));
+    const scheduleTrack = (trackId: string, trackBpm: number, startSourceBeat: number) => {
+      const context = new FakeAudioContext();
+      const trackGain = context.createGain();
+      const firstSourceIndex = FakeBufferSource.instances.length;
+      scheduleBufferSlices(
+        context as unknown as BaseAudioContext,
+        buffer,
+        trackGain as unknown as GainNode,
+        makeSlices(trackId, trackBpm, startSourceBeat),
+        trackBpm,
+        timelineBpm,
+        CONTEXT_TIME,
+        { stopAtWindowEnd: trackId === 'outgoing' }
+      );
+      const sources = FakeBufferSource.instances.slice(firstSourceIndex);
+      return {
+        slices: sources.filter(source => source.start.mock.calls[0]?.length === 3),
+        continuation: sources.find(source => source.start.mock.calls[0]?.length === 2)!,
+      };
+    };
+
+    scheduleTrack('outgoing', 122, 0);
+    const incoming = scheduleTrack('incoming', 120, 10);
+    const lastIncomingSlice = incoming.slices[incoming.slices.length - 1]!;
+    const lastSliceStart = lastIncomingSlice.start.mock.calls[0]!;
+    const lastSliceEndTime = lastSliceStart[0]! + lastSliceStart[2]!;
+    const continuationStart = incoming.continuation.start.mock.calls[0]!;
+    const lastIncomingEvent = makeSlices('incoming', 120, 10)[windowBeats - 1]!;
+    const expectedSourceEndSeconds = secondsAt(
+      lastIncomingEvent.sourceStartBeat + lastIncomingEvent.durationBeats,
+      120
+    );
+
+    expect(incoming.continuation.playbackRate.setValueAtTime).toHaveBeenCalledWith(
+      1.0,
+      continuationStart[0]
+    );
+    expect(incoming.continuation.playbackRate.linearRampToValueAtTime).not.toHaveBeenCalled();
+    expect(continuationStart[0]).toBeCloseTo(lastSliceEndTime, 6);
+    expect(continuationStart[1]).toBeCloseTo(expectedSourceEndSeconds, 6);
+    expect(incoming.continuation.stop).not.toHaveBeenCalled();
+  });
+
   it('(f) preparePreview reports degraded when the AudioWorklet is unavailable', async () => {
     withWorklet = false;
     renderPlayer();
