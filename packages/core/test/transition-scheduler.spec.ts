@@ -54,6 +54,22 @@ describe('buildChopSchedule', () => {
     expect(slowerSchedule[8]!.durationBeats).toBeCloseTo(14 / 15);
   });
 
+  it('locks first downbeats to beat zero', () => {
+    const outgoing = {
+      ...track('outgoing', 120, [176, 177, 178]),
+      downbeatPositions: [176],
+    };
+    const incoming = {
+      ...track('incoming', 120, [10, 11, 12]),
+      downbeatPositions: [10],
+    };
+    const slices = buildChopSchedule(outgoing, incoming, 2, { windowStartBeat: 176 });
+
+    expect(slices[0]!.startBeat).toBe(0);
+    expect(slices[0]!.sourceStartBeat).toBe(10);
+    expect(slices[0]!.trackId).toBe(incoming.trackId);
+  });
+
   it('rejects schedules above the worklet capacity and has no playback-rate controls', () => {
     const denseGrid = Array.from({ length: MAX_CHOP_WINDOWS + 1 }, (_, index) => index / 2);
     expect(() =>

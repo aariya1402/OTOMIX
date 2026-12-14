@@ -6,6 +6,13 @@ export interface ChopTrackGrid {
   readonly bpm: number;
   /** Attack positions in beats from the start of this track. */
   readonly grid: readonly number[];
+  /** Optional downbeat positions in beats from the start of this track. */
+  readonly downbeatPositions?: readonly number[];
+}
+
+export interface ChopScheduleOptions {
+  /** Beat position in the outgoing track where the transition window starts. */
+  readonly windowStartBeat?: number;
 }
 
 /** Incoming slice placement with all time values expressed in beats. */
@@ -38,6 +45,18 @@ function validateTrack(track: ChopTrackGrid, name: string): void {
       throw new RangeError(`${name}.grid must contain finite, strictly increasing beat positions`);
     }
     previousBeat = beat;
+  }
+
+  if (track.downbeatPositions !== undefined) {
+    let previousDownbeat = -1;
+    for (const beat of track.downbeatPositions) {
+      if (!Number.isFinite(beat) || beat < 0 || beat <= previousDownbeat) {
+        throw new RangeError(
+          `${name}.downbeatPositions must contain finite, strictly increasing beat positions`
+        );
+      }
+      previousDownbeat = beat;
+    }
   }
 }
 
@@ -72,16 +91,24 @@ function nearestBeat(grid: readonly number[], target: number): number {
 export function buildChopSchedule(
   outgoing: ChopTrackGrid,
   incoming: ChopTrackGrid,
-  windowBeats: number
+  windowBeats: number,
+  options: ChopScheduleOptions = {}
 ): ChopSliceEvent[] {
   validateTrack(outgoing, 'outgoing');
   validateTrack(incoming, 'incoming');
   if (!Number.isFinite(windowBeats) || windowBeats <= 0 || windowBeats > TRANSITION_WINDOW_BEATS) {
     throw new RangeError(`windowBeats must be in (0, ${TRANSITION_WINDOW_BEATS}]`);
   }
+  if (
+    options.windowStartBeat !== undefined &&
+    (!Number.isFinite(options.windowStartBeat) || options.windowStartBeat < 0)
+  ) {
+    throw new RangeError('windowStartBeat must be a non-negative finite number');
+  }
 
   const outgoingEndBeat = outgoing.grid[outgoing.grid.length - 1]!;
-  const windowStartBeat = Math.max(outgoing.grid[0]!, outgoingEndBeat - windowBeats);
+  const windowStartBeat = options.windowStartBeat ??
+    Math.max(outgoing.grid[0]!, outgoingEndBeat - windowBeats);
   const windowEndBeat = windowStartBeat + windowBeats;
   const firstIndex = lowerBound(outgoing.grid, windowStartBeat);
   let endIndex = firstIndex;
@@ -96,10 +123,11 @@ export function buildChopSchedule(
   }
 
   const sourceBeatsPerTimelineBeat = incoming.bpm / outgoing.bpm;
+  const incomingStartBeat = incoming.downbeatPositions?.[0] ?? incoming.grid[0]!;
   const events: ChopSliceEvent[] = [];
   for (let index = firstIndex; index < endIndex; index += 1) {
     const outgoingBeat = outgoing.grid[index]!;
-    const startBeat = outgoingBeat - windowStartBeat;
+    const startBeat = index === firstIndex ? 0 : outgoingBeat - windowStartBeat;
     const nextStartBeat = index + 1 < endIndex
       ? outgoing.grid[index + 1]! - windowStartBeat
       : windowBeats;
@@ -108,10 +136,9 @@ export function buildChopSchedule(
     events.push({
       trackId: incoming.trackId,
       startBeat,
-      sourceStartBeat: nearestBeat(
-        incoming.grid,
-        incoming.grid[0]! + startBeat * sourceBeatsPerTimelineBeat
-      ),
+      sourceStartBeat: index === firstIndex
+        ? incomingStartBeat
+        : nearestBeat(incoming.grid, incomingStartBeat + startBeat * sourceBeatsPerTimelineBeat),
       durationBeats: timelineDurationBeats * sourceBeatsPerTimelineBeat,
       crossfadeBeats: CHOP_CROSSFADE_BEATS,
     });
