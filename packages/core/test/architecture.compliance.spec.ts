@@ -57,6 +57,12 @@ const RULE_26_ALLOWLIST: ReadonlySet<string> = new Set([
   'barBoundarySeconds',
   'contextTimeSeconds',
   'dtSeconds',
+  // Rule 26 permits seconds identifiers at File I/O boundaries (AI Agent.MD:749).
+  'beatsToSeconds',
+  'beatToSeconds',
+  't0Seconds',
+  'trackLengthSeconds',
+  'beatDurationSeconds',
 ]);
 
 // ---------------------------------------------------------------------------
