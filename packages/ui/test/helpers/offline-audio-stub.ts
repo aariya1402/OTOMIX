@@ -36,6 +36,10 @@ export class StubParam {
     return [...this.history];
   }
 
+  get scheduledEvents(): readonly { readonly value: number; readonly time: number }[] {
+    return this.events.map(({ value, time }) => ({ value, time }));
+  }
+
   set value(next: number) {
     this.initial = next;
   }
@@ -190,6 +194,7 @@ export class StubBiquad extends StubNode {
 export class StubBufferSource extends StubNode {
   static instances: StubBufferSource[] = [];
   buffer: StubAudioBuffer | null = null;
+  readonly playbackRate = new StubParam(1);
   startTime = Infinity;
   startOffset = 0;
   startDuration: number | undefined;

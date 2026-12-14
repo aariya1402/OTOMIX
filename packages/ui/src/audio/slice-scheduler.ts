@@ -52,16 +52,27 @@ export function scheduleBufferSlices(
     const nominalWhen = originTimeSeconds +
       beatsToSeconds(slice.transitionStartBeat + slice.startBeat, timelineBpm);
     const nominalOffsetSeconds = beatsToSeconds(slice.sourceStartBeat, trackBpm);
-    const nominalDurationSeconds = beatsToSeconds(slice.durationBeats, trackBpm);
+    const nominalSourceDurationSeconds = beatsToSeconds(slice.durationBeats, trackBpm);
+    const nominalDurationSeconds = slice.timelineDurationBeats === undefined
+      ? nominalSourceDurationSeconds
+      : beatsToSeconds(slice.timelineDurationBeats, timelineBpm);
+    const playbackRateStart = slice.playbackRateStart ?? 1;
+    const playbackRateEnd = slice.playbackRateEnd ?? 1;
     const requestedFadeSeconds = slice.crossfadeBeats === undefined
       ? DEFAULT_CROSSFADE_SECONDS
       : beatsToSeconds(slice.crossfadeBeats, timelineBpm);
     if (
       !Number.isFinite(nominalWhen) ||
       !Number.isFinite(nominalOffsetSeconds) ||
+      !Number.isFinite(nominalSourceDurationSeconds) ||
       !Number.isFinite(nominalDurationSeconds) ||
+      !Number.isFinite(playbackRateStart) ||
+      !Number.isFinite(playbackRateEnd) ||
       !Number.isFinite(requestedFadeSeconds) ||
+      nominalSourceDurationSeconds <= 0 ||
       nominalDurationSeconds <= 0 ||
+      playbackRateStart <= 0 ||
+      playbackRateEnd <= 0 ||
       requestedFadeSeconds < 0 ||
       nominalOffsetSeconds < 0 ||
       nominalOffsetSeconds >= buffer.duration
@@ -78,6 +89,8 @@ export function scheduleBufferSlices(
     const durationSeconds = Math.min(requestedDuration, buffer.duration - offsetSeconds);
     const source = context.createBufferSource();
     source.buffer = buffer;
+    source.playbackRate.setValueAtTime(playbackRateStart, when);
+    source.playbackRate.linearRampToValueAtTime(playbackRateEnd, when + durationSeconds);
     const sliceGain = context.createGain();
     source.connect(sliceGain);
     sliceGain.connect(trackGain);
@@ -98,7 +111,10 @@ export function scheduleBufferSlices(
       finalEndSeconds = endSeconds;
       finalSource = source;
       continuationStartSeconds = endSeconds;
-      continuationOffsetSeconds = offsetSeconds + durationSeconds;
+      continuationOffsetSeconds = Math.min(
+        buffer.duration,
+        nominalOffsetSeconds + nominalSourceDurationSeconds
+      );
       continuationFadeSeconds = Math.min(fadeSeconds, durationSeconds / 2);
     }
   }

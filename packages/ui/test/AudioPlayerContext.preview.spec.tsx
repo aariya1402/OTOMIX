@@ -42,6 +42,7 @@ class FakeGain extends FakeNode {
 class FakeBufferSource extends FakeNode {
   static instances: FakeBufferSource[] = [];
   buffer: { duration: number } | null = null;
+  readonly playbackRate = new FakeParam(1);
   start = vi.fn();
   stop = vi.fn();
   constructor() {
@@ -308,6 +309,62 @@ describe('AudioPlayerContext scheduled playback (P08-T06-S01-M01)', () => {
       expect(secondSliceGain!.gain.linearRampToValueAtTime.mock.calls[0]![1]).toBeCloseTo(overlapEnd);
       expect(overlapEnd - overlapStart).toBeCloseTo(crossfadeSeconds);
     }
+  });
+
+  it('ramps both track playbackRates through M(t)/track BPM', () => {
+    const buffer = { duration: 2 } as AudioBuffer;
+    const scheduleTrackSlice = (
+      trackId: string,
+      trackBpm: number,
+      playbackRateStart: number,
+      playbackRateEnd: number
+    ): FakeBufferSource => {
+      const context = new FakeAudioContext();
+      const trackGain = context.createGain();
+      const firstSourceIndex = FakeBufferSource.instances.length;
+      scheduleBufferSlices(
+        context as unknown as BaseAudioContext,
+        buffer,
+        trackGain as unknown as GainNode,
+        [{
+          trackId,
+          transitionStartBeat: 0,
+          startBeat: 0,
+          timelineDurationBeats: 1,
+          sourceStartBeat: 0,
+          durationBeats: 1,
+          playbackRateStart,
+          playbackRateEnd,
+          crossfadeBeats: 0,
+        }],
+        trackBpm,
+        122,
+        CONTEXT_TIME
+      );
+      return FakeBufferSource.instances
+        .slice(firstSourceIndex)
+        .find(source => source.start.mock.calls[0]?.length === 3)!;
+    };
+
+    const outgoingSource = scheduleTrackSlice('outgoing', 122, 1.0, 0.9836);
+    const incomingSource = scheduleTrackSlice('incoming', 120, 1.0167, 1.0);
+    const outgoingStart = outgoingSource.start.mock.calls[0]!;
+    const incomingStart = incomingSource.start.mock.calls[0]!;
+    const outgoingEndTime = outgoingStart[0]! + outgoingStart[2]!;
+    const incomingEndTime = incomingStart[0]! + incomingStart[2]!;
+
+    expect(outgoingSource.playbackRate.setValueAtTime).toHaveBeenCalledWith(1.0, CONTEXT_TIME);
+    expect(incomingSource.playbackRate.setValueAtTime).toHaveBeenCalledWith(1.0167, CONTEXT_TIME);
+    expect(outgoingSource.playbackRate.linearRampToValueAtTime).toHaveBeenCalledWith(
+      0.9836,
+      outgoingEndTime
+    );
+    expect(incomingSource.playbackRate.linearRampToValueAtTime).toHaveBeenCalledWith(
+      1.0,
+      incomingEndTime
+    );
+    expect(outgoingEndTime).toBeCloseTo(CONTEXT_TIME + secondsAt(1, 122), 8);
+    expect(incomingEndTime).toBeCloseTo(CONTEXT_TIME + secondsAt(1, 122), 8);
   });
 
   it('(f) preparePreview reports degraded when the AudioWorklet is unavailable', async () => {
