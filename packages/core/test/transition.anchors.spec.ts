@@ -78,4 +78,54 @@ describe('computeTransitionAnchors (P03-T06-S01-M01)', () => {
     expect(KICK_EPSILON).toBeLessThan(1e-3);
     expect(Math.abs(1.0 - (1.0 + KICK_EPSILON))).toBeLessThan(KICK_EPSILON);
   });
+
+  it('anchors to first outgoing downbeat, ignores upbeat kicks', () => {
+    const anchors = computeTransitionAnchors(
+      { T0: 0, bpmSeed: BPM_120, duration: 960 },
+      {
+        T0: 0,
+        bpmSeed: BPM_120,
+        duration: 960,
+        kickPositions: [176, 177, 178, 179, 180],
+        downbeatPositions: [176],
+      }
+    );
+
+    expect(anchors.windowStartBeat).toBe(176);
+    expect(anchors.hasKickInWindow).toBe(true);
+    expect(anchors.fallbackReason).toBeUndefined();
+  });
+
+  it('falls back to kick when no downbeat is in the region', () => {
+    const anchors = computeTransitionAnchors(
+      { T0: 0, bpmSeed: BPM_120, duration: 960 },
+      {
+        T0: 0,
+        bpmSeed: BPM_120,
+        duration: 960,
+        kickPositions: [176, 177, 178, 179, 180],
+        downbeatPositions: [],
+      }
+    );
+
+    expect(anchors.windowStartBeat).toBe(176);
+    expect(anchors.hasKickInWindow).toBe(true);
+  });
+
+  it('reports fallbackReason when no kick is in the region', () => {
+    const anchors = computeTransitionAnchors(
+      { T0: 0, bpmSeed: BPM_120, duration: 960 },
+      {
+        T0: 0,
+        bpmSeed: BPM_120,
+        duration: 960,
+        kickPositions: [],
+        downbeatPositions: [],
+      }
+    );
+
+    expect(anchors.windowStartBeat).toBe(1856);
+    expect(anchors.hasKickInWindow).toBe(false);
+    expect(anchors.fallbackReason).toBe('no-kick-grid');
+  });
 });

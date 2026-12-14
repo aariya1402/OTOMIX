@@ -1,8 +1,5 @@
 // OTOMIX §3.9 · Mother §2.9
-import { tOfI } from '../grid/t-of-i.js';
-import { TRANSITION_WINDOW_BEATS } from '../constants/grid.js';
-import { BeatIndex } from '../types/beat-index.js';
-import type { BPM } from '../types/bpm.js';
+import { KICK_EPSILON, TRANSITION_WINDOW_BEATS } from '../constants/grid.js';
 
 export interface TransitionAnchors {
   /** Absolute time (seconds) of incoming track's Beat 1 */
@@ -13,6 +10,10 @@ export interface TransitionAnchors {
   inBeatIndex: number;
   /** Beat index of the outgoing anchor for the selected window */
   outBeatIndex: number;
+  /** Track-relative beat where the outgoing transition window starts. */
+  windowStartBeat: number;
+  hasKickInWindow: boolean;
+  fallbackReason?: 'no-kick-grid' | 'no-kick-in-window';
 }
 
 export interface VocalRegion {
@@ -48,28 +49,48 @@ export function computeTransitionAnchors(
 
   const beatPeriodOut = 60 / outgoing.bpmSeed;
   const totalBeatsOut = Math.floor(outgoing.duration / beatPeriodOut);
+  const durationWindowStartBeat = totalBeatsOut < windowBeats
+    ? 0
+    : totalBeatsOut - windowBeats;
 
-  if (totalBeatsOut < windowBeats) {
-    return {
-      tInSeconds,
-      tOutSeconds: outgoing.T0,
-      inBeatIndex,
-      outBeatIndex: 1,
-    };
+  const lastKickBeat = outgoing.kickPositions?.at(-1);
+  let windowStartBeat = durationWindowStartBeat;
+  let hasKickInWindow = false;
+  let fallbackReason: TransitionAnchors['fallbackReason'];
+
+  if (lastKickBeat === undefined) {
+    fallbackReason = 'no-kick-grid';
+  } else {
+    const regionStart = lastKickBeat - windowBeats;
+    const inRegion = (beat: number): boolean =>
+      beat >= regionStart - KICK_EPSILON && beat <= lastKickBeat + KICK_EPSILON;
+    const anchor = (outgoing.downbeatPositions ?? []).find(inRegion);
+
+    if (anchor !== undefined) {
+      windowStartBeat = anchor;
+      hasKickInWindow = true;
+    } else {
+      const kick = (outgoing.kickPositions ?? []).find(inRegion);
+      if (kick !== undefined) {
+        windowStartBeat = kick;
+        hasKickInWindow = true;
+      } else {
+        windowStartBeat = regionStart;
+        fallbackReason = 'no-kick-in-window';
+      }
+    }
   }
 
-  const outBeatIndex = totalBeatsOut - windowBeats + 1;
-  const beatIndexResult = BeatIndex.parse(outBeatIndex);
-  if (!beatIndexResult.ok) {
-    throw new Error(`Invalid outgoing beat index: ${outBeatIndex}`);
-  }
+  const outBeatIndex = Math.floor(windowStartBeat) + 1;
+  const tOutSeconds = outgoing.T0 + windowStartBeat * beatPeriodOut;
 
-  const tOutSeconds = tOfI(
-    beatIndexResult.value,
-    outgoing.T0,
-    outgoing.bpmSeed as unknown as BPM,
-    0
-  );
-
-  return { tInSeconds, tOutSeconds, inBeatIndex, outBeatIndex };
+  return {
+    tInSeconds,
+    tOutSeconds,
+    inBeatIndex,
+    outBeatIndex,
+    windowStartBeat,
+    hasKickInWindow,
+    ...(fallbackReason === undefined ? {} : { fallbackReason }),
+  };
 }
