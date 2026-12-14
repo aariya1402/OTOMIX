@@ -32,6 +32,10 @@ export interface TrackGridParams {
   vocalMapAssumedZero?: boolean;
   /** If false, incoming track is kick-less; escalate to STATIC_120_GRID. */
   hasKick?: boolean;
+  /** Track-relative kick positions in beats. Not seconds. */
+  kickPositions?: readonly number[];
+  /** Track-relative downbeat positions (beat 1 of a 4/4 bar) in beats. */
+  downbeatPositions?: readonly number[];
 }
 
 export function computeTransitionAnchors(

@@ -109,3 +109,6 @@ export const GRID_CONSTANTS = Object.freeze({
   FALLBACK_WINDOW_BEATS_8,
   SAFETY_XFADE_BEATS,
 });
+
+/** Epsilon for comparing kick/downbeat beat positions. */
+export const KICK_EPSILON = 1e-6;

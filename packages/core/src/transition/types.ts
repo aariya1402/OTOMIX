@@ -10,6 +10,11 @@ export type TransitionRung =
   | 'RUNG_STANDARD_CROSSFADE'
   | 'RUNG_WSOLA_LEGACY';
 
+export interface TempoCurvePoint {
+  readonly beat: number;
+  readonly bpm: number;
+}
+
 export interface TransitionPlan {
   rung: TransitionRung;
   reason: string;
@@ -18,9 +23,22 @@ export interface TransitionPlan {
   inBeatIndex: number;
   outBeatIndex: number;
   alignToSeconds: number;
-  /** BPM to use for scheduling the incoming track's grid. */
+  /**
+   * @deprecated When tempoCurve is present, use tempoCurve[0].bpm.
+   * Kept for backward compatibility with plans that predate the curve.
+   */
   mappedBpm: number;
   windowBeats: number;
+  /** Beat within outgoing track where the transition window starts. */
+  windowStartBeat?: number;
+  /** Beat within outgoing track where the transition window ends. */
+  windowEndBeat?: number;
+  /**
+   * Shared beat-domain BPM curve for the transition window.
+   * M(0) = outgoing BPM, M(last) = incoming BPM.
+   * Interpolation is linear in beat coordinates.
+   */
+  tempoCurve?: readonly TempoCurvePoint[];
   /** For RUNG_SILENT_LOOP: beats of silence padding needed (render-time). */
   paddingBeats?: number;
   /** Beat position in the OUTGOING track's grid (outgoing.bpmSeed). */

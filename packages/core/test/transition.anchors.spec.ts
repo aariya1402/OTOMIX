@@ -1,8 +1,9 @@
 // OTOMIX §3.9 · Mother §2.9
 import { describe, it, expect } from 'vitest';
-import { computeTransitionAnchors } from '../src/transition/anchors';
-import { TRANSITION_WINDOW_BEATS } from '../src/constants/grid';
+import { computeTransitionAnchors, type TrackGridParams } from '../src/transition/anchors';
+import { KICK_EPSILON, TRANSITION_WINDOW_BEATS } from '../src/constants/grid';
 import { BPM } from '../src/types/bpm';
+import type { TransitionPlan } from '../src/transition/types';
 
 const BPM_120 = 120;
 const BPM_120_TYPED = BPM.parse(BPM_120).value;
@@ -43,5 +44,38 @@ describe('computeTransitionAnchors (P03-T06-S01-M01)', () => {
     const anchors = computeTransitionAnchors(incoming, outgoing);
     expect(anchors.outBeatIndex).toBe(1);
     expect(anchors.tOutSeconds).toBe(0);
+  });
+
+  it('accepts downbeat and kick positions', () => {
+    const grid: TrackGridParams = {
+      T0: 0,
+      bpmSeed: BPM_120,
+      duration: 180,
+      kickPositions: [0, 1, 2, 3],
+      downbeatPositions: [0],
+    };
+    const plan: TransitionPlan = {
+      rung: 'RUNG_NONE',
+      reason: 'test',
+      tInSeconds: 0,
+      tOutSeconds: 0,
+      inBeatIndex: 1,
+      outBeatIndex: 1,
+      alignToSeconds: 0,
+      mappedBpm: BPM_120,
+      windowBeats: 64,
+      windowStartBeat: 176.3,
+      windowEndBeat: 240.3,
+      tempoCurve: [
+        { beat: 0, bpm: 122 },
+        { beat: 64, bpm: 120 },
+      ],
+    };
+    expect(plan.tempoCurve![0].bpm).toBe(122);
+    expect(plan.tempoCurve![1].bpm).toBe(120);
+    expect(grid.kickPositions).toEqual([0, 1, 2, 3]);
+    expect(grid.downbeatPositions).toEqual([0]);
+    expect(KICK_EPSILON).toBeLessThan(1e-3);
+    expect(Math.abs(1.0 - (1.0 + KICK_EPSILON))).toBeLessThan(KICK_EPSILON);
   });
 });
