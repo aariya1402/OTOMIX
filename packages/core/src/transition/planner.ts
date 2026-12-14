@@ -1,10 +1,11 @@
 // OTOMIX §3.9 · Mother §2.9
 import { computeTransitionAnchors } from './anchors.js';
-import type { TrackGridParams } from './anchors.js';
+import type { TrackGridParams, TransitionAnchors } from './anchors.js';
 import type { TransitionPlan, TransitionRung } from './types.js';
 import {
   BEATS_PER_BAR,
   FALLBACK_WINDOW_BEATS_8,
+  KICK_EPSILON,
   SAFETY_XFADE_BEATS,
   STATIC_GRID_BPM,
 } from '../constants/grid.js';
@@ -22,7 +23,9 @@ export interface TransitionWindowOptions {
 
 interface WindowSelection {
   readonly windowBeats: number;
+  readonly anchors: TransitionAnchors;
   readonly reason?: string;
+  readonly windowFallbackReason?: string;
 }
 
 function overlapsVocal(
@@ -57,14 +60,18 @@ function fitsInTrackWindows(
 function isVocalFree(
   incoming: TrackGridParams,
   outgoing: TrackGridParams,
-  windowBeats: number
+  windowBeats: number,
+  outgoingWindowStartBeat: number
 ): boolean {
-  const outgoingBeats = Math.floor(outgoing.duration * outgoing.bpmSeed / 60);
   const incomingStartBeat = incoming.T0 * incoming.bpmSeed / 60;
   const incomingWindowBeats = windowBeats * incoming.bpmSeed / outgoing.bpmSeed;
   const outgoingVocalRegions = outgoing.vocalMapAssumedZero ? undefined : outgoing.vocalRegions;
   const incomingVocalRegions = incoming.vocalMapAssumedZero ? undefined : incoming.vocalRegions;
-  return !overlapsVocal(outgoingVocalRegions, outgoingBeats - windowBeats, outgoingBeats) &&
+  return !overlapsVocal(
+    outgoingVocalRegions,
+    outgoingWindowStartBeat,
+    outgoingWindowStartBeat + windowBeats
+  ) &&
     !overlapsVocal(incomingVocalRegions, incomingStartBeat, incomingStartBeat + incomingWindowBeats);
 }
 
@@ -76,24 +83,47 @@ function chooseWindow(
   const candidates = [...new Set([preferredWindowBeats, FALLBACK_WINDOW_BEATS_8, SAFETY_XFADE_BEATS])]
     .filter((windowBeats) => windowBeats > 0 && windowBeats <= preferredWindowBeats)
     .sort((left, right) => right - left);
-  const available = candidates.filter((windowBeats) => fitsInTrackWindows(incoming, outgoing, windowBeats));
-  const selected = available.find((windowBeats) => isVocalFree(incoming, outgoing, windowBeats));
-  if (selected !== undefined) {
-    return selected === preferredWindowBeats
-      ? { windowBeats: selected }
-      : {
-          windowBeats: selected,
-          reason: `Preferred window unavailable; selected ${selected / BEATS_PER_BAR} bars`,
-        };
-  }
 
-  const finalFallback = available[available.length - 1];
-  if (finalFallback !== undefined) {
+  for (const windowBeats of candidates) {
+    if (!fitsInTrackWindows(incoming, outgoing, windowBeats)) continue;
+
+    const anchors = computeTransitionAnchors(incoming, outgoing, windowBeats);
+    const downbeats = outgoing.downbeatPositions;
+    // Both arrays absent is legacy/unknown; an explicit empty array means no downbeat was found.
+    const hasDownbeatAnchor =
+      (downbeats === undefined && outgoing.kickPositions === undefined) ||
+      (downbeats?.some(
+        downbeat => Math.abs(downbeat - anchors.windowStartBeat) <= KICK_EPSILON
+      ) ?? false);
+    if (!hasDownbeatAnchor) continue;
+    if (!isVocalFree(incoming, outgoing, windowBeats, anchors.windowStartBeat)) continue;
+
     return {
-      windowBeats: finalFallback,
-      reason: `No vocal-free window fits; selected ${finalFallback / BEATS_PER_BAR} bars`,
+      windowBeats,
+      anchors,
+      ...(windowBeats === preferredWindowBeats
+        ? {}
+        : { reason: `Preferred window unavailable; selected ${windowBeats / BEATS_PER_BAR} bars` }),
     };
   }
+
+  if (
+    candidates.includes(SAFETY_XFADE_BEATS) &&
+    fitsInTrackWindows(incoming, outgoing, SAFETY_XFADE_BEATS)
+  ) {
+    const anchors = computeTransitionAnchors(incoming, outgoing, SAFETY_XFADE_BEATS);
+    if (!isVocalFree(incoming, outgoing, SAFETY_XFADE_BEATS, anchors.windowStartBeat)) {
+      return null;
+    }
+
+    return {
+      windowBeats: SAFETY_XFADE_BEATS,
+      anchors,
+      windowFallbackReason:
+        anchors.fallbackReason ?? 'no-downbeat-in-any-candidate',
+    };
+  }
+
   return null;
 }
 
@@ -202,7 +232,7 @@ export function planTransition(
     if (!selection) {
       return planSilentLoop(incoming, outgoing, preferredWindowBeats);
     }
-    const anchors = computeTransitionAnchors(incoming, outgoing, selection.windowBeats);
+    const anchors = selection.anchors;
     const isKickLess = incoming.hasKick === false;
     const isSafetyFallback = selection.windowBeats === SAFETY_XFADE_BEATS;
     const rung: TransitionRung = isSafetyFallback
@@ -222,6 +252,11 @@ export function planTransition(
       alignToSeconds: anchors.tOutSeconds,
       mappedBpm: isSafetyFallback || isKickLess ? STATIC_GRID_BPM : incoming.bpmSeed,
       windowBeats: selection.windowBeats,
+      windowStartBeat: anchors.windowStartBeat,
+      windowEndBeat: anchors.windowStartBeat + selection.windowBeats,
+      ...(selection.windowFallbackReason === undefined
+        ? {}
+        : { windowFallbackReason: selection.windowFallbackReason }),
     };
   } catch {
     return planSafetyNetCrossfade(incoming, outgoing);

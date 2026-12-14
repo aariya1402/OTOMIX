@@ -29,6 +29,8 @@ export interface TransitionPlan {
    */
   mappedBpm: number;
   windowBeats: number;
+  /** Reason a transition used the final 4-bar fallback window, when applicable. */
+  windowFallbackReason?: string;
   /** Beat within outgoing track where the transition window starts. */
   windowStartBeat?: number;
   /** Beat within outgoing track where the transition window ends. */

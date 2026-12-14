@@ -66,6 +66,41 @@ describe('resolveTransitionWindow (P05-ADD-T03-S02-M01)', () => {
 
       expect(plan.windowBeats).toBe(32);
     });
+
+    it('falls back to 8 bars when the 16-bar downbeat is not vocal-free', () => {
+      const plan = planTransition(incoming, {
+        ...outgoing,
+        kickPositions: [120, 152, 168, 180],
+        downbeatPositions: [120, 152, 168],
+        vocalRegions: [{ startBeat: 120, endBeat: 130 }],
+      });
+
+      expect(plan.windowBeats).toBe(32);
+      expect(plan.windowFallbackReason).toBeUndefined();
+    });
+
+    it('falls back to 4 bars when the 8-bar downbeat is not vocal-free', () => {
+      const plan = planTransition(incoming, {
+        ...outgoing,
+        kickPositions: [120, 152, 168, 180],
+        downbeatPositions: [120, 152, 168],
+        vocalRegions: [{ startBeat: 152, endBeat: 160 }],
+      });
+
+      expect(plan.windowBeats).toBe(16);
+    });
+
+    it('keeps 4 bars and records reason when no downbeat exists', () => {
+      const plan = planTransition(incoming, {
+        ...outgoing,
+        kickPositions: [166, 170, 174, 178, 180],
+        downbeatPositions: [],
+      });
+
+      expect(plan.windowBeats).toBe(16);
+      expect(plan.windowFallbackReason).toBeDefined();
+      expect(plan.windowStartBeat).toBe(166);
+    });
   });
 
   it('T2: override 32 → returns 32', () => {
