@@ -115,6 +115,64 @@ describe('buildChopSchedule', () => {
     expect(slices[0]!.timelineDurationBeats).toBe(0.25);
   });
 
+  it('precomputes source offsets for every dual-track slice', () => {
+    const windowBeats = 4;
+    const outgoing = {
+      ...track('outgoing', 122, kicks(17)),
+      downbeatPositions: [0],
+    };
+    const incoming = {
+      ...track('incoming', 120, Array.from({ length: 17 }, (_, index) => 10 + index)),
+      downbeatPositions: [10],
+    };
+    const options = {
+      windowStartBeat: 0,
+      tempoCurve: [
+        { beat: 0, bpm: 122 },
+        { beat: windowBeats, bpm: 120 },
+      ],
+    };
+    const slices = buildChopSchedule(outgoing, incoming, windowBeats, options);
+    const repeatedSlices = buildChopSchedule(outgoing, incoming, windowBeats, options);
+    const expectedSourceAt = (sourceStartBeat: number, trackBpm: number, timelineBeat: number) =>
+      sourceStartBeat +
+      (
+        122 * timelineBeat +
+        ((120 - 122) * timelineBeat * timelineBeat) / (2 * windowBeats)
+      ) / trackBpm;
+
+    for (const [trackId, trackBpm, sourceStartBeat] of [
+      [outgoing.trackId, outgoing.bpm, 0],
+      [incoming.trackId, incoming.bpm, 10],
+    ] as const) {
+      const trackSlices = slices.filter(slice => slice.trackId === trackId);
+      expect(trackSlices.length).toBeGreaterThan(1);
+      expect(trackSlices.every(slice => Number.isFinite(slice.sourceStartBeat))).toBe(true);
+      for (let index = 1; index < trackSlices.length; index += 1) {
+        expect(trackSlices[index]!.sourceStartBeat).toBeGreaterThan(
+          trackSlices[index - 1]!.sourceStartBeat
+        );
+      }
+
+      const lastSlice = trackSlices[trackSlices.length - 1]!;
+      expect(lastSlice.sourceStartBeat).toBeCloseTo(
+        expectedSourceAt(sourceStartBeat, trackBpm, lastSlice.startBeat)
+      );
+      expect(lastSlice.sourceStartBeat + lastSlice.durationBeats).toBeCloseTo(
+        expectedSourceAt(sourceStartBeat, trackBpm, windowBeats)
+      );
+    }
+
+    const outgoingSlices = repeatedSlices.filter(slice => slice.trackId === outgoing.trackId);
+    const originalLaterStarts = outgoingSlices.slice(1).map(slice => slice.sourceStartBeat);
+    expect(Reflect.set(
+      outgoingSlices[0]!,
+      'playbackRateEnd',
+      outgoingSlices[0]!.playbackRateEnd * 2
+    )).toBe(true);
+    expect(outgoingSlices.slice(1).map(slice => slice.sourceStartBeat)).toEqual(originalLaterStarts);
+  });
+
   it('rejects schedules above the worklet capacity and has no playback-rate controls', () => {
     const denseGrid = Array.from({ length: MAX_CHOP_WINDOWS + 1 }, (_, index) => index / 2);
     expect(() =>

@@ -151,36 +151,37 @@ function buildPairedChopSchedule(
   const bpmChange = tempoCurve[1]!.bpm - startBpm;
   const bpmAt = (beat: number): number => startBpm + bpmChange * (beat / windowBeats);
   const rateAt = (beat: number, track: ChopTrackGrid): number => bpmAt(beat) / track.bpm;
-  const sourceBeatsFor = (startRate: number, endRate: number, timelineBeats: number): number =>
-    ((startRate + endRate) / 2) * timelineBeats;
+  const sourceBeatAt = (
+    startSourceBeat: number,
+    timelineBeat: number,
+    track: ChopTrackGrid
+  ): number => startSourceBeat + (
+    startBpm * timelineBeat +
+    (bpmChange * timelineBeat * timelineBeat) / (2 * windowBeats)
+  ) / track.bpm;
   const slices: ChopSliceEvent[] = [];
-  let outgoingSourceBeat = windowStartBeat;
-  let incomingSourceBeat = incomingStartBeat;
 
   for (let index = 0; index < sliceCount; index += 1) {
     const startBeat = index * sliceBeatSpan;
     const endBeat = Math.min(windowBeats, startBeat + sliceBeatSpan);
     const timelineDurationBeats = endBeat - startBeat;
+    // Compute source positions absolutely from timeline beat zero to prevent cursor drift.
+    const outgoingSourceStartBeat = sourceBeatAt(windowStartBeat, startBeat, outgoing);
+    const outgoingSourceEndBeat = sourceBeatAt(windowStartBeat, endBeat, outgoing);
+    const incomingSourceStartBeat = sourceBeatAt(incomingStartBeat, startBeat, incoming);
+    const incomingSourceEndBeat = sourceBeatAt(incomingStartBeat, endBeat, incoming);
     const outgoingRateStart = rateAt(startBeat, outgoing);
     const outgoingRateEnd = rateAt(endBeat, outgoing);
     const incomingRateStart = rateAt(startBeat, incoming);
     const incomingRateEnd = rateAt(endBeat, incoming);
-    const outgoingDurationBeats = sourceBeatsFor(
-      outgoingRateStart,
-      outgoingRateEnd,
-      timelineDurationBeats
-    );
-    const incomingDurationBeats = sourceBeatsFor(
-      incomingRateStart,
-      incomingRateEnd,
-      timelineDurationBeats
-    );
+    const outgoingDurationBeats = outgoingSourceEndBeat - outgoingSourceStartBeat;
+    const incomingDurationBeats = incomingSourceEndBeat - incomingSourceStartBeat;
 
     slices.push(
       {
         trackId: outgoing.trackId,
         startBeat,
-        sourceStartBeat: outgoingSourceBeat,
+        sourceStartBeat: outgoingSourceStartBeat,
         durationBeats: outgoingDurationBeats,
         timelineDurationBeats,
         playbackRateStart: outgoingRateStart,
@@ -190,7 +191,7 @@ function buildPairedChopSchedule(
       {
         trackId: incoming.trackId,
         startBeat,
-        sourceStartBeat: incomingSourceBeat,
+        sourceStartBeat: incomingSourceStartBeat,
         durationBeats: incomingDurationBeats,
         timelineDurationBeats,
         playbackRateStart: incomingRateStart,
@@ -198,9 +199,6 @@ function buildPairedChopSchedule(
         crossfadeBeats: (sliceOverlapMs * incoming.bpm) / 60_000,
       }
     );
-
-    outgoingSourceBeat += outgoingDurationBeats;
-    incomingSourceBeat += incomingDurationBeats;
   }
 
   return slices;
