@@ -2,6 +2,8 @@ import { MAX_CHOP_WINDOWS } from '@otomix/core';
 import { beatsToSeconds } from './beat-time';
 import type { SliceEvent } from './playback-schedule';
 
+const DEFAULT_CROSSFADE_SECONDS = 0.005;
+
 export interface ScheduledSliceSources {
   readonly sources: readonly AudioBufferSourceNode[];
   readonly continuationStartSeconds: number;
@@ -46,21 +48,33 @@ export function scheduleBufferSlices(
   let finalSource: AudioBufferSourceNode | null = null;
   let finalEndSeconds = -1;
 
-  for (const slice of orderedSlices) {
-    const when = originTimeSeconds + beatsToSeconds(slice.transitionStartBeat + slice.startBeat, timelineBpm);
-    const offsetSeconds = beatsToSeconds(slice.sourceStartBeat, trackBpm);
-    const requestedDuration = beatsToSeconds(slice.durationBeats, trackBpm);
+  for (const [index, slice] of orderedSlices.entries()) {
+    const nominalWhen = originTimeSeconds +
+      beatsToSeconds(slice.transitionStartBeat + slice.startBeat, timelineBpm);
+    const nominalOffsetSeconds = beatsToSeconds(slice.sourceStartBeat, trackBpm);
+    const nominalDurationSeconds = beatsToSeconds(slice.durationBeats, trackBpm);
+    const requestedFadeSeconds = slice.crossfadeBeats === undefined
+      ? DEFAULT_CROSSFADE_SECONDS
+      : beatsToSeconds(slice.crossfadeBeats, timelineBpm);
     if (
-      !Number.isFinite(when) ||
-      !Number.isFinite(offsetSeconds) ||
-      !Number.isFinite(requestedDuration) ||
-      requestedDuration <= 0 ||
-      offsetSeconds < 0 ||
-      offsetSeconds >= buffer.duration
+      !Number.isFinite(nominalWhen) ||
+      !Number.isFinite(nominalOffsetSeconds) ||
+      !Number.isFinite(nominalDurationSeconds) ||
+      !Number.isFinite(requestedFadeSeconds) ||
+      nominalDurationSeconds <= 0 ||
+      requestedFadeSeconds < 0 ||
+      nominalOffsetSeconds < 0 ||
+      nominalOffsetSeconds >= buffer.duration
     ) {
       throw new RangeError(`invalid source range for slice on track ${slice.trackId}`);
     }
 
+    const fadeSeconds = Math.min(requestedFadeSeconds, nominalDurationSeconds / 2);
+    const preRollSeconds = index === 0 ? 0 : fadeSeconds / 2;
+    const postRollSeconds = index === orderedSlices.length - 1 ? 0 : fadeSeconds / 2;
+    const when = nominalWhen - preRollSeconds;
+    const offsetSeconds = Math.max(0, nominalOffsetSeconds - preRollSeconds);
+    const requestedDuration = nominalDurationSeconds + preRollSeconds + postRollSeconds;
     const durationSeconds = Math.min(requestedDuration, buffer.duration - offsetSeconds);
     const source = context.createBufferSource();
     source.buffer = buffer;
@@ -68,17 +82,11 @@ export function scheduleBufferSlices(
     source.connect(sliceGain);
     sliceGain.connect(trackGain);
 
-    const fadeSeconds = Math.min(
-      beatsToSeconds(slice.crossfadeBeats, trackBpm),
-      durationSeconds / 2
-    );
     if (fadeSeconds > 0) {
-      sliceGain.gain.setValueCurveAtTime(raisedCosine(16), when, fadeSeconds);
-      sliceGain.gain.setValueCurveAtTime(
-        raisedCosine(16, true),
-        when + durationSeconds - fadeSeconds,
-        fadeSeconds
-      );
+      sliceGain.gain.setValueAtTime(0, when);
+      sliceGain.gain.linearRampToValueAtTime(1, when + fadeSeconds);
+      sliceGain.gain.setValueAtTime(1, when + durationSeconds - fadeSeconds);
+      sliceGain.gain.linearRampToValueAtTime(0, when + durationSeconds);
     } else {
       sliceGain.gain.setValueAtTime(1, when);
     }

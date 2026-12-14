@@ -8,6 +8,7 @@ import { AudioPlayerProvider, useAudioPlayer } from '../src/audio/AudioPlayerCon
 import type { PlaybackSchedule } from '../src/audio/playback-schedule';
 import { createPreviewController } from '../src/preview/controller';
 import { buildPreviewSchedule } from '../src/preview/schedule';
+import { scheduleBufferSlices } from '../src/audio/slice-scheduler';
 
 const CONTEXT_TIME = 10;
 const SAMPLE_RATE = 48000;
@@ -238,6 +239,66 @@ describe('AudioPlayerContext scheduled playback (P08-T06-S01-M01)', () => {
       for (const source of FakeBufferSource.instances) source.dispatchEvent(new Event('ended'));
       await playback;
     });
+  });
+
+  it('crossfades symmetric overlap on both tracks', () => {
+    const crossfadeBeats = 0.006;
+    const crossfadeSeconds = secondsAt(crossfadeBeats, 120);
+    const buffer = { duration: 1 } as AudioBuffer;
+    const makeSlices = (trackId: string) => [
+      {
+        trackId,
+        transitionStartBeat: 0,
+        startBeat: 0,
+        sourceStartBeat: 0,
+        durationBeats: 1,
+        crossfadeBeats,
+      },
+      {
+        trackId,
+        transitionStartBeat: 0,
+        startBeat: 1,
+        sourceStartBeat: 1,
+        durationBeats: 1,
+        crossfadeBeats,
+      },
+    ];
+    const outgoingContext = new FakeAudioContext();
+    const outgoingGain = outgoingContext.createGain();
+    scheduleBufferSlices(
+      outgoingContext as unknown as BaseAudioContext,
+      buffer,
+      outgoingGain as unknown as GainNode,
+      makeSlices('outgoing'),
+      120,
+      120
+    );
+    const incomingContext = new FakeAudioContext();
+    const incomingGain = incomingContext.createGain();
+    scheduleBufferSlices(
+      incomingContext as unknown as BaseAudioContext,
+      buffer,
+      incomingGain as unknown as GainNode,
+      makeSlices('incoming'),
+      120,
+      120
+    );
+
+    for (const context of [outgoingContext, incomingContext]) {
+      const [firstSliceGain, secondSliceGain] = context.gains.slice(1);
+      const overlapStart = secondsAt(1, 120) - crossfadeSeconds / 2;
+      const overlapEnd = overlapStart + crossfadeSeconds;
+
+      expect(firstSliceGain!.gain.setValueAtTime.mock.calls[1]![0]).toBe(1);
+      expect(firstSliceGain!.gain.setValueAtTime.mock.calls[1]![1]).toBeCloseTo(overlapStart);
+      expect(firstSliceGain!.gain.linearRampToValueAtTime.mock.calls[1]![0]).toBe(0);
+      expect(firstSliceGain!.gain.linearRampToValueAtTime.mock.calls[1]![1]).toBeCloseTo(overlapEnd);
+      expect(secondSliceGain!.gain.setValueAtTime.mock.calls[0]![0]).toBe(0);
+      expect(secondSliceGain!.gain.setValueAtTime.mock.calls[0]![1]).toBeCloseTo(overlapStart);
+      expect(secondSliceGain!.gain.linearRampToValueAtTime.mock.calls[0]![0]).toBe(1);
+      expect(secondSliceGain!.gain.linearRampToValueAtTime.mock.calls[0]![1]).toBeCloseTo(overlapEnd);
+      expect(overlapEnd - overlapStart).toBeCloseTo(crossfadeSeconds);
+    }
   });
 
   it('(f) preparePreview reports degraded when the AudioWorklet is unavailable', async () => {
