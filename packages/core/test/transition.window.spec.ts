@@ -166,6 +166,37 @@ describe('resolveTransitionWindow (P05-ADD-T03-S02-M01)', () => {
       expect(plan.tempoCurve![1].bpm).toBe(120);
       expect(plan.mappedBpm).toBe(122);
     });
+
+    it('full pipeline: 122 to 120 produces a 16-bar window ending on the incoming downbeat', () => {
+      const outgoing = {
+        T0: 0,
+        bpmSeed: 122,
+        duration: (240 * 60) / 122,
+        hasKick: true,
+        kickPositions: Array.from({ length: 65 }, (_, index) => 176 + index),
+        downbeatPositions: Array.from({ length: 17 }, (_, index) => 176 + index * 4),
+      };
+      const incoming = {
+        T0: 0,
+        bpmSeed: 120,
+        duration: (240 * 60) / 120,
+        hasKick: true,
+        kickPositions: Array.from({ length: 65 }, (_, index) => index),
+        downbeatPositions: Array.from({ length: 17 }, (_, index) => index * 4),
+      };
+
+      const plan = planTransition(incoming, outgoing);
+
+      expect(plan.windowBeats).toBe(64);
+      expect(plan.windowStartBeat).toBe(176);
+      expect(plan.windowEndBeat).toBe(240);
+      expect(plan.tempoCurve).toEqual([
+        { beat: 0, bpm: 122 },
+        { beat: 64, bpm: 120 },
+      ]);
+      expect(plan.mappedBpm).toBe(122);
+      expect(incoming.downbeatPositions[0]).toBe(0);
+    });
   });
 
   it('T2: override 32 → returns 32', () => {

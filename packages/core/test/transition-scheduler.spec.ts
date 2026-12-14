@@ -173,6 +173,65 @@ describe('buildChopSchedule', () => {
     expect(outgoingSlices.slice(1).map(slice => slice.sourceStartBeat)).toEqual(originalLaterStarts);
   });
 
+  it('keeps 122 and 120 irregular grids phase locked', () => {
+    const windowStartBeat = 176;
+    const windowBeats = 8;
+    const outgoing = {
+      ...track('outgoing', 122, [176, 176.99, 178.01, 179.02, 180, 181, 182.03, 183, 184]),
+      downbeatPositions: [176],
+    };
+    const incoming = {
+      ...track('incoming', 120, [0, 1.01, 2, 3.02, 4, 5, 6.01, 7, 8]),
+      downbeatPositions: [0],
+    };
+    const slices = buildChopSchedule(outgoing, incoming, windowBeats, {
+      windowStartBeat,
+      tempoCurve: [
+        { beat: 0, bpm: 122 },
+        { beat: windowBeats, bpm: 120 },
+      ],
+    });
+    const outgoingSlices = slices.filter(slice => slice.trackId === outgoing.trackId);
+    const incomingSlices = slices.filter(slice => slice.trackId === incoming.trackId);
+    const outgoingKicksInWindow = outgoing.grid.filter(
+      beat => beat >= windowStartBeat && beat < windowStartBeat + windowBeats
+    );
+    const incomingKicksInWindow = incoming.grid.filter(beat => beat >= 0 && beat < windowBeats);
+    const sourceBeatAt = (
+      slice: (typeof slices)[number],
+      timelineBeat: number
+    ): number => {
+      const elapsed = timelineBeat - slice.startBeat;
+      return slice.sourceStartBeat +
+        slice.playbackRateStart * elapsed +
+        ((slice.playbackRateEnd - slice.playbackRateStart) * elapsed * elapsed) /
+          (2 * slice.timelineDurationBeats);
+    };
+    const phaseErrors = outgoingKicksInWindow.map(outgoingKick => {
+      const timelineBeat = outgoingKick - windowStartBeat;
+      const outgoingSlice = outgoingSlices.find(slice =>
+        timelineBeat >= slice.startBeat &&
+        timelineBeat < slice.startBeat + slice.timelineDurationBeats
+      )!;
+      const incomingSlice = incomingSlices.find(slice =>
+        timelineBeat >= slice.startBeat &&
+        timelineBeat < slice.startBeat + slice.timelineDurationBeats
+      )!;
+      expect(Math.abs(sourceBeatAt(outgoingSlice, timelineBeat) - outgoingKick)).toBeLessThan(0.1);
+      const incomingBeat = sourceBeatAt(incomingSlice, timelineBeat);
+      return Math.min(...incomingKicksInWindow.map(kick => Math.abs(incomingBeat - kick)));
+    });
+
+    expect(outgoingSlices.length).toBeGreaterThan(0);
+    expect(incomingSlices.length).toBeGreaterThan(0);
+    expect(outgoingKicksInWindow).toHaveLength(8);
+    expect(incomingKicksInWindow).toHaveLength(8);
+    expect(phaseErrors.filter(error => error < 0.15)).toHaveLength(
+      Math.min(outgoingKicksInWindow.length, incomingKicksInWindow.length)
+    );
+    expect(Math.max(...phaseErrors)).toBeLessThan(0.15);
+  });
+
   it('rejects schedules above the worklet capacity and has no playback-rate controls', () => {
     const denseGrid = Array.from({ length: MAX_CHOP_WINDOWS + 1 }, (_, index) => index / 2);
     expect(() =>

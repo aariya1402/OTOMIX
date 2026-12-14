@@ -403,6 +403,83 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     )).toBe(true);
   });
 
+  it('end-to-end: 122 to 120 transition produces anchored, curve-based slices', () => {
+    const outgoing = {
+      trackId: 'outgoing',
+      bpm: 122,
+      durationBeats: 240,
+      T0Beats: 0,
+      hasKick: true,
+      kickPositions: Array.from({ length: 65 }, (_, index) => 176 + index),
+      downbeatPositions: Array.from({ length: 17 }, (_, index) => 176 + index * 4),
+    };
+    const incoming = {
+      trackId: 'incoming',
+      bpm: 120,
+      durationBeats: 240,
+      T0Beats: 0,
+      hasKick: true,
+      kickPositions: Array.from({ length: 65 }, (_, index) => index),
+      downbeatPositions: Array.from({ length: 17 }, (_, index) => index * 4),
+    };
+
+    const schedule = buildPreviewSchedule([outgoing, incoming], SAMPLE_RATE);
+    const transition = schedule.transitions[0]!;
+    const outgoingSlices = schedule.slices.filter(slice => slice.trackId === outgoing.trackId);
+    const incomingSlices = schedule.slices.filter(slice => slice.trackId === incoming.trackId);
+    const tempoMap = schedule.tempoMap!;
+
+    expect(tempoMap).toBeDefined();
+    // MT-18: tempoMap may contain more than 2 points — the timeline
+    // starts at beat 0 and the transition starts at offsetBeats, so a
+    // flat segment precedes the transition. Assert semantic invariants:
+    expect(tempoMap.length).toBeGreaterThanOrEqual(2);
+
+    const bpmAtBeat = (beat: number): number => {
+      const points = schedule.tempoMap!;
+      for (let index = 0; index < points.length - 1; index += 1) {
+        const start = points[index]!;
+        const end = points[index + 1]!;
+        if (beat >= start.beat && beat <= end.beat) {
+          const progress = (beat - start.beat) / (end.beat - start.beat);
+          return start.bpm + progress * (end.bpm - start.bpm);
+        }
+      }
+      return beat <= points[0]!.beat ? points[0]!.bpm : points[points.length - 1]!.bpm;
+    };
+
+    expect(bpmAtBeat(0)).toBeCloseTo(122, 3);
+    expect(bpmAtBeat(transition.offsetBeats)).toBeCloseTo(122, 3);
+    expect(bpmAtBeat(transition.offsetBeats + transition.fadeBeats)).toBeCloseTo(120, 3);
+    expect(schedule.windowBeats).toBe(64);
+    expect(outgoingSlices.length).toBeGreaterThan(0);
+    expect(incomingSlices.length).toBeGreaterThan(0);
+    expect(outgoingSlices[0]!.startBeat).toBe(0);
+    expect(outgoingSlices[0]!.playbackRateStart).toBeCloseTo(1, 3);
+    expect(incomingSlices[incomingSlices.length - 1]!.playbackRateEnd).toBeCloseTo(1, 3);
+    expect(schedule.slices.every(slice => slice.timelineDurationBeats > 0)).toBe(true);
+
+    const firstOutgoingLow = schedule.eqAutomations.find(
+      event => event.trackId === outgoing.trackId && event.band === 'low'
+    )!;
+    expect(firstOutgoingLow.transitionStartBeat + firstOutgoingLow.time).toBeCloseTo(
+      transition.offsetBeats + 0,
+      8
+    );
+    for (const trackId of [outgoing.trackId, incoming.trackId]) {
+      for (const band of ['low', 'mid', 'high'] as const) {
+        const events = schedule.eqAutomations.filter(
+          event => event.trackId === trackId && event.band === band
+        );
+        const lastEvent = events[events.length - 1]!;
+        expect(lastEvent.transitionStartBeat + lastEvent.time).toBeCloseTo(
+          transition.offsetBeats + transition.fadeBeats,
+          8
+        );
+      }
+    }
+  });
+
   it('(b) a fade never exceeds half of the shorter track, so fade-in and fade-out cannot overlap', () => {
     const schedule = buildPreviewSchedule(
       [
