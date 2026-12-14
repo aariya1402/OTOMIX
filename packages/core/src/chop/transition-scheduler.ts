@@ -1,5 +1,6 @@
-import { CHOP_CROSSFADE_BEATS, TRANSITION_WINDOW_BEATS } from '../constants/grid.js';
+import { BEATS_PER_BAR, CHOP_CROSSFADE_BEATS, TRANSITION_WINDOW_BEATS } from '../constants/grid.js';
 import { MAX_CHOP_WINDOWS } from '../dsp/transition-schedule.js';
+import type { TempoCurvePoint } from '../transition/types.js';
 
 export interface ChopTrackGrid {
   readonly trackId: string;
@@ -13,6 +14,12 @@ export interface ChopTrackGrid {
 export interface ChopScheduleOptions {
   /** Beat position in the outgoing track where the transition window starts. */
   readonly windowStartBeat?: number;
+  /** Shared transition-relative BPM curve; enables paired fixed-grid slicing. */
+  readonly tempoCurve?: readonly TempoCurvePoint[];
+  /** Number of subdivisions per bar; defaults to sixteenth notes. */
+  readonly sliceGridDenominator?: number;
+  /** Intended overlap between adjacent slices in milliseconds; defaults to 3 ms. */
+  readonly sliceOverlapMs?: number;
 }
 
 export interface KickPair {
@@ -31,6 +38,12 @@ export interface ChopSliceEvent {
   readonly sourceStartBeat: number;
   /** Source duration in this track's own beats. */
   readonly durationBeats: number;
+  /** Duration of the slice on the transition timeline. */
+  readonly timelineDurationBeats: number;
+  /** Source beats per timeline beat at the slice start. */
+  readonly playbackRateStart: number;
+  /** Source beats per timeline beat at the slice end. */
+  readonly playbackRateEnd: number;
   /** Raised-cosine edge crossfade in this track's own beats. */
   readonly crossfadeBeats: number;
 }
@@ -96,6 +109,101 @@ function medianKickSpacing(grid: readonly number[]): number | undefined {
   return intervals.length % 2 === 0
     ? (intervals[middle - 1]! + intervals[middle]!) / 2
     : intervals[middle]!;
+}
+
+function validateTempoCurve(
+  tempoCurve: readonly TempoCurvePoint[],
+  windowBeats: number
+): void {
+  if (tempoCurve.length !== 2) {
+    throw new RangeError('tempoCurve must contain exactly two points');
+  }
+  const [start, end] = tempoCurve;
+  if (
+    !Number.isFinite(start!.beat) ||
+    start!.beat !== 0 ||
+    !Number.isFinite(start!.bpm) ||
+    start!.bpm <= 0 ||
+    !Number.isFinite(end!.beat) ||
+    Math.abs(end!.beat - windowBeats) > 1e-9 ||
+    !Number.isFinite(end!.bpm) ||
+    end!.bpm <= 0
+  ) {
+    throw new RangeError('tempoCurve must span beat 0 to windowBeats with positive BPM values');
+  }
+}
+
+function buildPairedChopSchedule(
+  outgoing: ChopTrackGrid,
+  incoming: ChopTrackGrid,
+  windowBeats: number,
+  windowStartBeat: number,
+  tempoCurve: readonly TempoCurvePoint[],
+  sliceGridDenominator: number,
+  sliceOverlapMs: number
+): ChopSliceEvent[] {
+  validateTempoCurve(tempoCurve, windowBeats);
+
+  const sliceBeatSpan = BEATS_PER_BAR / sliceGridDenominator;
+  const sliceCount = Math.ceil(windowBeats / sliceBeatSpan);
+  const incomingStartBeat = incoming.downbeatPositions?.[0] ?? incoming.grid[0]!;
+  const startBpm = tempoCurve[0]!.bpm;
+  const bpmChange = tempoCurve[1]!.bpm - startBpm;
+  const bpmAt = (beat: number): number => startBpm + bpmChange * (beat / windowBeats);
+  const rateAt = (beat: number, track: ChopTrackGrid): number => bpmAt(beat) / track.bpm;
+  const sourceBeatsFor = (startRate: number, endRate: number, timelineBeats: number): number =>
+    ((startRate + endRate) / 2) * timelineBeats;
+  const slices: ChopSliceEvent[] = [];
+  let outgoingSourceBeat = windowStartBeat;
+  let incomingSourceBeat = incomingStartBeat;
+
+  for (let index = 0; index < sliceCount; index += 1) {
+    const startBeat = index * sliceBeatSpan;
+    const endBeat = Math.min(windowBeats, startBeat + sliceBeatSpan);
+    const timelineDurationBeats = endBeat - startBeat;
+    const outgoingRateStart = rateAt(startBeat, outgoing);
+    const outgoingRateEnd = rateAt(endBeat, outgoing);
+    const incomingRateStart = rateAt(startBeat, incoming);
+    const incomingRateEnd = rateAt(endBeat, incoming);
+    const outgoingDurationBeats = sourceBeatsFor(
+      outgoingRateStart,
+      outgoingRateEnd,
+      timelineDurationBeats
+    );
+    const incomingDurationBeats = sourceBeatsFor(
+      incomingRateStart,
+      incomingRateEnd,
+      timelineDurationBeats
+    );
+
+    slices.push(
+      {
+        trackId: outgoing.trackId,
+        startBeat,
+        sourceStartBeat: outgoingSourceBeat,
+        durationBeats: outgoingDurationBeats,
+        timelineDurationBeats,
+        playbackRateStart: outgoingRateStart,
+        playbackRateEnd: outgoingRateEnd,
+        crossfadeBeats: (sliceOverlapMs * outgoing.bpm) / 60_000,
+      },
+      {
+        trackId: incoming.trackId,
+        startBeat,
+        sourceStartBeat: incomingSourceBeat,
+        durationBeats: incomingDurationBeats,
+        timelineDurationBeats,
+        playbackRateStart: incomingRateStart,
+        playbackRateEnd: incomingRateEnd,
+        crossfadeBeats: (sliceOverlapMs * incoming.bpm) / 60_000,
+      }
+    );
+
+    outgoingSourceBeat += outgoingDurationBeats;
+    incomingSourceBeat += incomingDurationBeats;
+  }
+
+  return slices;
 }
 
 /**
@@ -178,11 +286,9 @@ export function pairKicks(
 }
 
 /**
- * Places incoming slices against the outgoing track's final transition window.
- *
- * A timeline beat spans `incoming.bpm / outgoing.bpm` source beats. Nearest-grid
- * selection therefore skips incoming attacks when that ratio is above one and
- * repeats source attacks when it is below one, without changing playback rate.
+ * Schedules slices in the outgoing track's final transition window. A supplied
+ * tempo curve enables paired fixed-grid slices; calls without one retain legacy
+ * incoming-only kick-grid scheduling.
  */
 export function buildChopSchedule(
   outgoing: ChopTrackGrid,
@@ -201,10 +307,30 @@ export function buildChopSchedule(
   ) {
     throw new RangeError('windowStartBeat must be a non-negative finite number');
   }
+  const sliceGridDenominator = options.sliceGridDenominator ?? 16;
+  if (!Number.isInteger(sliceGridDenominator) || sliceGridDenominator <= 0) {
+    throw new RangeError('sliceGridDenominator must be a positive integer');
+  }
+  const sliceOverlapMs = options.sliceOverlapMs ?? 3;
+  if (!Number.isFinite(sliceOverlapMs) || sliceOverlapMs < 0) {
+    throw new RangeError('sliceOverlapMs must be a non-negative finite number');
+  }
 
   const outgoingEndBeat = outgoing.grid[outgoing.grid.length - 1]!;
   const windowStartBeat = options.windowStartBeat ??
     Math.max(outgoing.grid[0]!, outgoingEndBeat - windowBeats);
+  if (options.tempoCurve !== undefined) {
+    return buildPairedChopSchedule(
+      outgoing,
+      incoming,
+      windowBeats,
+      windowStartBeat,
+      options.tempoCurve,
+      sliceGridDenominator,
+      sliceOverlapMs
+    );
+  }
+
   const windowEndBeat = windowStartBeat + windowBeats;
   const firstIndex = lowerBound(outgoing.grid, windowStartBeat);
   let endIndex = firstIndex;
@@ -236,6 +362,9 @@ export function buildChopSchedule(
         ? incomingStartBeat
         : nearestBeat(incoming.grid, incomingStartBeat + startBeat * sourceBeatsPerTimelineBeat),
       durationBeats: timelineDurationBeats * sourceBeatsPerTimelineBeat,
+      timelineDurationBeats,
+      playbackRateStart: sourceBeatsPerTimelineBeat,
+      playbackRateEnd: sourceBeatsPerTimelineBeat,
       crossfadeBeats: CHOP_CROSSFADE_BEATS,
     });
   }

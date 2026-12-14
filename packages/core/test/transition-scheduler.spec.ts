@@ -86,6 +86,35 @@ describe('buildChopSchedule', () => {
     expect(pairs.every(pair => Math.abs(pair.requiredRate - 1) < 0.1)).toBe(true);
   });
 
+  it('122 to 120 shared M(t) phase-locks both grids across the window', () => {
+    const outgoing = {
+      ...track('outgoing', 122, kicks(17)),
+      downbeatPositions: [0],
+    };
+    const incoming = {
+      ...track('incoming', 120, kicks(17)),
+      downbeatPositions: [0],
+    };
+    const slices = buildChopSchedule(outgoing, incoming, 4, {
+      windowStartBeat: 0,
+      tempoCurve: [
+        { beat: 0, bpm: 122 },
+        { beat: 4, bpm: 120 },
+      ],
+    });
+    const outgoingSlices = slices.filter(slice => slice.trackId === outgoing.trackId);
+    const incomingSlices = slices.filter(slice => slice.trackId === incoming.trackId);
+    const midpointIncoming = incomingSlices[8]!;
+
+    expect(outgoingSlices.length).toBeGreaterThan(0);
+    expect(slices.some(slice => slice.trackId === incoming.trackId)).toBe(true);
+    expect(outgoingSlices[0]!.playbackRateStart).toBe(1);
+    expect(incomingSlices[incomingSlices.length - 1]!.playbackRateEnd).toBe(1);
+    expect(midpointIncoming.playbackRateStart).toBeGreaterThan(1);
+    expect(midpointIncoming.playbackRateStart).toBeLessThan(122 / 120);
+    expect(slices[0]!.timelineDurationBeats).toBe(0.25);
+  });
+
   it('rejects schedules above the worklet capacity and has no playback-rate controls', () => {
     const denseGrid = Array.from({ length: MAX_CHOP_WINDOWS + 1 }, (_, index) => index / 2);
     expect(() =>
