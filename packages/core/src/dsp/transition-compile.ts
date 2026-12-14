@@ -1,5 +1,5 @@
 import type { AudioParamAutomation, AutomationCurve } from './port.js';
-import type { TransitionPlan } from '../transition/types.js';
+import type { TempoCurvePoint, TransitionPlan } from '../transition/types.js';
 import type { ChopWindow } from './chop-window.js';
 import type { GainSegment } from './gain-envelope.js';
 import { MAX_CHOP_WINDOWS, MAX_GAIN_SEGMENTS } from './transition-schedule.js';
@@ -72,6 +72,55 @@ function requireFinite(value: number, what: string): void {
   if (!Number.isFinite(value)) throw new RangeError(`${what} must be a finite number`);
 }
 
+function secondsBetweenBeats(
+  points: readonly TempoCurvePoint[] | undefined,
+  startBeat: number,
+  endBeat: number,
+  fallbackBpm: number
+): number {
+  requireFinite(startBeat, 'startBeat');
+  requireFinite(endBeat, 'endBeat');
+  if (endBeat < startBeat) {
+    return -secondsBetweenBeats(points, endBeat, startBeat, fallbackBpm);
+  }
+  if (endBeat === startBeat) return 0;
+  if (!points || points.length < 2) {
+    return ((endBeat - startBeat) * 60) / fallbackBpm;
+  }
+  if (points[0]!.beat > startBeat || points[points.length - 1]!.beat < endBeat) {
+    throw new RangeError('tempoCurve must cover the requested beat range');
+  }
+
+  let seconds = 0;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const start = points[index]!;
+    const end = points[index + 1]!;
+    requireFinite(start.beat, 'tempoCurve beat');
+    requireFinite(end.beat, 'tempoCurve beat');
+    requireFinite(start.bpm, 'tempoCurve bpm');
+    requireFinite(end.bpm, 'tempoCurve bpm');
+    if (end.beat <= start.beat || start.bpm <= 0 || end.bpm <= 0) {
+      throw new RangeError('tempoCurve points must have increasing beats and positive BPM');
+    }
+
+    const segmentStart = Math.max(startBeat, start.beat);
+    const segmentEnd = Math.min(endBeat, end.beat);
+    if (segmentEnd <= segmentStart) continue;
+
+    const beatSpan = end.beat - start.beat;
+    const bpmAt = (beat: number) =>
+      start.bpm + ((end.bpm - start.bpm) * (beat - start.beat)) / beatSpan;
+    const bpmStart = bpmAt(segmentStart);
+    const bpmEnd = bpmAt(segmentEnd);
+    const relativeChange = (bpmEnd - bpmStart) / bpmStart;
+    const segmentBeats = segmentEnd - segmentStart;
+    seconds += Math.abs(relativeChange) < 1e-12
+      ? (60 * segmentBeats) / bpmStart
+      : ((60 * segmentBeats) / bpmStart) * (Math.log1p(relativeChange) / relativeChange);
+  }
+  return seconds;
+}
+
 function gridDenominator(grid: ChopGrid): number {
   if (grid !== '1/8' && grid !== '1/16' && grid !== '1/32') {
     throw new RangeError(`CHOP_GRID_UNSUPPORTED: ${grid}`);
@@ -113,8 +162,12 @@ export function compileTransitionSchedule(
   const beatPerSlice = 4 / gridDenominator(chopGrid);
   requireFinite(originFrame, 'originFrame');
 
-  const secondsPerBeat = 60 / plan.mappedBpm;
-  const framesPerBeat = secondsPerBeat * sampleRate;
+  const secondsFromBeatZero = (beat: number) =>
+    secondsBetweenBeats(plan.tempoCurve, 0, beat, plan.mappedBpm);
+  const frameAtBeat = (beat: number) =>
+    originFrame + Math.round(secondsFromBeatZero(beat) * sampleRate);
+  const framesBetweenBeats = (startBeat: number, endBeat: number) =>
+    Math.round(secondsBetweenBeats(plan.tempoCurve, startBeat, endBeat, plan.mappedBpm) * sampleRate);
 
   const gainAutomations: AudioParamAutomation[] = [];
   const chops: ChopWindow[] = [];
@@ -130,10 +183,10 @@ export function compileTransitionSchedule(
       const endBeat = Math.min(startBeat + patternBeatPerSlice, windowBeats);
       if (endBeat <= startBeat) continue;
 
-      const startFrame = originFrame + Math.round(startBeat * framesPerBeat);
-      const endFrame = originFrame + Math.round(endBeat * framesPerBeat);
+      const startFrame = frameAtBeat(startBeat);
+      const endFrame = frameAtBeat(endBeat);
       const ramp = Math.min(
-        Math.round(crossfadeBeats * framesPerBeat),
+        framesBetweenBeats(startBeat, startBeat + crossfadeBeats),
         Math.floor((endFrame - startFrame) / 2)
       );
       chops.push({ startFrame, endFrame, rampFrames: Math.max(0, ramp) });
@@ -153,10 +206,10 @@ export function compileTransitionSchedule(
       if (!(automation.targetValue > 0)) throw new RangeError('chop.mute length must be > 0 beats');
       const startBeat = Math.round(automation.time / beatPerSlice) * beatPerSlice;
       const lengthBeats = Math.max(1, Math.round(automation.targetValue / beatPerSlice)) * beatPerSlice;
-      const startFrame = originFrame + Math.round(startBeat * framesPerBeat);
-      const endFrame = startFrame + Math.max(1, Math.round(lengthBeats * framesPerBeat));
+      const startFrame = frameAtBeat(startBeat);
+      const endFrame = frameAtBeat(startBeat + lengthBeats);
       const ramp = Math.min(
-        Math.round(crossfadeBeats * framesPerBeat),
+        framesBetweenBeats(startBeat, startBeat + crossfadeBeats),
         Math.floor((endFrame - startFrame) / 2)
       );
       chops.push({ startFrame, endFrame, rampFrames: Math.max(0, ramp) });
@@ -164,7 +217,7 @@ export function compileTransitionSchedule(
       native.push({
         paramId: automation.paramId,
         value: automation.targetValue,
-        atTime: automation.time * secondsPerBeat,
+        atTime: secondsFromBeatZero(automation.time),
         curve: automation.curve,
       });
     } else {
@@ -177,7 +230,7 @@ export function compileTransitionSchedule(
   let previousFrame = originFrame;
   let previousGain = 1;
   for (const automation of gainAutomations) {
-    const endFrame = Math.max(previousFrame, originFrame + Math.round(automation.time * framesPerBeat));
+    const endFrame = Math.max(previousFrame, frameAtBeat(automation.time));
     gain.push({
       startFrame: previousFrame,
       endFrame,

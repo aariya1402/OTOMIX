@@ -258,6 +258,75 @@ describe('compileTransitionSchedule', () => {
     expect(result.schedule).toEqual({ gain: [], chops: [] });
   });
 
+  it('compiles curve-based gain, chop, and EQ times', () => {
+    const sampleRate = 44100;
+    const curvePlan: TransitionPlan = {
+      ...plan,
+      mappedBpm: 122,
+      windowBeats: 64,
+      tempoCurve: [
+        { beat: 0, bpm: 122 },
+        { beat: 64, bpm: 120 },
+      ],
+    };
+    const slope = (120 - 122) / 64;
+    const expectedSecondsAtBeat = (beat: number) =>
+      (60 / slope) * Math.log((122 + slope * beat) / 122);
+    const expectedFrameAtBeat = (beat: number) =>
+      Math.round(expectedSecondsAtBeat(beat) * sampleRate);
+    const curveOptions = {
+      ...options,
+      sampleRate,
+      originFrame: 0,
+      chopPattern: {
+        ...DEFAULT_ADMIN_TUNING.chopPattern,
+        enabled: true,
+        grid: '1/16' as const,
+        windowBeats: 8,
+        density: 4 as const,
+      },
+    };
+    const result = compileTransitionSchedule(
+      curvePlan,
+      [
+        { paramId: DSP_PARAM_IDS.gain, targetValue: 1, time: 0, curve: 'step' },
+        { paramId: DSP_PARAM_IDS.gain, targetValue: 0, time: 64, curve: 'linear' },
+        { paramId: DSP_PARAM_IDS.chopMute, targetValue: 2, time: 8, curve: 'step' },
+        { paramId: DSP_PARAM_IDS.eqLowGainDb, targetValue: -6, time: 32, curve: 'linear' },
+      ],
+      curveOptions
+    );
+
+    expect(result.schedule.gain[0]!.startFrame).toBe(0);
+    expect(result.schedule.gain[0]!.endFrame).toBe(0);
+    expect(result.schedule.gain[1]!.endFrame).toBe(expectedFrameAtBeat(64));
+
+    const patternChop = result.schedule.chops[0]!;
+    expect(patternChop.startFrame).toBe(expectedFrameAtBeat(0.75));
+    expect(patternChop.endFrame).toBe(expectedFrameAtBeat(1));
+    const explicitChop = result.schedule.chops.find((chop) => chop.startFrame === expectedFrameAtBeat(8))!;
+    expect(explicitChop.endFrame).toBe(expectedFrameAtBeat(10));
+
+    expect(result.native).toHaveLength(1);
+    expect(result.native[0]).toMatchObject({
+      paramId: 'eq.low.gainDb',
+      value: -6,
+      curve: 'linear',
+    });
+    expect(result.native[0]!.atTime).toBeCloseTo(expectedSecondsAtBeat(32), 12);
+
+    const legacyResult = compileTransitionSchedule(
+      { ...plan, mappedBpm: 122, windowBeats: 64 },
+      [
+        { paramId: DSP_PARAM_IDS.gain, targetValue: 0, time: 64, curve: 'linear' },
+        { paramId: DSP_PARAM_IDS.eqLowGainDb, targetValue: -6, time: 64, curve: 'linear' },
+      ],
+      { ...options, sampleRate, originFrame: 0 }
+    );
+    expect(legacyResult.schedule.gain[0]!.endFrame).toBe(Math.round((64 * 60 * sampleRate) / 122));
+    expect(legacyResult.native[0]!.atTime).toBe((64 * 60) / 122);
+  });
+
   it('drops chop windows in degraded mode but keeps the gain crossfade', () => {
     const { schedule } = compileTransitionSchedule(
       plan,
