@@ -81,24 +81,77 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     expect(schedule.eqAutomations.length).toBeGreaterThan(0);
     expect(schedule.eqAutomations.every((event) => event.transitionStartBeat === transition.offsetBeats)).toBe(true);
     expect(schedule.eqAutomations.every((event) => event.time >= 0 && event.time <= transition.fadeBeats)).toBe(true);
+    // MT-15a: EQ bands are staggered (low@+0, mid@+4, high@+8 from
+    // offsetBeats) and all converge at offsetBeats + fadeBeats.
+    // Values and per-band event counts are unchanged from pre-stagger.
     expect(outgoingEvents).toEqual([
       ['low', 0, 0],
-      ['low', 64 / 3, -24],
-      ['mid', 64 / 3, 0],
-      ['mid', 128 / 3, -24],
-      ['high', 128 / 3, 0],
+      ['mid', 4, 0],
+      ['high', 8, 0],
+      ['low', 64, -24],
+      ['mid', 64, -24],
       ['high', 64, -24],
     ]);
     expect(incomingEvents).toEqual([
       ['low', 0, -24],
-      ['mid', 0, -24],
-      ['high', 0, -24],
-      ['low', 64 / 3, 0],
-      ['mid', 128 / 3, 0],
+      ['mid', 4, -24],
+      ['high', 8, -24],
+      ['low', 64, 0],
+      ['mid', 64, 0],
       ['high', 64, 0],
     ]);
     expect(transition.automations.map((event) => event.paramId)).toContain('eq.outgoing.low.gainDb');
     expect(transition.automations.map((event) => event.paramId)).toContain('eq.incoming.low.gainDb');
+  });
+
+  it('staggered EQ bands converge at window end', () => {
+    const schedule = buildPreviewSchedule(
+      [
+        {
+          trackId: 'outgoing',
+          bpm: BPM,
+          durationBeats: 240,
+          T0Beats: 0,
+          hasKick: true,
+          kickPositions: [96, 160],
+          downbeatPositions: [96],
+        },
+        {
+          trackId: 'incoming',
+          bpm: BPM,
+          durationBeats: 240,
+          T0Beats: 0,
+          hasKick: true,
+          kickPositions: [0, 64],
+        },
+      ],
+      SAMPLE_RATE
+    );
+    const transition = schedule.transitions[0]!;
+    const trackIds = ['outgoing', 'incoming'] as const;
+    const bands = ['low', 'mid', 'high'] as const;
+    const firstBeat = (trackId: string, band: (typeof bands)[number]) => {
+      const event = schedule.eqAutomations.find((item) => item.trackId === trackId && item.band === band)!;
+      return event.transitionStartBeat + event.time;
+    };
+    const lastBeat = (trackId: string, band: (typeof bands)[number]) => {
+      const events = schedule.eqAutomations.filter((item) => item.trackId === trackId && item.band === band);
+      const event = events[events.length - 1]!;
+      return event.transitionStartBeat + event.time;
+    };
+    const windowEndBeat = transition.offsetBeats + transition.fadeBeats;
+
+    expect(transition.plan.windowStartBeat).toBe(96);
+    expect(transition.fadeBeats).toBe(64);
+    expect(transition.offsetBeats).toBe(96);
+    for (const trackId of trackIds) {
+      expect(firstBeat(trackId, 'low')).toBe(96);
+      expect(firstBeat(trackId, 'mid')).toBe(100);
+      expect(firstBeat(trackId, 'high')).toBe(104);
+      for (const band of bands) expect(lastBeat(trackId, band)).toBe(windowEndBeat);
+    }
+    expect(firstBeat('outgoing', 'low')).toBeLessThan(firstBeat('outgoing', 'mid'));
+    expect(firstBeat('outgoing', 'mid')).toBeLessThan(firstBeat('outgoing', 'high'));
   });
 
   it('EQ and gain begin at the anchored windowStartBeat', () => {

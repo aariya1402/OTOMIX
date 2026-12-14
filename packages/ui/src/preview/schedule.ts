@@ -37,6 +37,11 @@ export interface PreviewSchedule extends TransitionSchedule {
 
 const EQ_BANDS = ['low', 'mid', 'high'] as const;
 type EqBand = typeof EQ_BANDS[number];
+type EqBandOffsets = { readonly low: number; readonly mid: number; readonly high: number };
+
+// MT-15a: hardcoded defaults for the staggered EQ offsets.
+// MT-G5 (Phase G) will inject these from admin config.
+const DEFAULT_EQ_BAND_OFFSETS: EqBandOffsets = { low: 0, mid: 4, high: 8 };
 
 function buildTempoMap(
   transitions: readonly PreviewTransition[],
@@ -82,26 +87,30 @@ function buildEqSweep(
   outgoingTrackId: string,
   incomingTrackId: string,
   fadeBeats: number,
-  transitionStartBeat: number
+  transitionStartBeat: number,
+  offsets: EqBandOffsets = DEFAULT_EQ_BAND_OFFSETS
 ): { events: EqAutomationEvent[]; automations: AudioParamAutomation[] } {
-  const firstThird = fadeBeats / 3;
-  const secondThird = (fadeBeats * 2) / 3;
+  const minimumSweepBeats = Math.min(1, fadeBeats);
+  const latestStartBeat = Math.max(0, fadeBeats - minimumSweepBeats);
+  const safeStart = (startBeat: number): number =>
+    Math.min(
+      Number.isFinite(startBeat) ? Math.max(0, startBeat) : 0,
+      latestStartBeat
+    );
+  const bandStarts = {
+    low: safeStart(offsets.low),
+    mid: safeStart(offsets.mid),
+    high: safeStart(offsets.high),
+  };
   const points: Array<{ trackId: string; band: EqBand; time: number; targetGainDb: number }> = [
-    { trackId: outgoingTrackId, band: 'low', time: 0, targetGainDb: 0 },
-    { trackId: outgoingTrackId, band: 'low', time: firstThird, targetGainDb: -24 },
-    { trackId: outgoingTrackId, band: 'mid', time: firstThird, targetGainDb: 0 },
-    { trackId: outgoingTrackId, band: 'mid', time: secondThird, targetGainDb: -24 },
-    { trackId: outgoingTrackId, band: 'high', time: secondThird, targetGainDb: 0 },
-    { trackId: outgoingTrackId, band: 'high', time: fadeBeats, targetGainDb: -24 },
-    ...EQ_BANDS.map((band) => ({
-      trackId: incomingTrackId,
-      band,
-      time: 0,
-      targetGainDb: -24,
-    })),
-    { trackId: incomingTrackId, band: 'low', time: firstThird, targetGainDb: 0 },
-    { trackId: incomingTrackId, band: 'mid', time: secondThird, targetGainDb: 0 },
-    { trackId: incomingTrackId, band: 'high', time: fadeBeats, targetGainDb: 0 },
+    ...EQ_BANDS.flatMap((band) => [
+      { trackId: outgoingTrackId, band, time: bandStarts[band], targetGainDb: 0 },
+      { trackId: outgoingTrackId, band, time: fadeBeats, targetGainDb: -24 },
+    ]),
+    ...EQ_BANDS.flatMap((band) => [
+      { trackId: incomingTrackId, band, time: bandStarts[band], targetGainDb: -24 },
+      { trackId: incomingTrackId, band, time: fadeBeats, targetGainDb: 0 },
+    ]),
   ];
   points.sort((left, right) =>
     left.time - right.time ||
