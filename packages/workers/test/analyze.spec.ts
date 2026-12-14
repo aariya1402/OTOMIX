@@ -385,6 +385,62 @@ describe('analyzeFullPcm deep analysis contract', () => {
     expect(emptyKickResult.value.downbeatInferenceWarning).toBe(true);
   });
 
+  it('preserves detected beat-grid units', async () => {
+    const bpm = 120;
+    const sampleRate = 44100;
+    const kickTimesSeconds = [0.5, 1.0, 1.5];
+    const pcm = new Float32Array(sampleRate * 10);
+    for (let sample = 0; sample < pcm.length; sample += 1) {
+      const seconds = sample / sampleRate;
+      const kick = kickTimesSeconds.some(time => Math.abs(seconds - time) < 0.01);
+      pcm[sample] = 0.1 * Math.sin(2 * Math.PI * 440 * seconds) + (kick ? 0.5 : 0);
+    }
+
+    const ticks = {
+      size: () => 1,
+      get: () => 0.5,
+      delete: vi.fn(),
+    };
+    const engine = createMockEngine({
+      RhythmExtractor2013: vi.fn(() => ({
+        bpm,
+        ticks,
+        delete: vi.fn(),
+      })),
+    });
+    const result = await analyzeFullPcm(pcm, sampleRate, () => engine);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const { kickPositions, downbeatPositions, downbeatInferenceWarning } = result.value;
+    expect(result.value.vocalMapAssumedZero).toBe(true);
+    expect(kickPositions.length).toBeGreaterThan(0);
+    expect(kickPositions[0]).toBeGreaterThan(0);
+    expect(kickPositions[0]).toBeCloseTo(1, 0);
+    expect(kickPositions.every(position => position >= 0 && position < 10)).toBe(true);
+    expect(downbeatPositions?.[0]).toBeGreaterThan(0);
+    expect(downbeatPositions?.[0]).toBeCloseTo(1, 0);
+    expect(downbeatInferenceWarning).toBe(false);
+
+    const noKickResult = await analyzeFullPcm(
+      new Float32Array(sampleRate * 10),
+      sampleRate,
+      () => createMockEngine({
+        RhythmExtractor2013: vi.fn(() => ({
+          bpm,
+          ticks,
+          delete: vi.fn(),
+        })),
+      })
+    );
+    expect(noKickResult.ok).toBe(true);
+    if (!noKickResult.ok) return;
+    expect(noKickResult.value.kickPositions).toEqual([]);
+    expect(noKickResult.value.downbeatPositions).toEqual([]);
+    expect(noKickResult.value.downbeatInferenceWarning).toBe(true);
+  });
+
   it('offsets chunk timestamps from track start (not chunk start)', async () => {
     // 60-second track = 2 chunks
     const pcm = new Float32Array(ANALYSIS_SAMPLE_RATE * 60);
