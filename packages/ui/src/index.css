@@ -528,11 +528,16 @@ button {
   gap: 0.65rem;
 }
 
+.library-rows {
+  container-name: library-list;
+  container-type: inline-size;
+}
+
 .library-row {
   position: relative;
   display: grid;
   min-height: 62px;
-  grid-template-columns: minmax(200px, 2fr) minmax(4.5rem, 0.8fr) minmax(2.8rem, 0.55fr) minmax(5rem, 1fr) minmax(6rem, 1.35fr) auto;
+  grid-template-columns: minmax(0, 2fr) minmax(4.5rem, 0.8fr) minmax(2.8rem, 0.55fr) minmax(5rem, 1fr) minmax(6rem, 1.35fr) auto;
   align-items: center;
   gap: 0.75rem;
   padding: 0.8rem 0.9rem;
@@ -582,16 +587,25 @@ button {
 }
 
 .track-analysis-progress {
+  flex: 0 0 4.5rem;
   width: 4.5rem;
   height: 0.5rem;
-  margin-left: 0.5rem;
   accent-color: #34b5a4;
   vertical-align: middle;
 }
 
+.library-actions {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
 .deep-analyze {
   min-height: 1.65rem;
-  margin-left: 0.45rem;
   padding: 0.15rem 0.45rem;
   border: 1px solid #4b4b57;
   border-radius: 6px;
@@ -599,6 +613,7 @@ button {
   color: #e5e5ea;
   cursor: pointer;
   font-size: 0.7rem;
+  white-space: nowrap;
 }
 
 .deep-analyze:disabled {
@@ -940,7 +955,7 @@ button {
     grid-column: 2;
   }
 
-  .library-row .library-play {
+  .library-row .library-actions {
     grid-column: 3;
   }
 
@@ -952,5 +967,32 @@ button {
 
   .mixability-value {
     display: none;
+  }
+}
+
+@container library-list (max-width: 760px) {
+  .library-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.35rem 0.55rem;
+    padding: 0.7rem 0.55rem;
+  }
+
+  .library-row .cell.title,
+  .library-row .library-actions {
+    grid-column: 1 / -1;
+  }
+
+  .library-row .cell.bpm,
+  .library-row .cell.energy {
+    grid-column: 1;
+  }
+
+  .library-row .cell.key,
+  .library-row .cell.mixability {
+    grid-column: 2;
+  }
+
+  .library-row .library-actions {
+    justify-content: flex-start;
   }
 }

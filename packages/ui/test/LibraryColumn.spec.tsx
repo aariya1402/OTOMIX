@@ -87,11 +87,17 @@ describe('LibraryColumn (P08-T02-S01-M01)', () => {
       <LibraryColumn {...props} analyzingTrackIds={new Set(['track-1'])} />
     );
 
-    expect(screen.getByTestId('analysis-progress-track-1')).toHaveAttribute(
+    const actions = screen.getByTestId('track-actions-track-1');
+    const progress = screen.getByTestId('analysis-progress-track-1');
+    const analyzeButton = screen.getByTestId('deep-analyze-track-1');
+    expect(progress).toHaveAttribute(
       'aria-label',
       'Analyzing Track 1'
     );
-    expect(screen.getByTestId('deep-analyze-track-1')).toBeDisabled();
+    expect(analyzeButton).toBeDisabled();
+    expect(actions).toContainElement(progress);
+    expect(actions).toContainElement(analyzeButton);
+    expect(actions).toContainElement(screen.getByTestId('play-track-1'));
 
     rerender(<LibraryColumn {...props} />);
     expect(screen.queryByTestId('analysis-progress-track-1')).not.toBeInTheDocument();

@@ -172,28 +172,6 @@ function TrackRow({
             sync failed
           </span>
         )}
-        {isAnalyzing && (
-          <progress
-            className="track-analysis-progress"
-            data-testid={`analysis-progress-${track.trackId}`}
-            aria-label={`Analyzing ${track.title}`}
-          />
-        )}
-        {onReAnalyzeTrack && (
-          <button
-            className="deep-analyze"
-            type="button"
-            data-testid={`deep-analyze-${track.trackId}`}
-            aria-label={`Deep Analyze ${track.title}`}
-            disabled={isAnalyzing || (!track.localUrl && !track.url)}
-            onClick={(event) => {
-              event.stopPropagation();
-              void onReAnalyzeTrack(track.trackId);
-            }}
-          >
-            Deep Analyze
-          </button>
-        )}
         {analysisError && (
           <span
             className="track-analysis-error"
@@ -246,26 +224,50 @@ function TrackRow({
           </>
         )}
       </div>
-      <button
-        className="library-play"
-        type="button"
-        data-testid={`play-${track.trackId}`}
-        aria-label={`${isPlaying ? 'Pause' : 'Play'} ${track.title}`}
-        aria-pressed={isPlaying}
-        disabled={!track.url || !onPlayTrack}
-        onClick={(event) => {
-          event.stopPropagation();
-          if (isPlaying && onStopAudio) {
-            onStopAudio();
-          } else if (track.url && onPlayTrack) {
-            void onPlayTrack(track).then(() => {
-              if (!isExternallyControlled) onPlay();
-            }, () => undefined);
-          }
-        }}
-      >
-        {isPlaying ? 'Pause' : 'Play'}
-      </button>
+      <div className="library-actions" data-testid={`track-actions-${track.trackId}`}>
+        {isAnalyzing && (
+          <progress
+            className="track-analysis-progress"
+            data-testid={`analysis-progress-${track.trackId}`}
+            aria-label={`Analyzing ${track.title}`}
+          />
+        )}
+        {onReAnalyzeTrack && (
+          <button
+            className="deep-analyze"
+            type="button"
+            data-testid={`deep-analyze-${track.trackId}`}
+            aria-label={`Deep Analyze ${track.title}`}
+            disabled={isAnalyzing || (!track.localUrl && !track.url)}
+            onClick={(event) => {
+              event.stopPropagation();
+              void onReAnalyzeTrack(track.trackId);
+            }}
+          >
+            Deep Analyze
+          </button>
+        )}
+        <button
+          className="library-play"
+          type="button"
+          data-testid={`play-${track.trackId}`}
+          aria-label={`${isPlaying ? 'Pause' : 'Play'} ${track.title}`}
+          aria-pressed={isPlaying}
+          disabled={!track.url || !onPlayTrack}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (isPlaying && onStopAudio) {
+              onStopAudio();
+            } else if (track.url && onPlayTrack) {
+              void onPlayTrack(track).then(() => {
+                if (!isExternallyControlled) onPlay();
+              }, () => undefined);
+            }
+          }}
+        >
+          {isPlaying ? 'Pause' : 'Play'}
+        </button>
+      </div>
       {track.isWildcard && (
         <span className="wildcard-badge" data-testid={`wildcard-badge-${track.trackId}`}>
           Wildcard
