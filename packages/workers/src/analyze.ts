@@ -8,7 +8,6 @@ import {
   computeEnergy,
   extractAttackGrid,
   extractBodyGrid,
-  buildZeroVocalMap,
   phaseOffset as calculatePhaseOffset,
   resampleLinear,
   secondsToBeats,
@@ -29,6 +28,21 @@ const MAX_TEMPO_BPM = 200;
 // Analyze only a 60-second window from the middle of the track (standard DJ practice)
 const ANALYSIS_WINDOW_SECONDS = 60;
 const ANALYSIS_WINDOW_SAMPLES = ANALYSIS_SAMPLE_RATE * ANALYSIS_WINDOW_SECONDS;
+
+// MT-21: duplicated from @otomix/core/vocal/fallback to avoid Vite web-worker bundling issues; keep behavior identical
+function buildZeroVocalMap(frames: number, reason: string): {
+  vMap: Float32Array;
+  vocalMapAssumedZero: boolean;
+  reason: string;
+} {
+  if (frames < 0) throw new Error('frames must be >= 0');
+  const vMap = new Float32Array(frames);
+  return {
+    vMap,
+    vocalMapAssumedZero: true,
+    reason,
+  };
+}
 
 export type AnalysisErrorCode = 'ANALYSIS_FAILED' | 'INVALID_PCM' | 'TIMEOUT';
 
