@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { encodeWav, EXPORT_FORMATS } from '@otomix/core';
+import { buildChopSchedule, encodeWav, EXPORT_FORMATS } from '@otomix/core';
 import type { TransitionPlan } from '@otomix/core';
 import {
   exportMixToBytes,
   renderMixOffline,
 } from '../src/audio/offline-export';
-import { scheduleBufferSlices } from '../src/audio/slice-scheduler';
+import {
+  MAX_BUFFER_SLICES_PER_TRACK,
+  scheduleBufferSlices,
+} from '../src/audio/slice-scheduler';
 import {
   StubAudioBuffer,
   StubBufferSource,
@@ -175,6 +178,76 @@ describe('renderMixOffline', () => {
     expect(incomingContinuation.stopCalls).toEqual([]);
   });
 
+  it('schedules a 16-bar default 1/16 grid for both tracks', () => {
+    const grid = Array.from({ length: 65 }, (_, beat) => beat);
+    const pairedSlices = buildChopSchedule(
+      { trackId: 'outgoing', bpm: 120, grid, downbeatPositions: [0] },
+      { trackId: 'incoming', bpm: 120, grid, downbeatPositions: [0] },
+      64,
+      {
+        windowStartBeat: 0,
+        tempoCurve: [
+          { beat: 0, bpm: 120 },
+          { beat: 64, bpm: 120 },
+        ],
+      }
+    );
+    const trackSlices = ['outgoing', 'incoming'].map((trackId) =>
+      pairedSlices
+        .filter((slice) => slice.trackId === trackId)
+        .map((slice) => ({
+          trackId: slice.trackId,
+          transitionStartBeat: 0,
+          startBeat: slice.startBeat,
+          sourceStartBeat: slice.sourceStartBeat,
+          durationBeats: slice.durationBeats,
+          timelineDurationBeats: slice.timelineDurationBeats,
+          playbackRateStart: slice.playbackRateStart,
+          playbackRateEnd: slice.playbackRateEnd,
+          crossfadeBeats: slice.crossfadeBeats,
+        }))
+    );
+
+    expect(trackSlices.map((slices) => slices.length)).toEqual([256, 256]);
+    expect(trackSlices[0]!.length + trackSlices[1]!.length).toBe(512);
+    expect(trackSlices.every((slices) => slices.length <= MAX_BUFFER_SLICES_PER_TRACK)).toBe(true);
+    expect(trackSlices[0]!.length + trackSlices[1]!.length).toBeLessThanOrEqual(
+      MAX_BUFFER_SLICES_PER_TRACK * 2
+    );
+
+    const context = new StubOfflineContext(2, 1, RATE);
+    const buffer = { duration: 64 } as AudioBuffer;
+    const scheduled = trackSlices.map((slices) =>
+      scheduleBufferSlices(
+        context as unknown as BaseAudioContext,
+        buffer,
+        context.createGain() as unknown as GainNode,
+        slices,
+        120,
+        120
+      )
+    );
+
+    expect(StubBufferSource.instances.filter((source) => source.startDuration !== undefined)).toHaveLength(512);
+    expect(scheduled.flatMap((result) => result.sources)).toHaveLength(514);
+
+    const middleTrackSlices = [
+      ...trackSlices[0]!,
+      ...trackSlices[0]!.map((slice) => ({ ...slice, transitionStartBeat: 64 })),
+    ];
+    expect(middleTrackSlices).toHaveLength(MAX_BUFFER_SLICES_PER_TRACK);
+    expect(() =>
+      scheduleBufferSlices(
+        context as unknown as BaseAudioContext,
+        buffer,
+        context.createGain() as unknown as GainNode,
+        middleTrackSlices,
+        120,
+        120
+      )
+    ).not.toThrow();
+  });
+
   it('(c) a chop window from DspPort.scheduleTransition silences exactly that range and nothing else', async () => {
     const source = tone(2, 440);
     const dry = (await renderMixOffline({ sources: [wavFile(source)], createContext })).channels[0]!;
@@ -332,6 +405,65 @@ describe('renderMixOffline', () => {
 });
 
 describe('exportMixToBytes', () => {
+  it('exports a non-empty mix with a 16-bar default 1/16 transition', async () => {
+    const source = wavFile(tone(0.5, 440));
+    const decodedBuffer = new StubAudioBuffer(
+      [Float32Array.of(0.25), Float32Array.of(0.25)],
+      RATE
+    );
+    Object.defineProperty(decodedBuffer, 'duration', { value: 64 });
+    const renderedSamples = tone(1, 440);
+    const renderedBuffer = new StubAudioBuffer(
+      [renderedSamples, new Float32Array(renderedSamples)],
+      RATE
+    );
+    const transitionContextFactory = (channels: number, frames: number, sampleRate: number) => {
+      const context = createContext(channels, frames, sampleRate);
+      if (frames === 1) {
+        vi.spyOn(context, 'decodeAudioData').mockResolvedValue(
+          decodedBuffer as unknown as AudioBuffer
+        );
+      } else {
+        vi.spyOn(context, 'startRendering').mockResolvedValue(
+          renderedBuffer as unknown as AudioBuffer
+        );
+      }
+      return context;
+    };
+    const kickPositions = Array.from({ length: 129 }, (_, beat) => beat);
+    const downbeatPositions = Array.from({ length: 33 }, (_, index) => index * 4);
+
+    const exported = await exportMixToBytes({
+      sources: [source, source.slice(0)],
+      trackTimings: [
+        {
+          trackId: 'outgoing',
+          bpm: 120,
+          T0Beats: 0,
+          downbeatPositions,
+          hasKick: true,
+          kickPositions,
+        },
+        {
+          trackId: 'incoming',
+          bpm: 120,
+          T0Beats: 0,
+          downbeatPositions,
+          hasKick: true,
+          kickPositions,
+        },
+      ],
+      createContext: transitionContextFactory,
+      format: 'wav',
+    });
+
+    expect(StubBufferSource.instances.filter((bufferSource) =>
+      bufferSource.startDuration !== undefined
+    )).toHaveLength(512);
+    expect(exported.bytes.byteLength).toBeGreaterThan(RATE * 4);
+    expect(exported.duration).toBeCloseTo(96);
+  });
+
   it('reports loading, rendering, and encoding stages', async () => {
     const stages: string[] = [];
 

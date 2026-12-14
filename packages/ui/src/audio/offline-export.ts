@@ -26,6 +26,7 @@ export interface TrackTimingMetadata {
   readonly trackId?: string;
   readonly bpm?: number;
   readonly T0Beats?: number;
+  readonly downbeatPositions?: readonly number[];
   readonly hasKick?: boolean;
   readonly kickPositions?: readonly number[];
   readonly vocalRegions?: readonly { readonly startBeat: number; readonly endBeat: number }[];
@@ -131,6 +132,7 @@ function buildMixLayout(
       ...(timing.trackId ? { trackId: timing.trackId } : {}),
       bpm: timing.bpm!,
       ...(timing.T0Beats !== undefined ? { T0Beats: timing.T0Beats } : {}),
+      ...(timing.downbeatPositions ? { downbeatPositions: timing.downbeatPositions } : {}),
       ...(timing.hasKick !== undefined ? { hasKick: timing.hasKick } : {}),
       ...(timing.kickPositions ? { kickPositions: timing.kickPositions } : {}),
       ...(timing.vocalRegions ? { vocalRegions: timing.vocalRegions } : {}),

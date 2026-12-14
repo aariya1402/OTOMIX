@@ -488,6 +488,9 @@ function MixPlanAppContent({
         bpm: track.bpm,
         ...(!isPartial(track, 'T0') ? { T0Beats: track.T0Beats } : {}),
         ...(!isPartial(track, 'hasKick') ? { hasKick: track.hasKick } : {}),
+        ...(track.deepAnalysis?.downbeatPositions
+          ? { downbeatPositions: track.deepAnalysis.downbeatPositions }
+          : {}),
         ...(track.deepAnalysis?.kickPositions
           ? { kickPositions: track.deepAnalysis.kickPositions }
           : {}),
@@ -512,6 +515,9 @@ function MixPlanAppContent({
         bpm: track.bpm,
         ...(!isPartial(track, 'T0') && !isPartial(track, 'hasKick')
           ? { T0Beats: track.T0Beats, hasKick: track.hasKick }
+          : {}),
+        ...(track.deepAnalysis?.downbeatPositions
+          ? { downbeatPositions: track.deepAnalysis.downbeatPositions }
           : {}),
         ...(track.deepAnalysis?.kickPositions
           ? { kickPositions: track.deepAnalysis.kickPositions }

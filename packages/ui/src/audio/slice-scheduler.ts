@@ -1,8 +1,9 @@
-import { MAX_CHOP_WINDOWS } from '@otomix/core';
 import { beatsToSeconds } from './beat-time';
 import type { SliceEvent } from './playback-schedule';
 
 const DEFAULT_CROSSFADE_SECONDS = 0.005;
+/** A middle track can span two 64-beat transitions at the default 1/16 grid (256 slices each). */
+export const MAX_BUFFER_SLICES_PER_TRACK = 512;
 
 export interface ScheduledSliceSources {
   readonly sources: readonly AudioBufferSourceNode[];
@@ -32,8 +33,8 @@ export function scheduleBufferSlices(
   originTimeSeconds = 0,
   options: { readonly stopAtWindowEnd?: boolean } = {}
 ): ScheduledSliceSources {
-  if (slices.length === 0 || slices.length > MAX_CHOP_WINDOWS) {
-    throw new RangeError(`slice count must be between 1 and ${MAX_CHOP_WINDOWS}`);
+  if (slices.length === 0 || slices.length > MAX_BUFFER_SLICES_PER_TRACK) {
+    throw new RangeError(`slice count must be between 1 and ${MAX_BUFFER_SLICES_PER_TRACK} per track`);
   }
   if (!Number.isFinite(trackBpm) || trackBpm <= 0 || !Number.isFinite(timelineBpm) || timelineBpm <= 0) {
     throw new RangeError('slice BPM values must be positive');

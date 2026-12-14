@@ -185,6 +185,9 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
           trackId: track.trackId,
           ...(track.T0Beats !== undefined ? { T0Beats: track.T0Beats } : {}),
           ...(track.hasKick !== undefined ? { hasKick: track.hasKick } : {}),
+          ...(track.downbeatPositions !== undefined
+            ? { downbeatPositions: track.downbeatPositions }
+            : {}),
           ...(track.kickPositions !== undefined ? { kickPositions: track.kickPositions } : {}),
           ...(track.vocalRegions !== undefined ? { vocalRegions: track.vocalRegions } : {}),
           ...(track.vocalMapAssumedZero !== undefined

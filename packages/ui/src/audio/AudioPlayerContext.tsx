@@ -29,6 +29,8 @@ export interface AudioTrackSource {
   readonly bpm?: number;
   /** First downbeat in beats of the track's own tempo. */
   readonly T0Beats?: number;
+  /** Track-relative beat-1 positions in beats, used to anchor full transition windows. */
+  readonly downbeatPositions?: readonly number[];
   readonly hasKick?: boolean;
   /** Track-relative kick positions in beats, used to create chop slices. */
   readonly kickPositions?: readonly number[];
