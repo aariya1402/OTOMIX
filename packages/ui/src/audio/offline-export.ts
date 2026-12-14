@@ -225,13 +225,21 @@ export async function renderMixOffline(options: RenderMixOptions): Promise<Rende
       const trackId = options.trackTimings?.[index]?.trackId;
       const trackSlices = trackId ? layout.slices.filter((slice) => slice.trackId === trackId) : [];
       if (trackSlices.length > 0) {
+        const nextTrackStartSeconds = layout.starts[index + 1];
         scheduleBufferSlices(
           context,
           buffer,
           gain,
           trackSlices,
           options.trackTimings?.[index]?.bpm ?? layout.bpm,
-          layout.bpm
+          layout.bpm,
+          0,
+          {
+            stopAtWindowEnd: nextTrackStartSeconds !== undefined &&
+              trackSlices.some((slice) =>
+                Math.abs(beatsToSeconds(slice.transitionStartBeat, layout.bpm) - nextTrackStartSeconds) < 1e-9
+              ),
+          }
         );
       } else {
         const source = context.createBufferSource();

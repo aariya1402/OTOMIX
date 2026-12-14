@@ -455,7 +455,13 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
             prepared.slices,
             track.bpm,
             schedule.bpm,
-            schedule.startAt
+            schedule.startAt,
+            {
+              stopAtWindowEnd: schedule.trackStartsBeats[index + 1] !== undefined &&
+                prepared.slices.some((slice) =>
+                  Math.abs(slice.transitionStartBeat - schedule.trackStartsBeats[index + 1]!) < 1e-9
+                ),
+            }
           );
           terminalSource = scheduled.finalSource;
           for (const source of scheduled.sources) {

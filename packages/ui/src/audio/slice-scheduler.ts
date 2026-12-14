@@ -29,7 +29,8 @@ export function scheduleBufferSlices(
   slices: readonly SliceEvent[],
   trackBpm: number,
   timelineBpm: number,
-  originTimeSeconds = 0
+  originTimeSeconds = 0,
+  options: { readonly stopAtWindowEnd?: boolean } = {}
 ): ScheduledSliceSources {
   if (slices.length === 0 || slices.length > MAX_CHOP_WINDOWS) {
     throw new RangeError(`slice count must be between 1 and ${MAX_CHOP_WINDOWS}`);
@@ -41,6 +42,19 @@ export function scheduleBufferSlices(
   const orderedSlices = [...slices].sort((left, right) =>
     left.transitionStartBeat + left.startBeat - (right.transitionStartBeat + right.startBeat)
   );
+  const windowEndSeconds = options.stopAtWindowEnd
+    ? Math.max(...orderedSlices.map((slice) => {
+      const startSeconds = originTimeSeconds +
+        beatsToSeconds(slice.transitionStartBeat + slice.startBeat, timelineBpm);
+      const durationSeconds = slice.timelineDurationBeats === undefined
+        ? beatsToSeconds(slice.durationBeats, trackBpm)
+        : beatsToSeconds(slice.timelineDurationBeats, timelineBpm);
+      return startSeconds + durationSeconds;
+    }))
+    : undefined;
+  if (windowEndSeconds !== undefined && !Number.isFinite(windowEndSeconds)) {
+    throw new RangeError('slice window end must be finite');
+  }
   const sources: AudioBufferSourceNode[] = [];
   let continuationStartSeconds = 0;
   let continuationOffsetSeconds = 0;
@@ -105,8 +119,11 @@ export function scheduleBufferSlices(
     }
 
     source.start(when, offsetSeconds, durationSeconds);
-    sources.push(source);
     const endSeconds = when + durationSeconds;
+    if (windowEndSeconds !== undefined) {
+      source.stop(Math.min(endSeconds, windowEndSeconds));
+    }
+    sources.push(source);
     if (endSeconds > finalEndSeconds) {
       finalEndSeconds = endSeconds;
       finalSource = source;
@@ -133,6 +150,7 @@ export function scheduleBufferSlices(
       continuationGain.gain.setValueAtTime(1, continuationStartSeconds);
     }
     continuation.start(fadeStart, sourceOffset);
+    if (windowEndSeconds !== undefined) continuation.stop(windowEndSeconds);
     sources.push(continuation);
     finalSource = continuation;
   }

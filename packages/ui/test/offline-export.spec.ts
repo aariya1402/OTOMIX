@@ -5,6 +5,7 @@ import {
   exportMixToBytes,
   renderMixOffline,
 } from '../src/audio/offline-export';
+import { scheduleBufferSlices } from '../src/audio/slice-scheduler';
 import {
   StubAudioBuffer,
   StubBufferSource,
@@ -121,6 +122,57 @@ describe('renderMixOffline', () => {
     expect(lows[0]!.gain.scheduledValues).toContain(-24);
     expect(lows[1]!.gain.scheduledValues).toContain(-24);
     expect(lows[1]!.gain.scheduledValues).toContain(0);
+  });
+
+  it('stops outgoing source at window end', () => {
+    const bufferLength = RATE * 6;
+    const channels = [new Float32Array(bufferLength), new Float32Array(bufferLength)];
+    const buffer = new StubAudioBuffer(channels, RATE);
+    const windowBeats = 4;
+    const timelineBpm = 120;
+    const windowEndSeconds = (windowBeats * 60) / timelineBpm;
+    const makeSlices = (trackId: string) => Array.from({ length: 4 }, (_, index) => ({
+      trackId,
+      transitionStartBeat: 0,
+      startBeat: index,
+      sourceStartBeat: index,
+      durationBeats: 1,
+      timelineDurationBeats: 1,
+      playbackRateStart: 1,
+      playbackRateEnd: 1,
+      crossfadeBeats: 0,
+    }));
+    const scheduleTrack = (trackId: string, stopAtWindowEnd: boolean) => {
+      const context = new StubOfflineContext(2, bufferLength, RATE);
+      const gain = context.createGain();
+      const firstSourceIndex = StubBufferSource.instances.length;
+      scheduleBufferSlices(
+        context as unknown as BaseAudioContext,
+        buffer as unknown as AudioBuffer,
+        gain as unknown as GainNode,
+        makeSlices(trackId),
+        timelineBpm,
+        timelineBpm,
+        0,
+        { stopAtWindowEnd }
+      );
+      return StubBufferSource.instances.slice(firstSourceIndex);
+    };
+
+    const outgoingSources = scheduleTrack('outgoing', true);
+    const incomingSources = scheduleTrack('incoming', false);
+    const outgoingSlices = outgoingSources.filter(source => source.startDuration !== undefined);
+    const incomingSlices = incomingSources.filter(source => source.startDuration !== undefined);
+    const lastOutgoingSlice = outgoingSlices[outgoingSlices.length - 1]!;
+    const lastIncomingSlice = incomingSlices[incomingSlices.length - 1]!;
+    const incomingContinuation = incomingSources.find(source => source.startDuration === undefined)!;
+
+    expect(lastOutgoingSlice.stopTime).toBeCloseTo(windowEndSeconds, 6);
+    expect(outgoingSlices.every(source => source.stopTime! <= windowEndSeconds)).toBe(true);
+    expect(lastIncomingSlice.startTime + lastIncomingSlice.startDuration!).toBeGreaterThanOrEqual(
+      windowEndSeconds - 1e-6
+    );
+    expect(incomingContinuation.stopCalls).toEqual([]);
   });
 
   it('(c) a chop window from DspPort.scheduleTransition silences exactly that range and nothing else', async () => {

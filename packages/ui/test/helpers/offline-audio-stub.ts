@@ -198,6 +198,8 @@ export class StubBufferSource extends StubNode {
   startTime = Infinity;
   startOffset = 0;
   startDuration: number | undefined;
+  stopTime: number | undefined;
+  readonly stopCalls: number[] = [];
 
   constructor() {
     super();
@@ -208,6 +210,11 @@ export class StubBufferSource extends StubNode {
     this.startTime = when;
     this.startOffset = offset;
     this.startDuration = duration;
+  }
+
+  stop(when = 0): void {
+    this.stopTime = when;
+    this.stopCalls.push(when);
   }
 
   protected compute(_input: Channels, block: number, frames: number, context: StubOfflineContext): Channels {
@@ -221,6 +228,7 @@ export class StubBufferSource extends StubNode {
         this.startDuration !== undefined &&
         block * BLOCK + i - startFrame >= this.startDuration * context.sampleRate
       ) continue;
+      if (this.stopTime !== undefined && (block * BLOCK + i) / context.sampleRate >= this.stopTime) continue;
       if (index < 0 || index >= this.buffer.length) continue;
       out[0]![i] = this.buffer.getChannelData(0)[index]!;
       out[1]![i] = this.buffer.getChannelData(this.buffer.numberOfChannels > 1 ? 1 : 0)[index]!;
