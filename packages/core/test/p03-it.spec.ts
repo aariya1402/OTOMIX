@@ -211,7 +211,10 @@ describe('P03-IT: Phase 3 Integration Test Suite (beat-based)', () => {
           if (!Number.isInteger(plan.outBeatIndex)) violations++;
           if (plan.rung === 'RUNG_FOUR_BAR_CROSSFADE') {
             if (plan.inBeatIndex !== 1 || plan.outBeatIndex !== 1) violations++;
-            if (plan.mappedBpm !== STATIC_GRID_BPM) violations++;
+            const expectedOutgoingBpm = Number.isFinite(outgoing.bpmSeed) && outgoing.bpmSeed > 0
+              ? outgoing.bpmSeed
+              : STATIC_GRID_BPM;
+            if (plan.mappedBpm !== expectedOutgoingBpm) violations++;
           }
         } catch {
           violations++;

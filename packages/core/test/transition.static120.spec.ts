@@ -13,16 +13,16 @@ describe('planTransition — RUNG_STATIC_120_GRID (P03-T06-S01-M03)', () => {
     expect(plan.rung).toBe('RUNG_STATIC_120_GRID');
     expect(plan.mappedBpm).toBe(STATIC_GRID_BPM);
     expect(plan.mappedBpm).toBe(120);
-    expect(plan.reason).toContain('static 120 BPM');
+    expect(plan.reason).toContain('outgoing 120 BPM grid');
   });
 
-  it('maps incoming grid to 120 BPM regardless of incoming.bpmSeed', () => {
+  it('maps kickless plans to the outgoing BPM', () => {
     const incoming = { T0: 5.0, bpmSeed: 80, duration: 180, hasKick: false };
     const outgoing = { T0: 0.0, bpmSeed: 140, duration: 100 };
 
     const plan = planTransition(incoming, outgoing);
 
-    expect(plan.mappedBpm).toBe(120);
+    expect(plan.mappedBpm).toBe(outgoing.bpmSeed);
     expect(plan.mappedBpm).not.toBe(incoming.bpmSeed);
   });
 

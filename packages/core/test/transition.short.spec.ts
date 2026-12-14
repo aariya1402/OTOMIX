@@ -68,10 +68,16 @@ describe('planTransition — RUNG_SILENT_LOOP (P03-T06-S01-M05)', () => {
     expect(plan.tOutSeconds).toBe(-2.5);
   });
 
-  it('REVIEW CHECKPOINT: plan contains only primitives (no audio buffers stored)', () => {
+  it('REVIEW CHECKPOINT: plan contains only primitives apart from tempoCurve', () => {
     const outgoing = { T0: 0, bpmSeed: BPM_120, duration: 6 * BEAT_PERIOD };
     const plan = planTransition(VALID_INCOMING, outgoing);
-    for (const [, value] of Object.entries(plan)) {
+    expect(plan.tempoCurve).toEqual([
+      { beat: 0, bpm: outgoing.bpmSeed },
+      { beat: plan.windowBeats, bpm: VALID_INCOMING.bpmSeed },
+    ]);
+
+    for (const [key, value] of Object.entries(plan)) {
+      if (key === 'tempoCurve') continue;
       expect(typeof value === 'object').toBe(false);
       expect(Array.isArray(value)).toBe(false);
     }

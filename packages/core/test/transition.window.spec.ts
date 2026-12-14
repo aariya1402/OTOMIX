@@ -150,6 +150,22 @@ describe('resolveTransitionWindow (P05-ADD-T03-S02-M01)', () => {
       expect(plan.windowStartBeat).toBe(224.3);
       expect(plan.windowEndBeat! - plan.windowStartBeat!).toBe(16);
     });
+
+    it('builds shared outgoing-to-incoming tempoCurve', () => {
+      const plan = planTransition(
+        { ...incoming, bpmSeed: 120 },
+        { ...outgoing, bpmSeed: 122 }
+      );
+
+      expect(plan.windowBeats).toBe(64);
+      expect(plan.tempoCurve).toBeDefined();
+      expect(plan.tempoCurve).toHaveLength(2);
+      expect(plan.tempoCurve![0].beat).toBe(0);
+      expect(plan.tempoCurve![0].bpm).toBe(122);
+      expect(plan.tempoCurve![1].beat).toBe(64);
+      expect(plan.tempoCurve![1].bpm).toBe(120);
+      expect(plan.mappedBpm).toBe(122);
+    });
   });
 
   it('T2: override 32 → returns 32', () => {

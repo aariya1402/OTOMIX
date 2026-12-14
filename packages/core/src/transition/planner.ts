@@ -1,7 +1,7 @@
 // OTOMIX §3.9 · Mother §2.9
 import { computeTransitionAnchors } from './anchors.js';
 import type { TrackGridParams, TransitionAnchors } from './anchors.js';
-import type { TransitionPlan, TransitionRung } from './types.js';
+import type { TempoCurvePoint, TransitionPlan, TransitionRung } from './types.js';
 import {
   BEATS_PER_BAR,
   FALLBACK_WINDOW_BEATS_8,
@@ -26,6 +26,20 @@ interface WindowSelection {
   readonly anchors: TransitionAnchors;
   readonly reason?: string;
   readonly windowFallbackReason?: string;
+}
+
+function createTempoCurve(
+  outgoingBpm: number,
+  incomingBpm: number,
+  windowBeats: number
+): [TempoCurvePoint, TempoCurvePoint] {
+  const validBpm = (bpm: number): number =>
+    Number.isFinite(bpm) && bpm > 0 ? bpm : STATIC_GRID_BPM;
+
+  return [
+    { beat: 0, bpm: validBpm(outgoingBpm) },
+    { beat: windowBeats, bpm: validBpm(incomingBpm) },
+  ];
 }
 
 function overlapsVocal(
@@ -137,6 +151,7 @@ function planSilentLoop(
     ? Math.floor(outgoing.duration / beatPeriod)
     : 0;
   const paddingBeats = Math.max(0, windowBeats - totalBeatsOut);
+  const tempoCurve = createTempoCurve(outgoing.bpmSeed, incoming.bpmSeed, windowBeats);
 
   return {
     rung: 'RUNG_SILENT_LOOP',
@@ -146,8 +161,9 @@ function planSilentLoop(
     inBeatIndex: 1,
     outBeatIndex: 1,
     alignToSeconds: outgoing.T0,
-    mappedBpm: incoming.bpmSeed,
+    mappedBpm: tempoCurve[0].bpm,
     windowBeats,
+    tempoCurve,
     paddingBeats,
   };
 }
@@ -164,6 +180,12 @@ export function planSafetyNetCrossfade(
   _incoming: TrackGridInput,
   _outgoing: TrackGridInput
 ): TransitionPlan {
+  const tempoCurve = createTempoCurve(
+    _outgoing.bpmSeed,
+    _incoming.bpmSeed,
+    SAFETY_XFADE_BEATS
+  );
+
   return {
     rung: 'RUNG_FOUR_BAR_CROSSFADE',
     reason: 'Safety net: grid-independent 4-bar crossfade',
@@ -175,9 +197,10 @@ export function planSafetyNetCrossfade(
     tInBeats: 0,
     tOutBeats: 0,
     alignToBeat: 0,
-    mappedBpm: STATIC_GRID_BPM,
+    mappedBpm: tempoCurve[0].bpm,
     // 4 bars, not the 16-bar main window (resolveTransitionWindow): this rung is a short fallback fade.
     windowBeats: SAFETY_XFADE_BEATS,
+    tempoCurve,
   };
 }
 
@@ -241,7 +264,14 @@ export function planTransition(
         ? 'RUNG_STATIC_120_GRID'
         : 'RUNG_NONE';
     const reason = selection.reason ??
-      (isKickLess ? 'Incoming track has no kick; mapped to static 120 BPM grid' : '');
+      (isKickLess
+        ? `Incoming track has no kick; mapped to outgoing ${outgoing.bpmSeed} BPM grid`
+        : '');
+    const tempoCurve = createTempoCurve(
+      outgoing.bpmSeed,
+      incoming.bpmSeed,
+      selection.windowBeats
+    );
     plan = {
       rung,
       reason,
@@ -250,10 +280,11 @@ export function planTransition(
       inBeatIndex: anchors.inBeatIndex,
       outBeatIndex: anchors.outBeatIndex,
       alignToSeconds: anchors.tOutSeconds,
-      mappedBpm: isSafetyFallback || isKickLess ? STATIC_GRID_BPM : incoming.bpmSeed,
+      mappedBpm: tempoCurve[0].bpm,
       windowBeats: selection.windowBeats,
       windowStartBeat: anchors.windowStartBeat,
       windowEndBeat: anchors.windowStartBeat + selection.windowBeats,
+      tempoCurve,
       ...(selection.windowFallbackReason === undefined
         ? {}
         : { windowFallbackReason: selection.windowFallbackReason }),

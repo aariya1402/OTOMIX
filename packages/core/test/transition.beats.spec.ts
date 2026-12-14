@@ -57,9 +57,9 @@ describe('transition beat fields', () => {
     const planAt140 = planTransition(kicklessIncoming, outgoingAt140);
 
     expect(planAt140.rung).toBe('RUNG_STATIC_120_GRID');
-    expect(planAt140.mappedBpm).toBe(120);
+    expect(planAt140.mappedBpm).toBe(outgoingAt140.bpmSeed);
     expect(planAt140.tInSeconds).toBe(10);
     expect(planAt140.tInBeats).toBeCloseTo((10 * outgoingAt140.bpmSeed) / 60);
-    expect(planAt140.tInBeats).not.toBeCloseTo((10 * planAt140.mappedBpm) / 60);
+    expect(planAt140.tInBeats).toBeCloseTo((10 * planAt140.mappedBpm) / 60);
   });
 });
