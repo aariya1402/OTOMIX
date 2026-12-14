@@ -12,6 +12,7 @@ import type { DspChain } from './dsp-chain';
 import { exportMixToBytes } from './offline-export';
 import type { ExportStage, MixTransition } from './offline-export';
 import { openSaveTarget } from './save-target';
+import { PREVIEW_TIMELINE_FALLBACK_BPM } from './playback-schedule';
 import type { PlaybackSchedule, PlayMixOptions, PreviewHandle, SliceEvent } from './playback-schedule';
 import { scheduleBufferSlices } from './slice-scheduler';
 import { fileTimestamp } from '../utils/file-timestamp';
@@ -394,8 +395,17 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
       throw new Error('Preview source offsets do not match the queued tracks');
     }
     const { context } = engine;
+    const legacyBpm = typeof schedule.bpm === 'number' &&
+      Number.isFinite(schedule.bpm) &&
+      schedule.bpm > 0
+      ? schedule.bpm
+      : PREVIEW_TIMELINE_FALLBACK_BPM;
+    const tempoMap = schedule.tempoMap ?? [
+      { beat: 0, bpm: legacyBpm },
+    ];
+    const timelineBpm = tempoMap[0]?.bpm ?? PREVIEW_TIMELINE_FALLBACK_BPM;
     // unit boundary: beats -> seconds (all AudioParam times below)
-    const at = (beats: number) => schedule.startAt + beatsToSeconds(beats, schedule.bpm);
+    const at = (beats: number) => schedule.startAt + beatsToSeconds(beats, timelineBpm);
     const bufferTrackIds = new Set(schedule.bufferTrackIds ?? schedule.slices?.map((slice) => slice.trackId) ?? []);
     const preparedTracks: ScheduledTrackAudio[] = await Promise.all(tracks.map(async (track, index) => {
       const trackSlices = schedule.slices?.filter((slice) => slice.trackId === track.trackId) ?? [];
@@ -454,7 +464,7 @@ export function AudioPlayerProvider({ children }: { readonly children: React.Rea
             prepared.gain,
             prepared.slices,
             track.bpm,
-            schedule.bpm,
+            timelineBpm,
             schedule.startAt,
             {
               stopAtWindowEnd: schedule.trackStartsBeats[index + 1] !== undefined &&

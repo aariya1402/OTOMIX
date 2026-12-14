@@ -6,6 +6,7 @@ import { encodeMp3 } from './mp3-encoder';
 import { beatsToSeconds } from './beat-time';
 import { buildPreviewSchedule } from '../preview/schedule';
 import { scheduleBufferSlices } from './slice-scheduler';
+import { PREVIEW_TIMELINE_FALLBACK_BPM } from './playback-schedule';
 import type { SliceEvent } from './playback-schedule';
 
 export const EXPORT_SAMPLE_RATE = 44100;
@@ -121,7 +122,7 @@ function buildMixLayout(
       sourceOffsets: durations.map(() => 0),
       slices: [],
       transitions: [],
-      bpm: 120,
+      bpm: PREVIEW_TIMELINE_FALLBACK_BPM,
     };
   }
 
@@ -140,16 +141,20 @@ function buildMixLayout(
     })),
     sampleRate
   );
-  const starts = schedule.trackStartsBeats.map((beat) => beatsToSeconds(beat, schedule.bpm));
+  const tempoMap = schedule.tempoMap ?? [
+    { beat: 0, bpm: schedule.bpm || PREVIEW_TIMELINE_FALLBACK_BPM },
+  ];
+  const timelineBpm = tempoMap[0]?.bpm ?? PREVIEW_TIMELINE_FALLBACK_BPM;
+  const starts = schedule.trackStartsBeats.map((beat) => beatsToSeconds(beat, timelineBpm));
   const gains = durations.map((_, index) => [{ time: 0, value: index === 0 ? 1 : 0 }]);
   for (const ramp of schedule.gainRamps) {
     const points = gains[ramp.trackIndex]!;
     pushGainPoint(points, {
-      time: beatsToSeconds(ramp.startBeat, schedule.bpm),
+      time: beatsToSeconds(ramp.startBeat, timelineBpm),
       value: ramp.startGain,
     });
     pushGainPoint(points, {
-      time: beatsToSeconds(ramp.endBeat, schedule.bpm),
+      time: beatsToSeconds(ramp.endBeat, timelineBpm),
       value: ramp.endGain,
     });
   }
@@ -161,16 +166,16 @@ function buildMixLayout(
         ? 0
         : starts[index - 1]! + durations[index - 1]! - schedule.trackStartOffsetsSeconds[index - 1]! - start
     ),
-    totalDuration: beatsToSeconds(schedule.totalBeats, schedule.bpm),
+    totalDuration: beatsToSeconds(schedule.totalBeats, timelineBpm),
     gains,
     sourceOffsets: schedule.trackStartOffsetsSeconds,
     slices: schedule.slices,
     transitions: schedule.transitions.map((transition) => ({
       plan: transition.plan,
       automations: transition.automations,
-      startDelay: beatsToSeconds(transition.offsetBeats, schedule.bpm),
+      startDelay: beatsToSeconds(transition.offsetBeats, timelineBpm),
     })),
-    bpm: schedule.bpm,
+    bpm: timelineBpm,
   };
 }
 

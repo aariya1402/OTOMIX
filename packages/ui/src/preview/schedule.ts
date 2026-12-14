@@ -1,7 +1,14 @@
 import { DEFAULT_ADMIN_TUNING, DSP_PARAM_IDS, buildChopSchedule, compileTransitionSchedule, planSafetyNetCrossfade, planTransition } from '@otomix/core';
 import type { AudioParamAutomation, GainSegment, TransitionPlan } from '@otomix/core';
 import { beatsToSeconds } from '../audio/beat-time';
-import type { EqAutomationEvent, PlaybackGainRamp, SliceEvent, TrackTiming, TransitionSchedule } from '../audio/playback-schedule';
+import type {
+  EqAutomationEvent,
+  PlaybackGainRamp,
+  SliceEvent,
+  TempoMapPoint,
+  TrackTiming,
+  TransitionSchedule,
+} from '../audio/playback-schedule';
 
 export type PreviewTrackTiming = TrackTiming;
 
@@ -28,6 +35,42 @@ export interface PreviewSchedule extends TransitionSchedule {
 
 const EQ_BANDS = ['low', 'mid', 'high'] as const;
 type EqBand = typeof EQ_BANDS[number];
+
+function buildTempoMap(
+  transitions: readonly PreviewTransition[],
+  startingBpm: number
+): readonly TempoMapPoint[] | undefined {
+  if (transitions.length === 0) return [{ beat: 0, bpm: startingBpm }];
+
+  const points: TempoMapPoint[] = [{ beat: 0, bpm: startingBpm }];
+  for (const transition of transitions) {
+    const curve = transition.plan.tempoCurve;
+    if (!curve?.length) return undefined;
+    const curveEndBeat = curve[curve.length - 1]!.beat;
+    if (!Number.isFinite(curveEndBeat) || curveEndBeat <= 0) return undefined;
+
+    for (const point of curve) {
+      points.push({
+        beat: transition.offsetBeats + (point.beat * transition.fadeBeats) / curveEndBeat,
+        bpm: point.bpm,
+      });
+    }
+  }
+
+  points.sort((left, right) => left.beat - right.beat);
+  const tempoMap: TempoMapPoint[] = [];
+  for (const point of points) {
+    const previous = tempoMap[tempoMap.length - 1];
+    if (previous && Math.abs(previous.beat - point.beat) < 1e-9) {
+      if (Math.abs(previous.bpm - point.bpm) >= 1e-9) {
+        throw new RangeError('tempo map contains conflicting BPM values at the same beat');
+      }
+      continue;
+    }
+    tempoMap.push(point);
+  }
+  return tempoMap;
+}
 
 function requirePositive(value: number, what: string): void {
   if (!Number.isFinite(value) || value <= 0) throw new RangeError(`${what} must be a positive number`);
@@ -265,10 +308,14 @@ export function buildPreviewSchedule(
     bufferTrackIds.add(incomingTrackId);
   }
 
+  const tempoMap = buildTempoMap(transitions, bpm);
   return {
-    windowBeats: 64,
+    windowBeats: transitions.length === 0
+      ? 64
+      : transitions.reduce((maximum, transition) => Math.max(maximum, transition.fadeBeats), 0),
     sampleRate,
     bpm,
+    ...(tempoMap ? { tempoMap } : {}),
     totalBeats,
     trackStartsBeats,
     trackStartOffsetsSeconds,

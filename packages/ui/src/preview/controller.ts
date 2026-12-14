@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { AudioTrackSource, ScheduleTransitionRequest } from '../audio/AudioPlayerContext';
 import { BUFFER_NORMAL, computeBufferSize } from '@otomix/core';
 import { beatsToSeconds } from '../audio/beat-time';
-import type { PlayMixOptions, PreviewHandle } from '../audio/playback-schedule';
+import type { PlaybackSchedule, PlayMixOptions, PreviewHandle } from '../audio/playback-schedule';
 import { probeTrackDurationBeats } from './probe';
 import { buildPreviewSchedule } from './schedule';
 import type { PreviewSchedule } from './schedule';
@@ -75,6 +75,22 @@ const IDLE_STATE: PreviewState = { status: 'idle', degraded: false, error: null,
 
 function messageOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Preview failed';
+}
+
+export function toPlaybackSchedule(schedule: PreviewSchedule, startAt: number): PlaybackSchedule {
+  const playbackSchedule: PlaybackSchedule = {
+    startAt,
+    bpm: schedule.bpm,
+    windowBeats: schedule.windowBeats,
+    trackStartsBeats: schedule.trackStartsBeats,
+    trackStartOffsetsSeconds: schedule.trackStartOffsetsSeconds,
+    gainRamps: schedule.gainRamps,
+    slices: schedule.slices,
+    bufferTrackIds: schedule.bufferTrackIds,
+  };
+  return schedule.tempoMap
+    ? { ...playbackSchedule, tempoMap: schedule.tempoMap }
+    : playbackSchedule;
 }
 
 /**
@@ -199,15 +215,7 @@ export function createPreviewController(deps: PreviewControllerDeps): PreviewCon
 
       setState({ status: 'playing', degraded: handle.isDegraded, schedule });
       await player.playMix(tracks, {
-      schedule: {
-        startAt,
-        bpm: schedule.bpm,
-        trackStartsBeats: schedule.trackStartsBeats,
-        trackStartOffsetsSeconds: schedule.trackStartOffsetsSeconds,
-        gainRamps: schedule.gainRamps,
-        slices: schedule.slices,
-        bufferTrackIds: schedule.bufferTrackIds,
-      },
+        schedule: toPlaybackSchedule(schedule, startAt),
       });
     } catch (previewError) {
       run.abort();

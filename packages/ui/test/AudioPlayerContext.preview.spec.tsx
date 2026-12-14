@@ -5,8 +5,9 @@ const { fetchAudioBlobMock } = vi.hoisted(() => ({ fetchAudioBlobMock: vi.fn() }
 vi.mock('../src/api/client', () => ({ fetchAudioBlob: fetchAudioBlobMock }));
 
 import { AudioPlayerProvider, useAudioPlayer } from '../src/audio/AudioPlayerContext';
+import { PREVIEW_TIMELINE_FALLBACK_BPM } from '../src/audio/playback-schedule';
 import type { PlaybackSchedule } from '../src/audio/playback-schedule';
-import { createPreviewController } from '../src/preview/controller';
+import { createPreviewController, toPlaybackSchedule } from '../src/preview/controller';
 import { buildPreviewSchedule } from '../src/preview/schedule';
 import { scheduleBufferSlices } from '../src/audio/slice-scheduler';
 
@@ -243,6 +244,85 @@ describe('AudioPlayerContext scheduled playback (P08-T06-S01-M01)', () => {
       for (const source of FakeBufferSource.instances) source.dispatchEvent(new Event('ended'));
       await playback;
     });
+  });
+
+  it('uses tempoMap fallback for legacy schedules', async () => {
+    fetchAudioBlobMock.mockResolvedValue(new Blob([new Uint8Array([1, 2, 3])]));
+    renderPlayer();
+    await act(() => api.preparePreview());
+    const bufferTracks = [
+      { trackId: 'out', title: 'Outgoing', url: '/out.wav', bpm: 120 },
+      { trackId: 'in', title: 'Incoming', url: '/in.wav', bpm: 120 },
+    ];
+    await act(() => api.prepareSlicePlayback(bufferTracks, ['out', 'in'], new AbortController().signal));
+
+    const legacySchedule: PlaybackSchedule = {
+      startAt: CONTEXT_TIME,
+      trackStartsBeats: [0, 0],
+      gainRamps: [],
+      bufferTrackIds: ['out', 'in'],
+      slices: [{
+        trackId: 'in',
+        transitionStartBeat: 2,
+        startBeat: 0,
+        timelineDurationBeats: 1,
+        sourceStartBeat: 0,
+        durationBeats: 1,
+        playbackRateStart: 1,
+        playbackRateEnd: 1,
+        crossfadeBeats: 0,
+      }],
+    };
+
+    let playback: Promise<void> | undefined;
+    await act(async () => {
+      playback = api.playMix(bufferTracks, { schedule: legacySchedule });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(FakeBufferSource.instances).toHaveLength(3));
+    const sliceSource = FakeBufferSource.instances.find((source) => source.start.mock.calls[0]?.length === 3)!;
+    expect(sliceSource.start).toHaveBeenCalledWith(
+      CONTEXT_TIME + secondsAt(2, PREVIEW_TIMELINE_FALLBACK_BPM),
+      0,
+      secondsAt(1, PREVIEW_TIMELINE_FALLBACK_BPM)
+    );
+
+    await act(async () => {
+      for (const source of FakeBufferSource.instances) source.dispatchEvent(new Event('ended'));
+      await playback;
+    });
+  });
+
+  it('preserves tempoMap through controller', () => {
+    const builtSchedule = buildPreviewSchedule(
+      [
+        { bpm: 122, durationBeats: 100 },
+        { bpm: 120, durationBeats: 100 },
+      ],
+      SAMPLE_RATE
+    );
+    expect(builtSchedule.windowBeats).toBe(16);
+    expect(builtSchedule.tempoMap?.[0]?.bpm).toBe(122);
+    expect(builtSchedule.tempoMap?.some((point) => point.bpm === 120)).toBe(true);
+
+    const tempoMap = [
+      { beat: 0, bpm: 122 },
+      { beat: 64, bpm: 120 },
+    ] as const;
+    const previewSchedule = { ...builtSchedule, tempoMap };
+    const playbackSchedule = toPlaybackSchedule(previewSchedule, CONTEXT_TIME);
+
+    expect(playbackSchedule.tempoMap).toBe(tempoMap);
+    expect(playbackSchedule.tempoMap?.[0]?.bpm).toBe(122);
+    expect(playbackSchedule.tempoMap?.[1]?.bpm).toBe(120);
+    expect(playbackSchedule.bpm).toBe(previewSchedule.bpm);
+    expect(playbackSchedule.windowBeats).toBe(previewSchedule.windowBeats);
+    expect(playbackSchedule.slices).toBe(previewSchedule.slices);
+    expect(playbackSchedule.trackStartsBeats).toBe(previewSchedule.trackStartsBeats);
+    expect(playbackSchedule.trackStartOffsetsSeconds).toBe(previewSchedule.trackStartOffsetsSeconds);
+    expect(playbackSchedule.gainRamps).toBe(previewSchedule.gainRamps);
+    expect(playbackSchedule.bufferTrackIds).toBe(previewSchedule.bufferTrackIds);
   });
 
   it('crossfades symmetric overlap on both tracks', () => {

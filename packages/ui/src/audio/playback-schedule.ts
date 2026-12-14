@@ -7,6 +7,13 @@ export interface PlaybackGainRamp {
   readonly endGain: number;
 }
 
+export interface TempoMapPoint {
+  readonly beat: number;
+  readonly bpm: number;
+}
+
+export const PREVIEW_TIMELINE_FALLBACK_BPM = 120;
+
 /** Timing metadata for a track; beat positions are measured on that track's own grid. */
 export interface TrackTiming {
   readonly trackId?: string;
@@ -57,11 +64,13 @@ export interface EqAutomationEvent {
 
 /** Shared contract for preview and export transition scheduling. */
 export interface TransitionSchedule {
-  /** Configured transition window: 16 bars at four beats per bar. */
-  readonly windowBeats: 64;
+  /** Actual transition window size in timeline beats. */
+  readonly windowBeats: number;
   readonly sampleRate: number;
   /** Tempo of the timeline beats: every position below is in beats of this grid. */
   readonly bpm: number;
+  /** Tempo points on the mix timeline; omitted by legacy schedules. */
+  readonly tempoMap?: readonly TempoMapPoint[];
   readonly totalBeats: number;
   readonly trackStartsBeats: readonly number[];
   /** Source position (seconds) to seek to before each track starts. */
@@ -79,8 +88,12 @@ export interface TransitionSchedule {
 export interface PlaybackSchedule {
   /** AudioContext clock time (seconds) at which beat 0 of the mix plays. */
   readonly startAt: number;
-  /** Tempo of the schedule's beats. */
-  readonly bpm: number;
+  /** Tempo of the schedule's beats; retained for legacy callers. */
+  readonly bpm?: number;
+  /** Actual transition window size in timeline beats. */
+  readonly windowBeats?: number;
+  /** Tempo points on the mix timeline; omitted by legacy schedules. */
+  readonly tempoMap?: readonly TempoMapPoint[];
   /** Start position (beats) of each queued track, index-aligned with the tracks passed to `playMix`. */
   readonly trackStartsBeats: readonly number[];
   /** Source seek position (seconds) for each queued track, normally its analyzed first downbeat. */
