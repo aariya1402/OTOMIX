@@ -322,6 +322,69 @@ describe('analyzeFullPcm deep analysis contract', () => {
     }
   }, 20000);
 
+  it('returns ordered downbeatPositions and firstDownbeat', async () => {
+    const bpm = 120;
+    const kickBeats = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5];
+    const ticks = {
+      size: () => 1,
+      get: () => 0.5,
+      delete: vi.fn(),
+    };
+    const engine = createMockEngine({
+      RhythmExtractor2013: vi.fn(() => ({
+        bpm,
+        ticks,
+        delete: vi.fn(),
+      })),
+    });
+    const pcm = new Float32Array(44100 * 10);
+    for (let sample = 0; sample < pcm.length; sample += 1) {
+      const seconds = sample / 44100;
+      let value = 0.1 * Math.sin(2 * Math.PI * 440 * seconds);
+      if (kickBeats.some(beat => Math.abs(seconds - beat * 60 / bpm) < 0.01)) {
+        value += 0.5;
+      }
+      pcm[sample] = value;
+    }
+
+    const result = await analyzeFullPcm(pcm, 44100, () => engine);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const downbeatPositions = result.value.downbeatPositions;
+    expect(Array.isArray(downbeatPositions)).toBe(true);
+    if (downbeatPositions === undefined) {
+      throw new Error('Expected downbeat positions in successful deep analysis');
+    }
+    for (let index = 0; index < downbeatPositions.length; index += 1) {
+      const downbeat = downbeatPositions[index]!;
+      expect(Number.isFinite(downbeat)).toBe(true);
+      expect(downbeat).toBeGreaterThanOrEqual(0);
+      if (index > 0) {
+        expect(downbeat).toBeGreaterThan(downbeatPositions[index - 1]!);
+      }
+    }
+    expect(downbeatPositions[0]).toBeCloseTo(0.5, 1);
+    expect(downbeatPositions[1]).toBeCloseTo(4.5, 1);
+    expect(result.value.downbeatInferenceWarning).toBe(false);
+
+    const emptyKickResult = await analyzeFullPcm(
+      new Float32Array(44100 * 10),
+      44100,
+      () => createMockEngine({
+        RhythmExtractor2013: vi.fn(() => ({
+          bpm,
+          ticks,
+          delete: vi.fn(),
+        })),
+      })
+    );
+    expect(emptyKickResult.ok).toBe(true);
+    if (!emptyKickResult.ok) return;
+    expect(emptyKickResult.value.downbeatPositions).toEqual([]);
+    expect(emptyKickResult.value.downbeatInferenceWarning).toBe(true);
+  });
+
   it('offsets chunk timestamps from track start (not chunk start)', async () => {
     // 60-second track = 2 chunks
     const pcm = new Float32Array(ANALYSIS_SAMPLE_RATE * 60);

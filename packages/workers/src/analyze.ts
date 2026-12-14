@@ -52,6 +52,10 @@ export interface DeepAnalysisFeatures extends AnalysisFeatures {
   segments: Array<{ start: number; end: number; label: string | undefined }>;
   // Attack Grid onset positions across the full track (in beats from track start)
   kickPositions: number[];
+  /** Track-relative downbeat positions (beat 1 of a 4/4 bar), in beats. */
+  downbeatPositions?: number[];
+  /** True when downbeats could not be inferred because no kick grid was available. */
+  downbeatInferenceWarning?: boolean;
   // Median Body-minus-Attack peak offset in seconds; null when no body peaks were detected.
   phaseOffset: number | null;
   // Track-relative beat intervals; empty when vocal inference is unavailable.
@@ -392,6 +396,10 @@ export async function analyzeFullPcm(
         );
       }
     }
+    const downbeatInferenceWarning = kickPositionsInBeats.length === 0;
+    const downbeatPositions = downbeatInferenceWarning
+      ? []
+      : kickPositionsInBeats.filter((_, index) => index % 4 === 0);
 
     return {
       ok: true,
@@ -404,6 +412,8 @@ export async function analyzeFullPcm(
         beatTicks,
         segments: segmentsInBeats,
         kickPositions: kickPositionsInBeats,
+        downbeatPositions,
+        downbeatInferenceWarning,
         phaseOffset: median(phaseOffsetsSeconds),
         vocalRegions: [],
         vocalMapAssumedZero: vocalFallback.vocalMapAssumedZero,
