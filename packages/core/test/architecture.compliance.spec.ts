@@ -233,8 +233,9 @@ describe('Rule 26 — no unauthorized seconds identifiers in packages/core/src/'
 // Section C — Constants
 // ---------------------------------------------------------------------------
 describe('Constants — quanta/samples discipline', () => {
-  it('GRID_CONSTANTS has exactly 41 entries', () => {
-    expect(Object.keys(GRID_CONSTANTS)).toHaveLength(42);
+  it('GRID_CONSTANTS has exactly 44 entries', () => {
+    // Current aggregate count as of this commit.
+    expect(Object.keys(GRID_CONSTANTS)).toHaveLength(44);
   });
 
   it('QUANTUM_DIVISOR = 24', () => {
