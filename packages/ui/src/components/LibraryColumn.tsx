@@ -20,6 +20,7 @@ export interface LibraryColumnProps {
   readonly analyzingTrackIds?: ReadonlySet<string>;
   readonly analysisErrors?: Readonly<Record<string, string>>;
   readonly onReAnalyzeTrack?: (trackId: string) => Promise<void>;
+  readonly onRepickFile?: (trackId: string) => void;
   readonly currentTrackId?: string | null;
   readonly qcProgress?: { readonly completed: number; readonly total: number };
   /** `handles` (File System Access) is only passed when the browser produced at least one. */
@@ -78,6 +79,36 @@ function QcStatusIndicator({ track }: { readonly track: LibraryTrack }): React.R
   );
 }
 
+function DeepAnalysisStatusIndicator({
+  track,
+  isAnalyzing,
+}: {
+  readonly track: LibraryTrack;
+  readonly isAnalyzing: boolean;
+}): React.ReactElement {
+  const isComplete =
+    track.analysisStage === 'deep' && (track.deepAnalysis?.downbeatPositions?.length ?? 0) > 0;
+  const status = isAnalyzing ? 'analyzing' : isComplete ? 'complete' : 'missing';
+  const icon = isAnalyzing ? '⏳' : isComplete ? '✓' : '✗';
+  const label = isAnalyzing
+    ? 'Deep analysis in progress'
+    : isComplete
+      ? 'Deep analysis complete'
+      : 'Deep analysis not complete';
+
+  return (
+    <span
+      className={`deep-analysis-status ${status}`}
+      data-testid={`deep-analysis-status-${track.trackId}`}
+      role="img"
+      aria-label={label}
+      title={label}
+    >
+      {icon}
+    </span>
+  );
+}
+
 function TrackRow({
   track,
   isSelectable,
@@ -91,6 +122,7 @@ function TrackRow({
   isAnalyzing,
   analysisError,
   onReAnalyzeTrack,
+  onRepickFile,
 }: {
   readonly track: LibraryTrack;
   readonly isSelectable: boolean;
@@ -104,9 +136,12 @@ function TrackRow({
   readonly onPlayTrack?: (track: AudioTrackSource) => Promise<void>;
   readonly onStopAudio?: () => void;
   readonly onReAnalyzeTrack?: (trackId: string) => Promise<void>;
+  readonly onRepickFile?: (trackId: string) => void;
 }): React.ReactElement {
   const energyStars = '★'.repeat(track.energyStars) + '☆'.repeat(5 - track.energyStars);
   const mixabilityPercent = Math.round(track.mixability * 100);
+  const hasAudioSource = Boolean(track.localUrl || track.url);
+  const missingAudioSourceMessage = 'No local audio source — re-pick file to enable deep analysis';
 
   const handleClick = () => {
     if (isSelectable) {
@@ -125,7 +160,8 @@ function TrackRow({
       style={{ opacity: isSelectable ? 1 : 0.5, cursor: isSelectable ? 'pointer' : 'not-allowed' }}
     >
       <div className="cell title" data-testid={`title-${track.trackId}`} title={track.title}>
-        {track.title}
+        <span className="track-title-text">{track.title}</span>
+        <DeepAnalysisStatusIndicator track={track} isAnalyzing={isAnalyzing} />
         <QcStatusIndicator track={track} />
         {isPartial(track, 'fileQc') && (
           <span
@@ -237,14 +273,33 @@ function TrackRow({
             className="deep-analyze"
             type="button"
             data-testid={`deep-analyze-${track.trackId}`}
-            aria-label={`Deep Analyze ${track.title}`}
-            disabled={isAnalyzing || (!track.localUrl && !track.url)}
+            aria-label={
+              hasAudioSource
+                ? `Deep Analyze ${track.title}`
+                : `Deep Analyze ${track.title} unavailable: ${missingAudioSourceMessage}`
+            }
+            title={!hasAudioSource ? missingAudioSourceMessage : undefined}
+            disabled={isAnalyzing || !hasAudioSource}
             onClick={(event) => {
               event.stopPropagation();
               void onReAnalyzeTrack(track.trackId);
             }}
           >
             Deep Analyze
+          </button>
+        )}
+        {!hasAudioSource && onRepickFile && (
+          <button
+            className="repick-file"
+            type="button"
+            data-testid={`repick-file-${track.trackId}`}
+            aria-label={`Re-pick file for ${track.title}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onRepickFile(track.trackId);
+            }}
+          >
+            Re-pick file
           </button>
         )}
         <button
@@ -290,6 +345,7 @@ export function LibraryColumn({
   qcProgress = { completed: 0, total: 0 },
   onUploadFiles,
   onReAnalyzeTrack,
+  onRepickFile,
 }: LibraryColumnProps): React.ReactElement {
   const [sortBy, setSortBy] = useState<'default' | 'bpm' | 'key'>('default');
   const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
@@ -497,6 +553,7 @@ export function LibraryColumn({
               {...(onPlayTrack ? { onPlayTrack } : {})}
               {...(onStopAudio ? { onStopAudio } : {})}
               {...(onReAnalyzeTrack ? { onReAnalyzeTrack } : {})}
+              {...(onRepickFile ? { onRepickFile } : {})}
             />
           ))
         )}

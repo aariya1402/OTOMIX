@@ -576,19 +576,46 @@ button {
 }
 
 .cell.title {
-  display: block;
+  display: flex;
   min-width: 0;
   max-width: 100%;
+  align-items: center;
+  gap: 0.35rem;
   overflow: hidden;
   color: #fff;
   font-weight: 700;
+}
+
+.track-title-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.deep-analysis-status {
+  flex: 0 0 auto;
+  font-size: 0.8rem;
+  line-height: 1;
+}
+
+.deep-analysis-status.complete {
+  color: #74e6a3;
+}
+
+.deep-analysis-status.analyzing {
+  color: #ffd166;
+}
+
+.deep-analysis-status.missing {
+  color: #ff7777;
 }
 
 .track-analysis-progress {
   flex: 0 0 4.5rem;
   width: 4.5rem;
+  max-width: 100%;
   height: 0.5rem;
   accent-color: #34b5a4;
   vertical-align: middle;
@@ -619,6 +646,18 @@ button {
 .deep-analyze:disabled {
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+.repick-file {
+  min-height: 1.65rem;
+  padding: 0.15rem 0.45rem;
+  border: 1px solid #6b5b3b;
+  border-radius: 6px;
+  background: #3a352b;
+  color: #ffe2a1;
+  cursor: pointer;
+  font-size: 0.7rem;
+  white-space: nowrap;
 }
 
 .track-analysis-error {

@@ -557,10 +557,19 @@ function MixPlanAppContent({
   }, [libraryTracksRecord, queueIds, selectableIds]);
 
   const attachLocalUrl = useCallback((trackId: string, url: string) => {
+    localUrls.current.add(url);
     setLocalTracks((current) =>
       current.map((track) => (track.trackId === trackId ? { ...track, localUrl: url } : track))
     );
+    setApiTracks((current) =>
+      current.map((track) => (track.trackId === trackId ? { ...track, localUrl: url } : track))
+    );
     setRepickTrackId((current) => (current === trackId ? null : current));
+    setRepickError(null);
+  }, []);
+
+  const requestRepickFile = useCallback((trackId: string) => {
+    setRepickTrackId(trackId);
     setRepickError(null);
   }, []);
 
@@ -571,9 +580,9 @@ function MixPlanAppContent({
     // only when that fails is the user asked to pick the file again.
     void restoreAccess(trackId).then((url) => {
       if (url) attachLocalUrl(trackId, url);
-      else setRepickTrackId(trackId);
+      else requestRepickFile(trackId);
     });
-  }, [onTrackSelect, persistence.needsFileIds, restoreAccess, attachLocalUrl]);
+  }, [onTrackSelect, persistence.needsFileIds, restoreAccess, attachLocalUrl, requestRepickFile]);
 
   const handleRepickFile = useCallback((file: File | undefined) => {
     if (!file || !repickTrackId) return;
@@ -678,52 +687,96 @@ function MixPlanAppContent({
   const handleGenerateMixPlan = useCallback(() => {
     // MIXPLAN_AUTOFILL: add up to 10 compatible tracks to the queue
     const MIXPLAN_MAX = 10;
-    const candidates = selectableIds
-      .filter((trackId) => !queueIds.includes(trackId))
-      .filter((trackId) => {
+    const reportFailure = (reason: string): void => {
+      setQueueError(reason);
+      logger.error('[MIXPLAN] Generate MixPlan failed', { reason });
+      console.error('[MIXPLAN] Generate MixPlan failed:', reason);
+    };
+
+    setQueueError(null);
+    try {
+      if (!bestMixPlanTrackId) {
+        const remainingCount = selectableIds.filter((trackId) => !queueIds.includes(trackId)).length;
+        reportFailure(
+          selectableIds.length === 0
+            ? 'No tracks meet the current MixPlan selection filters.'
+            : remainingCount === 0
+              ? 'All selectable tracks are already in the queue. Add more tracks or remove one from the queue.'
+              : 'No eligible tracks are available under the current MixPlan constraints.'
+        );
+        return;
+      }
+
+      const tracksWithoutAudio = queueIds.filter((trackId) => {
         const track = libraryTracksRecord[trackId];
-        return Boolean(track && hasAudioSource(track));
+        return !track || !hasAudioSource(track);
       });
+      if (tracksWithoutAudio.length > 0) {
+        reportFailure('A queued track has no audio source. Re-pick its file before generating a MixPlan.');
+        return;
+      }
 
-    const compatibleCandidates: string[] = [];
-    let previousTrack: LibraryTrack | undefined;
-    for (const trackId of candidates) {
-      const track = libraryTracksRecord[trackId];
-      if (!track) continue;
+      const candidateIds = selectableIds.filter((trackId) => !queueIds.includes(trackId));
+      const candidates = candidateIds
+        .map((trackId) => libraryTracksRecord[trackId])
+        .filter((track): track is LibraryTrack => track !== undefined);
+      const audioCandidates = candidates.filter(hasAudioSource);
+      if (audioCandidates.length === 0) {
+        reportFailure(
+          candidates.length > 0
+            ? 'No available tracks have an audio source. Re-pick a file or upload audio before generating a MixPlan.'
+            : 'No unqueued selectable tracks are available to add to this MixPlan.'
+        );
+        return;
+      }
 
-      if (!previousTrack) {
-        compatibleCandidates.push(trackId);
+      const compatibleCandidates: string[] = [];
+      let previousTrack: LibraryTrack | undefined;
+      for (const track of audioCandidates) {
+        if (!previousTrack) {
+          compatibleCandidates.push(track.trackId);
+          previousTrack = track;
+          continue;
+        }
+
+        const bpmDifference =
+          Number.isFinite(track.bpm) &&
+          track.bpm > 0 &&
+          Number.isFinite(previousTrack.bpm) &&
+          previousTrack.bpm > 0
+            ? Math.abs(track.bpm - previousTrack.bpm) / previousTrack.bpm
+            : Number.POSITIVE_INFINITY;
+        if (!Number.isFinite(bpmDifference) || bpmDifference > bpmTolerance) {
+          logger.warn('[MIXPLAN] Skipping candidate outside BPM tolerance', {
+            trackId: track.trackId,
+            bpm: track.bpm,
+            previousTrackId: previousTrack.trackId,
+            previousBpm: previousTrack.bpm,
+            tolerance: bpmTolerance,
+          });
+          continue;
+        }
+
+        compatibleCandidates.push(track.trackId);
         previousTrack = track;
-        continue;
+        if (compatibleCandidates.length >= MIXPLAN_MAX) break;
       }
 
-      const bpmDifference =
-        Number.isFinite(track.bpm) &&
-        track.bpm > 0 &&
-        Number.isFinite(previousTrack.bpm) &&
-        previousTrack.bpm > 0
-          ? Math.abs(track.bpm - previousTrack.bpm) / previousTrack.bpm
-          : Number.POSITIVE_INFINITY;
-      if (!Number.isFinite(bpmDifference) || bpmDifference > bpmTolerance) {
-        logger.warn('[MIXPLAN] Skipping candidate outside BPM tolerance', {
-          trackId,
-          bpm: track.bpm,
-          previousTrackId: previousTrack.trackId,
-          previousBpm: previousTrack.bpm,
-          tolerance: bpmTolerance,
-        });
-        continue;
+      for (const trackId of compatibleCandidates) {
+        handleAddTrackToQueue(trackId);
       }
-
-      compatibleCandidates.push(trackId);
-      previousTrack = track;
-      if (compatibleCandidates.length >= MIXPLAN_MAX) break;
+    } catch (error: unknown) {
+      const reason = error instanceof Error ? error.message : String(error);
+      reportFailure(`Could not generate a MixPlan: ${reason}`);
     }
-
-    for (const trackId of compatibleCandidates) {
-      handleAddTrackToQueue(trackId);
-    }
-  }, [bpmTolerance, selectableIds, queueIds, libraryTracksRecord, handleAddTrackToQueue]);
+  }, [
+    bestMixPlanTrackId,
+    bpmTolerance,
+    selectableIds,
+    queueIds,
+    libraryTracksRecord,
+    handleAddTrackToQueue,
+  ]);
 
   const handleUploadFiles = useCallback(async (
     files: readonly File[],
@@ -1188,6 +1241,7 @@ function MixPlanAppContent({
             currentTrackId={audioPlayer.currentTrackId}
             onUploadFiles={handleUploadFiles}
             onReAnalyzeTrack={reAnalyzeTrack}
+            onRepickFile={requestRepickFile}
           />
         </div>
         <div className="column-wrapper queue-wrapper" data-testid="queue-wrapper">
@@ -1198,7 +1252,7 @@ function MixPlanAppContent({
             onRemoveFromQueue={onRemoveFromQueue}
             onReorderQueue={onReorderQueue}
             onSetStarterTrack={onSetStarterTrack}
-            {...(bestMixPlanTrackId ? { onGenerateMixPlan: handleGenerateMixPlan } : {})}
+            onGenerateMixPlan={handleGenerateMixPlan}
             onPlayTrack={audioPlayer.playTrack}
             onStopAudio={preview.stop}
             onPlayMix={handlePlayMix}
