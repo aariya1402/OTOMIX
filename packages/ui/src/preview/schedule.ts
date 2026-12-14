@@ -1,4 +1,4 @@
-import { DEFAULT_ADMIN_TUNING, DSP_PARAM_IDS, STATIC_GRID_BPM, buildChopSchedule, compileTransitionSchedule, planSafetyNetCrossfade, planTransition } from '@otomix/core';
+import { DEFAULT_ADMIN_TUNING, DSP_PARAM_IDS, buildChopSchedule, compileTransitionSchedule, planSafetyNetCrossfade, planTransition } from '@otomix/core';
 import type { AudioParamAutomation, GainSegment, TransitionPlan } from '@otomix/core';
 import { beatsToSeconds } from '../audio/beat-time';
 import type { EqAutomationEvent, PlaybackGainRamp, SliceEvent, TrackTiming, TransitionSchedule } from '../audio/playback-schedule';
@@ -26,8 +26,6 @@ export interface PreviewSchedule extends TransitionSchedule {
   readonly bufferTrackIds: readonly string[];
 }
 
-/** Timeline tempo: the safety-net rung maps every transition onto the static grid. */
-export const PREVIEW_TIMELINE_BPM = STATIC_GRID_BPM;
 const EQ_BANDS = ['low', 'mid', 'high'] as const;
 type EqBand = typeof EQ_BANDS[number];
 
@@ -82,7 +80,7 @@ function buildEqSweep(
  *
  * Tracks with measured T0/hasKick use planTransition; incomplete legacy records use the
  * grid-independent safety net. Tracks play at their native rate (no tempo glide yet), so
- * a track of `n` own beats at `bpm` occupies `n * PREVIEW_TIMELINE_BPM / bpm` timeline beats. Each
+ * a track of `n` own beats at `bpm` occupies `n * timelineBpm / bpm` timeline beats. Each
  * fade is at most half of the shorter track, so a track's fade-in and fade-out never overlap.
  */
 export function buildPreviewSchedule(
@@ -97,7 +95,7 @@ export function buildPreviewSchedule(
     requirePositive(timing.bpm, `Track ${index + 1} bpm`);
   }
 
-  const bpm = PREVIEW_TIMELINE_BPM;
+  const bpm = timings[0]!.bpm;
   const startOffsetsBeats = timings.map((timing) =>
     typeof timing.T0Beats === 'number' &&
     Number.isFinite(timing.T0Beats) &&

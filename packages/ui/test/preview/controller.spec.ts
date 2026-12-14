@@ -234,8 +234,8 @@ describe('preview controller (P08-T06-S01-M01)', () => {
     }
   });
 
-  it('(b) a track whose BPM differs occupies its length scaled onto the 120 BPM timeline', () => {
-    // 240 beats at 128 BPM = 112.5 s = 225 beats at 120 BPM.
+  it('(b) a track whose BPM differs occupies its length scaled onto the first track timeline', () => {
+    // The first track sets the 128 BPM timeline; the incoming 120 BPM track is scaled onto it.
     const schedule = buildPreviewSchedule(
       [
         { bpm: 128, durationBeats: 240 },
@@ -243,8 +243,33 @@ describe('preview controller (P08-T06-S01-M01)', () => {
       ],
       SAMPLE_RATE
     );
-    expect(schedule.trackStartsBeats).toEqual([0, 225 - 16]);
-    expect(schedule.totalBeats).toBe(225 - 16 + 160);
+    expect(schedule.bpm).toBe(128);
+    expect(schedule.trackStartsBeats).toEqual([0, 240 - 16]);
+    expect(schedule.totalBeats).toBe(240 - 16 + (160 * 128) / 120);
+  });
+
+  it('uses outgoing BPM at timeline beat zero', () => {
+    const schedule = buildPreviewSchedule(
+      [
+        {
+          trackId: 'outgoing',
+          bpm: 122,
+          durationBeats: 240,
+          T0Beats: 0,
+          hasKick: true,
+          kickPositions: [0, 1, 2, 3],
+        },
+        { trackId: 'incoming', bpm: 120, durationBeats: 160, T0Beats: 0, hasKick: true },
+      ],
+      SAMPLE_RATE
+    );
+    const transition = schedule.transitions[0]!;
+
+    expect(schedule.bpm).toBe(122);
+    expect(schedule.totalBeats).toBe(240 - transition.fadeBeats + (160 * 122) / 120);
+    expect(transition.outgoing.startFrame).toBe(
+      Math.round(transition.offsetBeats * SAMPLE_RATE * 60 / 122)
+    );
   });
 
   it('(b) a fade never exceeds half of the shorter track, so fade-in and fade-out cannot overlap', () => {
