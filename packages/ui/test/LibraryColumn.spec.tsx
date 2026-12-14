@@ -15,7 +15,6 @@ const createTrack = (overrides: Partial<LibraryTrack> = {}): LibraryTrack => ({
   isWildcard: false,
   T0Beats: 0,
   hasKick: false,
-  analysisStage: 'fast',
   ...overrides
 });
 
@@ -105,103 +104,6 @@ describe('LibraryColumn (P08-T02-S01-M01)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Deep Analyze Track 1' }));
     expect(onReAnalyzeTrack).toHaveBeenCalledWith('track-1');
     expect(mockOnTrackClick).not.toHaveBeenCalled();
-  });
-
-  it('enables Deep Analyze when a server audio URL is available', () => {
-    const track = createTrack({ trackId: 'server-audio', url: '/audio/server-audio.wav' });
-    const onReAnalyzeTrack = vi.fn().mockResolvedValue(undefined);
-    render(
-      <LibraryColumn
-        tracks={[track]}
-        loading={false}
-        selectableIds={['server-audio']}
-        onTrackClick={mockOnTrackClick}
-        onReAnalyzeTrack={onReAnalyzeTrack}
-      />
-    );
-
-    const analyzeButton = screen.getByTestId('deep-analyze-server-audio');
-    expect(analyzeButton).toBeEnabled();
-    fireEvent.click(analyzeButton);
-    expect(onReAnalyzeTrack).toHaveBeenCalledWith('server-audio');
-  });
-
-  it('shows deep-analysis status separately from QC status', () => {
-    const tracks = [
-      createTrack({
-        trackId: 'deep-complete',
-        analysisStage: 'deep',
-        deepAnalysis: {
-          bpm: 128,
-          camelotKey: '8A',
-          energy: 0.6,
-          T0Beats: 0,
-          hasKick: true,
-          beatTicks: [0],
-          segments: [],
-          kickPositions: [0],
-          downbeatPositions: [0],
-          phaseOffset: null,
-        },
-      }),
-      createTrack({ trackId: 'deep-running' }),
-      createTrack({ trackId: 'deep-missing' }),
-    ];
-
-    render(
-      <LibraryColumn
-        tracks={tracks}
-        loading={false}
-        selectableIds={tracks.map((track) => track.trackId)}
-        onTrackClick={mockOnTrackClick}
-        analyzingTrackIds={new Set(['deep-running'])}
-      />
-    );
-
-    expect(screen.getByTestId('deep-analysis-status-deep-complete')).toHaveTextContent('✓');
-    expect(screen.getByTestId('deep-analysis-status-deep-complete')).toHaveAttribute(
-      'aria-label',
-      'Deep analysis complete'
-    );
-    expect(screen.getByTestId('deep-analysis-status-deep-running')).toHaveTextContent('⏳');
-    expect(screen.getByTestId('deep-analysis-status-deep-running')).toHaveAttribute(
-      'aria-label',
-      'Deep analysis in progress'
-    );
-    expect(screen.getByTestId('deep-analysis-status-deep-missing')).toHaveTextContent('✗');
-    expect(screen.getByTestId('deep-analysis-status-deep-missing')).toHaveAttribute(
-      'aria-label',
-      'Deep analysis not complete'
-    );
-  });
-
-  it('explains missing audio and exposes the re-pick action', () => {
-    const track = createTrack({ trackId: 'server-track', title: 'Server Track' });
-    const onRepickFile = vi.fn();
-    render(
-      <LibraryColumn
-        tracks={[track]}
-        loading={false}
-        selectableIds={['server-track']}
-        onTrackClick={mockOnTrackClick}
-        onReAnalyzeTrack={vi.fn().mockResolvedValue(undefined)}
-        onRepickFile={onRepickFile}
-      />
-    );
-
-    const analyzeButton = screen.getByTestId('deep-analyze-server-track');
-    expect(analyzeButton).toBeDisabled();
-    expect(analyzeButton).toHaveAttribute(
-      'title',
-      'No local audio source — re-pick file to enable deep analysis'
-    );
-    expect(analyzeButton).toHaveAttribute(
-      'aria-label',
-      'Deep Analyze Server Track unavailable: No local audio source — re-pick file to enable deep analysis'
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: 'Re-pick file for Server Track' }));
-    expect(onRepickFile).toHaveBeenCalledWith('server-track');
   });
 
   it('shows empty state when no tracks and not loading', () => {

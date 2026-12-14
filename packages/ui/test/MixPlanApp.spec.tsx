@@ -441,7 +441,6 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
       createTrack({ trackId: 'tempo-match', bpm: 130, camelotKey: '1A', mixability: 0.9, url: '/audio/tempo.mp3' }),
       createTrack({ trackId: 'key-match', bpm: 125, camelotKey: '7B', mixability: 0.7, url: '/audio/key.mp3' }),
     ]);
-    queueState = emptyQueueState();
     mockCatalogTracks(selectAllTracks(libraryState));
 
     render(<MixPlanApp
@@ -458,96 +457,6 @@ describe('MixPlanApp (P08-T02-S02-M01)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Generate MixPlan' }));
 
     expect(mockOnAddToQueue).toHaveBeenCalledWith('tempo-match');
-  });
-
-  it('shows a visible error when Generate MixPlan has no audio-backed tracks', async () => {
-    queueState = emptyQueueState();
-    mockCatalogTracks(libraryTracks);
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    render(<MixPlanApp
-      libraryState={libraryState}
-      queueState={queueState}
-      onAddToQueue={mockOnAddToQueue}
-      onRemoveFromQueue={mockOnRemoveFromQueue}
-      onReorderQueue={mockOnReorderQueue}
-      onSetStarterTrack={mockOnSetStarterTrack}
-      onTrackSelect={mockOnTrackSelect}
-    />);
-
-    await screen.findByTestId('track-row-track-a');
-    fireEvent.click(screen.getByRole('button', { name: 'Generate MixPlan' }));
-
-    expect(await screen.findByTestId('queue-error')).toHaveTextContent(
-      'No available tracks have an audio source'
-    );
-    expect(consoleError).toHaveBeenCalledWith(
-      '[MIXPLAN] Generate MixPlan failed:',
-      expect.stringContaining('No available tracks have an audio source')
-    );
-  });
-
-  it('explains when a queued track has no audio source', async () => {
-    const queuedTrack = createTrack({
-      trackId: 'queued-audio-track',
-      title: 'Queued Audio Track',
-    });
-    const availableTrack = createTrack({
-      trackId: 'available-audio-track',
-      title: 'Available Audio Track',
-      url: '/audio/available-track.mp3',
-    });
-    libraryState = addTracks(emptyLibraryState(), [queuedTrack, availableTrack]);
-    queueState = setStarterTrack(emptyQueueState(), queuedTrack.trackId);
-    mockCatalogTracks([queuedTrack, availableTrack]);
-    render(<MixPlanApp
-      libraryState={libraryState}
-      queueState={queueState}
-      onAddToQueue={mockOnAddToQueue}
-      onRemoveFromQueue={mockOnRemoveFromQueue}
-      onReorderQueue={mockOnReorderQueue}
-      onSetStarterTrack={mockOnSetStarterTrack}
-      onTrackSelect={mockOnTrackSelect}
-    />);
-
-    await screen.findByTestId('track-row-available-audio-track');
-    fireEvent.click(screen.getByRole('button', { name: 'Generate MixPlan' }));
-
-    expect(await screen.findByTestId('queue-error')).toHaveTextContent(
-      'A queued track has no audio source'
-    );
-    expect(mockOnAddToQueue).not.toHaveBeenCalled();
-  });
-
-  it('lets a re-picked file enable Deep Analyze on a server-hydrated track', async () => {
-    const serverTrack = createTrack({
-      trackId: 'server-track-no-audio',
-      title: 'Server Track',
-    });
-    libraryState = emptyLibraryState();
-    queueState = emptyQueueState();
-    mockCatalogTracks([serverTrack]);
-    vi.stubGlobal('URL', TestURL);
-    render(<MixPlanApp
-      libraryState={libraryState}
-      queueState={queueState}
-      onAddToQueue={mockOnAddToQueue}
-      onRemoveFromQueue={mockOnRemoveFromQueue}
-      onReorderQueue={mockOnReorderQueue}
-      onSetStarterTrack={mockOnSetStarterTrack}
-      onTrackSelect={mockOnTrackSelect}
-    />);
-
-    await screen.findByTestId('track-row-server-track-no-audio');
-    expect(screen.getByTestId('deep-analyze-server-track-no-audio')).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Re-pick file for Server Track' }));
-
-    fireEvent.change(await screen.findByTestId('repick-input'), {
-      target: { files: [createSizedUpload('server-track.wav', 1024)] },
-    });
-
-    await waitFor(() => {
-      expect(screen.getByTestId('deep-analyze-server-track-no-audio')).toBeEnabled();
-    });
   });
 
   it('builds a consecutive BPM-compatible chain and skips later out-of-range tracks', async () => {

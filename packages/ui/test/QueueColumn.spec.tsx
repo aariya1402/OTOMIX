@@ -399,7 +399,6 @@ describe('QueueColumn (P08-T02-S01-M02)', () => {
     });
 
     it('shows the export stage and locks the selector while exporting', () => {
-      const onCancelExport = vi.fn();
       render(
         <QueueColumn
           {...base}
@@ -407,56 +406,14 @@ describe('QueueColumn (P08-T02-S01-M02)', () => {
           isExporting
           exportStage="rendering"
           exportProgress={40}
-          exportElapsedMs={61_000}
-          onCancelExport={onCancelExport}
         />
       );
 
       expect(document.querySelector('.export-stage')).toHaveTextContent('Rendering mix...');
       expect(screen.getByTestId('export-progress')).toHaveTextContent('Export Progress: 40%');
       expect((screen.getByLabelText('Export progress') as HTMLProgressElement).value).toBe(40);
-      expect(screen.getByTestId('export-elapsed')).toHaveTextContent('Elapsed: 1:01');
-      expect(screen.getByText('The file appears empty until the export completes. This is normal.')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Cancel export' })).toBeEnabled();
       expect(screen.getByLabelText('Export format')).toBeDisabled();
       expect(screen.getByRole('button', { name: /Exporting/ })).toBeDisabled();
-    });
-
-    it('keeps loading and pre-encoder progress indeterminate, then displays encoder progress', () => {
-      const { rerender } = render(
-        <QueueColumn {...base} isExporting exportStage="loading" exportProgress={null} />
-      );
-      expect(screen.getByLabelText('Export progress')).not.toHaveAttribute('value');
-      expect(screen.getByTestId('export-progress')).not.toHaveTextContent('0%');
-
-      rerender(<QueueColumn {...base} isExporting exportStage="encoding" exportProgress={null} />);
-      expect(screen.getByLabelText('Export progress')).not.toHaveAttribute('value');
-
-      rerender(<QueueColumn {...base} isExporting exportStage="encoding" exportProgress={40} />);
-      expect(screen.getByLabelText('Export progress')).toHaveValue(40);
-      expect(screen.getByTestId('export-progress')).toHaveTextContent('Export Progress: 40%');
-    });
-
-    it('shows Cancel during loading and encoding, but not while saving', () => {
-      const onCancelExport = vi.fn();
-      const { rerender } = render(
-        <QueueColumn {...base} isExporting exportStage="loading" onCancelExport={onCancelExport} />
-      );
-      fireEvent.click(screen.getByRole('button', { name: 'Cancel export' }));
-      expect(onCancelExport).toHaveBeenCalledOnce();
-
-      rerender(<QueueColumn {...base} isExporting exportStage="encoding" onCancelExport={onCancelExport} />);
-      expect(screen.getByRole('button', { name: 'Cancel export' })).toBeInTheDocument();
-
-      rerender(<QueueColumn {...base} isExporting exportStage="saving" onCancelExport={onCancelExport} />);
-      expect(screen.queryByRole('button', { name: 'Cancel export' })).not.toBeInTheDocument();
-    });
-
-    it('keeps the cancelled stage visible after the export button is re-enabled', () => {
-      render(<QueueColumn {...base} exportStage="cancelled" />);
-      expect(document.querySelector('.export-stage')).toHaveTextContent('Export cancelled');
-      expect(screen.queryByTestId('export-progress')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Export Mix' })).toBeEnabled();
     });
 
     it('hides the export progress bar when idle', () => {

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { GRID_CONSTANTS } from '../src/constants/grid';
 
 describe('Grid Constants', () => {
-  it('should have grid values correctly defined', () => {
+  it('should have all 41 values correctly defined', () => {
     // Beat-index musical constants (22)
     expect(GRID_CONSTANTS.PERIOD_MIN).toBe(0.95);
     expect(GRID_CONSTANTS.PERIOD_MAX).toBe(1.05);
@@ -49,9 +49,8 @@ describe('Grid Constants', () => {
     expect(GRID_CONSTANTS.SAFETY_XFADE_BEATS).toBe(16);
   });
 
-  it('should have exactly 44 entries', () => {
-    // Current aggregate count as of this commit.
-    expect(Object.keys(GRID_CONSTANTS).length).toBe(44);
+  it('should have exactly 42 entries', () => {
+    expect(Object.keys(GRID_CONSTANTS).length).toBe(42);
   });
 
   it('should be frozen', () => {

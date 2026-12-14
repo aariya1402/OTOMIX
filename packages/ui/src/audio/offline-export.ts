@@ -7,26 +7,13 @@ import { beatsToSeconds } from './beat-time';
 import { buildPreviewSchedule } from '../preview/schedule';
 import { scheduleBufferSlices } from './slice-scheduler';
 import { PREVIEW_TIMELINE_FALLBACK_BPM } from './playback-schedule';
-import {
-  createExportTraceContext,
-  logExportError,
-  logExportStage,
-} from './export-telemetry';
 import type { SliceEvent } from './playback-schedule';
 
 export const EXPORT_SAMPLE_RATE = 44100;
 export const EXPORT_CHANNELS = 2;
 const DEFAULT_SETTLE_DELAY_MS = 50;
 
-export type ExportStage = 'loading' | 'rendering' | 'encoding' | 'saving' | 'cancelled';
-
-export interface ExportProgressUpdate {
-  readonly stage: 'rendering' | 'encoding';
-  readonly percent: number | null;
-  readonly elapsedMs: number;
-}
-
-export type ExportProgressCallback = (progress: ExportProgressUpdate) => void;
+export type ExportStage = 'loading' | 'rendering' | 'encoding' | 'saving';
 
 export interface MixTransition {
   readonly plan: TransitionPlan;
@@ -39,7 +26,6 @@ export interface TrackTimingMetadata {
   readonly trackId?: string;
   readonly bpm?: number;
   readonly T0Beats?: number;
-  readonly downbeatPositions?: readonly number[];
   readonly hasKick?: boolean;
   readonly kickPositions?: readonly number[];
   readonly vocalRegions?: readonly { readonly startBeat: number; readonly endBeat: number }[];
@@ -61,7 +47,6 @@ export interface RenderMixOptions {
   readonly settleDelayMs?: number;
   readonly signal?: AbortSignal;
   readonly onStage?: (stage: ExportStage) => void;
-  readonly onProgress?: ExportProgressCallback;
 }
 
 export interface RenderedMix {
@@ -91,24 +76,11 @@ function defaultCreateContext(channels: number, frames: number, sampleRate: numb
 }
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted) {
-    const reason = signal.reason;
-    throw reason instanceof Error
-      ? reason
-      : new DOMException(typeof reason === 'string' ? reason : 'Export was cancelled', 'AbortError');
-  }
+  if (signal?.aborted) throw new DOMException('Export was cancelled', 'AbortError');
 }
 
 function pause(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
-}
-
-function getRenderSuspensionTimes(durationSeconds: number): number[] {
-  const suspensionCount = Math.min(100, Math.max(1, Math.ceil(durationSeconds / 3)));
-  return Array.from(
-    { length: suspensionCount },
-    (_, index) => (durationSeconds * (index + 1)) / (suspensionCount + 1)
-  );
 }
 
 interface ScheduledMixLayout extends MixLayout {
@@ -159,7 +131,6 @@ function buildMixLayout(
       ...(timing.trackId ? { trackId: timing.trackId } : {}),
       bpm: timing.bpm!,
       ...(timing.T0Beats !== undefined ? { T0Beats: timing.T0Beats } : {}),
-      ...(timing.downbeatPositions ? { downbeatPositions: timing.downbeatPositions } : {}),
       ...(timing.hasKick !== undefined ? { hasKick: timing.hasKick } : {}),
       ...(timing.kickPositions ? { kickPositions: timing.kickPositions } : {}),
       ...(timing.vocalRegions ? { vocalRegions: timing.vocalRegions } : {}),
@@ -213,10 +184,7 @@ function buildMixLayout(
  * per-track crossfade gains -> EQ -> optional filter -> DSP worklet. Transitions are scheduled on
  * the very same driver (`scheduleTransition`) as during playback.
  */
-export async function renderMixOffline(
-  options: RenderMixOptions,
-  trace = createExportTraceContext('unknown', options.sources.length)
-): Promise<RenderedMix> {
+export async function renderMixOffline(options: RenderMixOptions): Promise<RenderedMix> {
   const sampleRate = options.sampleRate ?? EXPORT_SAMPLE_RATE;
   const createContext = options.createContext ?? defaultCreateContext;
   const { signal } = options;
@@ -234,7 +202,6 @@ export async function renderMixOffline(
       }
       buffers.push(decoded);
     } catch (error) {
-      logExportError(trace, 'track-decode-failed', error, { trackIndex: index });
       const reason = error instanceof Error && error.message ? `: ${error.message}` : '';
       throw new Error(`Track ${index + 1} could not be decoded${reason}`);
     }
@@ -295,81 +262,10 @@ export async function renderMixOffline(
     if (transitions.length > 0 && settle > 0) await pause(settle);
     throwIfAborted(signal);
 
-    const renderStartedAtMs = Date.now();
-    logExportStage(trace, 'render-started', {
-      frames,
-      sampleRate,
-      durationSeconds: layout.totalDuration,
-    });
-    options.onProgress?.({ stage: 'rendering', percent: 0, elapsedMs: 0 });
-    const progressTimer = setInterval(() => {
-      logExportStage(trace, 'render-progress', {
-        progressKind: 'heartbeat',
-        stageElapsedMs: Date.now() - renderStartedAtMs,
-        durationSeconds: layout.totalDuration,
-      });
-    }, 30_000);
-    let rendered: AudioBuffer;
-    let removeAbortListener = () => {};
-    try {
-      const aborted = signal
-        ? new Promise<never>((_resolve, reject) => {
-            const onAbort = () => {
-              try {
-                throwIfAborted(signal);
-              } catch (error) {
-                reject(error);
-              }
-            };
-            signal.addEventListener('abort', onAbort, { once: true });
-            removeAbortListener = () => signal.removeEventListener('abort', onAbort);
-            if (signal.aborted) onAbort();
-          })
-        : new Promise<never>(() => {});
-      if (typeof context.suspend === 'function' && typeof context.resume === 'function') {
-        const suspensionPromises = getRenderSuspensionTimes(layout.totalDuration)
-          .map((time) => context.suspend(time));
-        const renderPromise = context.startRendering();
-        const progressPromise = (async () => {
-          for (const suspensionPromise of suspensionPromises) {
-            await suspensionPromise;
-            if (signal?.aborted) return;
-            options.onProgress?.({
-              stage: 'rendering',
-              percent: Math.min(99, Math.max(0, (context.currentTime / layout.totalDuration) * 100)),
-              elapsedMs: Date.now() - renderStartedAtMs,
-            });
-            await context.resume();
-          }
-        })();
-        const allProgressAndRender = Promise.all([renderPromise, progressPromise]).then(([audio]) => audio);
-        rendered = await Promise.race([allProgressAndRender, aborted]);
-      } else {
-        rendered = await Promise.race([context.startRendering(), aborted]);
-        throwIfAborted(signal);
-      }
-    } catch (error) {
-      if (!signal?.aborted) {
-        logExportError(trace, 'render-failed', error, {
-          stageElapsedMs: Date.now() - renderStartedAtMs,
-        });
-      }
-      throw error;
-    } finally {
-      removeAbortListener();
-      clearInterval(progressTimer);
-    }
-    logExportStage(trace, 'render-completed', {
-      stageElapsedMs: Date.now() - renderStartedAtMs,
-      frames: rendered.length,
-      durationSeconds: rendered.duration,
-    });
+    console.log('[EXPORT] Rendering started');
+    const rendered = await context.startRendering();
+    console.log('[EXPORT] Rendering finished, frames:', rendered.length);
     throwIfAborted(signal);
-    options.onProgress?.({
-      stage: 'rendering',
-      percent: 100,
-      elapsedMs: Date.now() - renderStartedAtMs,
-    });
     if (rendered.length === 0 || rendered.duration === 0) {
       throw new Error('Export failed: The generated mix is empty. Check if the queued tracks have valid audio.');
     }
@@ -384,40 +280,16 @@ export async function renderMixOffline(
 }
 
 /** Renders the mix offline and encodes it. MP3 is encoded here (lazy WASM); WAV and FLAC come from core. */
-export async function exportMixToBytes(
-  options: ExportMixOptions,
-  trace = createExportTraceContext(options.format, options.sources.length)
-): Promise<ExportedMix> {
+export async function exportMixToBytes(options: ExportMixOptions): Promise<ExportedMix> {
   const format = getExportFormat(options.format);
   if (!format.available) throw new ExportFormatUnavailableError(format);
-  const rendered = await renderMixOffline(options, trace);
+  const rendered = await renderMixOffline(options);
   options.onStage?.('encoding');
-  const encodeStartedAtMs = Date.now();
-  logExportStage(trace, 'encode-started', {
-    frames: rendered.channels[0]?.length ?? 0,
-    sampleRate: rendered.sampleRate,
-  });
-  const reportEncodeProgress = (progressPercent: number) => {
-    throwIfAborted(options.signal);
-    logExportStage(trace, 'encode-progress', {
-      progressPercent,
-      stageElapsedMs: Date.now() - encodeStartedAtMs,
-    });
-    options.onProgress?.({
-      stage: 'encoding',
-      percent: progressPercent,
-      elapsedMs: Date.now() - encodeStartedAtMs,
-    });
-  };
   const bytes =
     options.format === 'mp3'
-      ? await encodeMp3(rendered.channels, rendered.sampleRate, reportEncodeProgress)
-      : encodeExport(options.format, rendered.channels, rendered.sampleRate, reportEncodeProgress);
-  throwIfAborted(options.signal);
-  logExportStage(trace, 'encode-completed', {
-    stageElapsedMs: Date.now() - encodeStartedAtMs,
-    encodedByteLength: bytes.byteLength,
-  });
+      ? await encodeMp3(rendered.channels, rendered.sampleRate)
+      : encodeExport(options.format, rendered.channels, rendered.sampleRate);
+  console.log('[EXPORT] encoded bytes:', bytes.byteLength, 'format:', options.format);
   if (bytes.byteLength === 0) throw new Error('Audio encoder produced an empty file');
   return { bytes, sampleRate: rendered.sampleRate, duration: rendered.duration, dspDegraded: rendered.dspDegraded };
 }

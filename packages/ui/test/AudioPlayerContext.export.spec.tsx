@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodeWav } from '@otomix/core';
 import type { ExportFormatId } from '@otomix/core';
@@ -8,7 +8,6 @@ vi.mock('../src/api/client', () => ({ fetchAudioBlob: fetchAudioBlobMock }));
 
 import { AudioPlayerProvider, useAudioPlayer } from '../src/audio/AudioPlayerContext';
 import type { AudioTrackSource } from '../src/audio/AudioPlayerContext';
-import { logger } from '../src/utils/logger';
 import { StubOfflineContext, StubWorkletNode, decodeWavForTest } from './helpers/offline-audio-stub';
 
 const RATE = 44100;
@@ -39,11 +38,8 @@ function Probe({
   return (
     <div>
       <button onClick={() => void player.exportMix(sources, format ? { format } : {})}>Export</button>
-      <button onClick={player.cancelExport}>Cancel export</button>
       <output data-testid="stage">{player.exportStage ?? 'idle'}</output>
       <output data-testid="busy">{String(player.isExporting)}</output>
-      <output data-testid="progress">{player.exportProgress ?? 'indeterminate'}</output>
-      <output data-testid="elapsed">{player.exportElapsedMs}</output>
       {player.error && <p role="alert">{player.error}</p>}
     </div>
   );
@@ -60,7 +56,6 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
   beforeEach(() => {
     written = [];
     StubOfflineContext.instances = [];
-    StubOfflineContext.autoResumeSuspensions = true;
     StubWorkletNode.instances = [];
     fetchAudioBlobMock.mockReset().mockImplementation(async () => toneWav(1));
     fetchSpy = vi.fn(async () => new Response('{}'));
@@ -80,7 +75,6 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
 
   afterEach(() => {
     cleanup();
-    vi.useRealTimers();
     delete (window as unknown as Record<string, unknown>).showSaveFilePicker;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -144,59 +138,6 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
     expect(screen.getByTestId('stage')).toHaveTextContent('idle');
   });
 
-  it('reports live suspension progress and cancels without writing or starting a download', async () => {
-    StubOfflineContext.autoResumeSuspensions = false;
-    fetchAudioBlobMock.mockResolvedValue(toneWav(8));
-    const info = vi.spyOn(logger, 'info');
-
-    renderProbe();
-    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
-
-    await waitFor(() => expect(screen.getByTestId('stage')).toHaveTextContent('rendering'));
-    const renderContext = StubOfflineContext.instances.find((context) => context.length > 1)!;
-    expect(renderContext.suspendCalls.length).toBeGreaterThan(1);
-
-    renderContext.resolveNextSuspension();
-    await waitFor(() => expect(screen.getByTestId('progress').textContent).not.toBe('indeterminate'));
-    const progressAtFirstSuspension = Number(screen.getByTestId('progress').textContent);
-    expect(progressAtFirstSuspension).toBeGreaterThan(0);
-    expect(progressAtFirstSuspension).toBeLessThan(100);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel export' }));
-    expect(screen.getByTestId('stage')).toHaveTextContent('cancelled');
-    renderContext.resolveNextSuspension();
-
-    await waitFor(() => expect(screen.getByTestId('busy')).toHaveTextContent('false'));
-    expect(screen.getByTestId('stage')).toHaveTextContent('cancelled');
-    expect(screen.getByRole('button', { name: 'Export' })).toBeEnabled();
-    expect(renderContext.resumeCalls).toBe(1);
-    expect(written).toHaveLength(0);
-
-    const exportEvents = info.mock.calls
-      .filter(([message]) => message.startsWith('[EXPORT]'))
-      .map(([, data]) => data as { stage?: string; reason?: string });
-    expect(exportEvents.find((event) => event.stage === 'cancelled')?.reason).toBe('Export cancelled by user');
-    expect(exportEvents.some((event) => event.stage === 'blob-created')).toBe(false);
-    expect(exportEvents.some((event) => event.stage === 'download-triggered')).toBe(false);
-  });
-
-  it('updates the elapsed render timer every second', async () => {
-    StubOfflineContext.autoResumeSuspensions = false;
-    fetchAudioBlobMock.mockResolvedValue(toneWav(8));
-    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-
-    renderProbe();
-    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
-    await waitFor(() => expect(screen.getByTestId('stage')).toHaveTextContent('rendering'));
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2100);
-    });
-    expect(Number(screen.getByTestId('elapsed').textContent)).toBeGreaterThanOrEqual(2000);
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel export' }));
-    await waitFor(() => expect(screen.getByTestId('busy')).toHaveTextContent('false'));
-  });
-
   it('exports five distinct tracks and logs render, encode, and save byte counts in order', async () => {
     const frequencies = [220, 330, 440, 550, 660];
     const fiveTracks = frequencies.map((frequency, index) => ({
@@ -210,7 +151,7 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
       sourceIndex++;
       return toneWav(1, frequency);
     });
-    const info = vi.spyOn(logger, 'info');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 
     renderProbe('wav', fiveTracks);
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
@@ -221,45 +162,15 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
     const savedBytes = written[0]!;
     expect(savedBytes.byteLength).toBeGreaterThan(0);
     expect(fetchAudioBlobMock).toHaveBeenCalledTimes(5);
-    const exportEvents = info.mock.calls.filter(([message]) => message.startsWith('[EXPORT]'));
-    const exportData = exportEvents.map(([, data]) => data as {
-      format: string;
-      trackCount: number;
-      stage: string;
-      elapsedMs: number;
-      blobSize?: number;
-    });
-    const stages = exportData.map((data) => data.stage);
-
-    expect(stages).toContain('render-started');
-    expect(stages).toContain('render-completed');
-    expect(stages).toContain('encode-started');
-    expect(stages).toContain('encode-progress');
-    expect(stages).toContain('encode-completed');
-    expect(stages).toContain('blob-created');
-    expect(stages).toContain('file-write-completed');
-    expect(stages.indexOf('render-started')).toBeLessThan(stages.indexOf('render-completed'));
-    expect(stages.indexOf('render-completed')).toBeLessThan(stages.indexOf('encode-started'));
-    expect(stages.indexOf('encode-completed')).toBeLessThan(stages.indexOf('blob-created'));
-    expect(exportData.every((data) =>
-      data.format === 'wav' &&
-      data.trackCount === 5 &&
-      typeof data.stage === 'string' &&
-      typeof data.elapsedMs === 'number'
-    )).toBe(true);
-    expect(exportData.find((data) => data.stage === 'blob-created')?.blobSize).toBeGreaterThan(0);
-  });
-
-  it('completes a multi-suspension render and saves a non-empty export', async () => {
-    fetchAudioBlobMock.mockResolvedValue(toneWav(8));
-    renderProbe();
-    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
-
-    await waitFor(() => expect(written).toHaveLength(1));
-    const renderContext = StubOfflineContext.instances.find((context) => context.length > 1)!;
-    expect(renderContext.suspendCalls.length).toBeGreaterThan(1);
-    expect(written[0]!.byteLength).toBeGreaterThan(0);
-    expect(screen.getByTestId('busy')).toHaveTextContent('false');
+    const exportLogs = log.mock.calls.filter(
+      ([message]) => typeof message === 'string' && message.startsWith('[EXPORT]')
+    );
+    expect(exportLogs).toEqual([
+      ['[EXPORT] Rendering started'],
+      ['[EXPORT] Rendering finished, frames:', expect.any(Number)],
+      ['[EXPORT] encoded bytes:', savedBytes.byteLength, 'format:', 'wav'],
+      ['[EXPORT] final saved size:', savedBytes.byteLength],
+    ]);
   });
 
   it('exports FLAC when selected', async () => {
@@ -287,7 +198,6 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
     fetchSpy.mockImplementation(async (input: unknown) =>
       String(input).startsWith('data:') ? realFetch(String(input)) : new Response('{}')
     );
-    const info = vi.spyOn(logger, 'info');
     renderProbe('mp3');
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
 
@@ -300,15 +210,6 @@ describe('AudioPlayerContext export (OfflineAudioContext)', () => {
     expect(file[2]! >> 4).toBe(0xe);
     expect(String.fromCharCode(...file.subarray(0, 4))).not.toBe('RIFF');
     expect(screen.queryByRole('alert')).toBeNull();
-    const exportEvents = info.mock.calls
-      .filter(([message]) => message.startsWith('[EXPORT]'))
-      .map(([, data]) => data as { format: string; trackCount: number; stage: string; elapsedMs: number });
-    expect(exportEvents.some((event) => event.stage === 'encode-progress')).toBe(true);
-    expect(exportEvents.every((event) =>
-      event.format === 'mp3' &&
-      event.trackCount === tracks.length &&
-      typeof event.elapsedMs === 'number'
-    )).toBe(true);
     const networkCalls = fetchSpy.mock.calls.map(([input]) => String(input)).filter((url) => !url.startsWith('data:'));
     expect(networkCalls).toEqual([]);
   });

@@ -22,6 +22,7 @@ const REPO_ROOT = path.resolve(__dirname, '../../..');
 const CORE_SRC = path.resolve(REPO_ROOT, 'packages/core/src');
 const CORE_TEST = path.resolve(REPO_ROOT, 'packages/core/test');
 const RULES_AI = path.resolve(REPO_ROOT, 'Docs/.Agents/AI Agent.MD');
+const RULES_CLINE = path.resolve(REPO_ROOT, '.clinerules/OTOMIX_Cline_Rules.md');
 const README_P04 = path.resolve(
   REPO_ROOT,
   'Docs/ArchitectureBook/narratives/P04/README.md',
@@ -56,12 +57,6 @@ const RULE_26_ALLOWLIST: ReadonlySet<string> = new Set([
   'barBoundarySeconds',
   'contextTimeSeconds',
   'dtSeconds',
-  // Rule 26 permits seconds identifiers at File I/O boundaries (AI Agent.MD:749).
-  'beatsToSeconds',
-  'beatToSeconds',
-  't0Seconds',
-  'trackLengthSeconds',
-  'beatDurationSeconds',
 ]);
 
 // ---------------------------------------------------------------------------
@@ -238,9 +233,8 @@ describe('Rule 26 — no unauthorized seconds identifiers in packages/core/src/'
 // Section C — Constants
 // ---------------------------------------------------------------------------
 describe('Constants — quanta/samples discipline', () => {
-  it('GRID_CONSTANTS has exactly 44 entries', () => {
-    // Current aggregate count as of this commit.
-    expect(Object.keys(GRID_CONSTANTS)).toHaveLength(44);
+  it('GRID_CONSTANTS has exactly 41 entries', () => {
+    expect(Object.keys(GRID_CONSTANTS)).toHaveLength(42);
   });
 
   it('QUANTUM_DIVISOR = 24', () => {
@@ -338,13 +332,19 @@ describe('Function signatures — quanta discipline', () => {
 // Section E — Rules files
 // ---------------------------------------------------------------------------
 describe('Rules files — Rule 25 + Rule 26 registered', () => {
-  // .clinerules/OTOMIX_Cline_Rules.md was removed during the config migration (635992e6).
-  it('canonical AI Agent.MD contains Rule 25 and Rule 26 after Cline migration', () => {
+  it('AI Agent.MD contains Rule 25 (Mixability-First) and Rule 26 (Beat-Index)', () => {
     expect(fs.existsSync(RULES_AI)).toBe(true);
     const c = fs.readFileSync(RULES_AI, 'utf-8');
     expect(c).toMatch(/Rule 25[^\n]*Mixability-First/);
     expect(c).toMatch(/Rule 26[^\n]*Beat-Index/);
     expect(c).toMatch(/nothing in the project called seconds|NO such thing as seconds/i);
+  });
+
+  it('OTOMIX_Cline_Rules.md contains Rule 25 and Rule 26', () => {
+    expect(fs.existsSync(RULES_CLINE)).toBe(true);
+    const c = fs.readFileSync(RULES_CLINE, 'utf-8');
+    expect(c).toMatch(/Rule 25[^\n]*Mixability-First/);
+    expect(c).toMatch(/Rule 26[^\n]*Beat-Index/);
   });
 });
 

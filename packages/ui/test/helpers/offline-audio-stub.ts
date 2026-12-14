@@ -303,17 +303,12 @@ export interface StubContextOptions {
 
 export class StubOfflineContext {
   static instances: StubOfflineContext[] = [];
-  static autoResumeSuspensions = true;
-  currentTime = 0;
+  readonly currentTime = 0;
   readonly destination = new StubDestination();
   readonly audioWorklet: { addModule: (url: string) => Promise<void> } | undefined;
   readonly addModuleCalls: string[] = [];
   readonly gains: StubGain[] = [];
   readonly biquads: StubBiquad[] = [];
-  readonly suspendCalls: number[] = [];
-  resumeCalls = 0;
-  private readonly pendingSuspensions: Array<{ time: number; resolve: () => void }> = [];
-  private finishRendering: (() => void) | null = null;
 
   constructor(readonly channels: number, readonly length: number, readonly sampleRate: number, options: StubContextOptions = {}) {
     this.audioWorklet =
@@ -343,40 +338,13 @@ export class StubOfflineContext {
     return new StubBufferSource();
   }
 
-  suspend(time: number): Promise<void> {
-    this.suspendCalls.push(time);
-    if (StubOfflineContext.autoResumeSuspensions) {
-      return Promise.resolve().then(() => {
-        this.currentTime = time;
-      });
-    }
-    return new Promise((resolve) => this.pendingSuspensions.push({ time, resolve }));
-  }
-
-  resume(): Promise<void> {
-    this.resumeCalls += 1;
-    if (StubOfflineContext.autoResumeSuspensions && this.pendingSuspensions.length > 0) {
-      this.resolveNextSuspension();
-    } else if (this.pendingSuspensions.length === 0) {
-      this.finishRendering?.();
-    }
-    return Promise.resolve();
-  }
-
-  resolveNextSuspension(): void {
-    const suspension = this.pendingSuspensions.shift();
-    if (!suspension) return;
-    this.currentTime = suspension.time;
-    suspension.resolve();
-  }
-
   async decodeAudioData(bytes: ArrayBuffer): Promise<StubAudioBuffer> {
     const decoded = decodeWavForTest(bytes);
     if (decoded.sampleRate !== this.sampleRate) throw new Error('stub does not resample');
     return new StubAudioBuffer(decoded.channels, decoded.sampleRate);
   }
 
-  startRendering(): Promise<StubAudioBuffer> {
+  async startRendering(): Promise<StubAudioBuffer> {
     const out: Channels = [new Float32Array(this.length), new Float32Array(this.length)];
     for (let block = 0; block * BLOCK < this.length; block++) {
       const frames = Math.min(BLOCK, this.length - block * BLOCK);
@@ -384,22 +352,13 @@ export class StubOfflineContext {
       out[0]!.set(rendered[0]!.subarray(0, frames), block * BLOCK);
       out[1]!.set(rendered[1]!.subarray(0, frames), block * BLOCK);
     }
-    const rendered = new StubAudioBuffer(out, this.sampleRate);
-    return new Promise((resolve) => {
-      this.finishRendering = () => resolve(rendered);
-      if (this.pendingSuspensions.length > 0) {
-        if (StubOfflineContext.autoResumeSuspensions) this.resolveNextSuspension();
-      } else {
-        this.finishRendering();
-      }
-    });
+    return new StubAudioBuffer(out, this.sampleRate);
   }
 }
 
 /** Installs AudioWorkletNode and returns a factory to hand to renderMixOffline. */
 export function installOfflineStub(options: StubContextOptions = {}) {
   StubOfflineContext.instances = [];
-  StubOfflineContext.autoResumeSuspensions = true;
   StubBufferSource.instances = [];
   StubWorkletNode.instances = [];
   (globalThis as Record<string, unknown>).AudioWorkletNode = StubWorkletNode;

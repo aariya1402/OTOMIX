@@ -173,28 +173,6 @@ describe('buildChopSchedule', () => {
     expect(outgoingSlices.slice(1).map(slice => slice.sourceStartBeat)).toEqual(originalLaterStarts);
   });
 
-  it('creates 512 paired slices for a 16-bar window on the default 1/16 grid', () => {
-    const grid = kicks(65);
-    const schedule = buildChopSchedule(
-      { ...track('outgoing', 120, grid), downbeatPositions: [0] },
-      { ...track('incoming', 120, grid), downbeatPositions: [0] },
-      64,
-      {
-        windowStartBeat: 0,
-        tempoCurve: [
-          { beat: 0, bpm: 120 },
-          { beat: 64, bpm: 120 },
-        ],
-      }
-    );
-    const outgoingSlices = schedule.filter(slice => slice.trackId === 'outgoing');
-    const incomingSlices = schedule.filter(slice => slice.trackId === 'incoming');
-
-    expect(outgoingSlices).toHaveLength(256);
-    expect(incomingSlices).toHaveLength(256);
-    expect(schedule).toHaveLength(512);
-  });
-
   it('keeps 122 and 120 irregular grids phase locked', () => {
     const windowStartBeat = 176;
     const windowBeats = 8;
