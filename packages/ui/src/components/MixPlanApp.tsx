@@ -1266,6 +1266,9 @@ function MixPlanAppContent({
             exportFormat={exportFormat}
             onExportFormatChange={setExportFormat}
             exportStage={audioPlayer.exportStage}
+            exportProgress={audioPlayer.exportProgress}
+            exportElapsedMs={audioPlayer.exportElapsedMs}
+            onCancelExport={audioPlayer.cancelExport}
             currentTrackId={audioPlayer.currentTrackId}
             isPlayingMix={audioPlayer.isPlayingMix || previewObserver.status !== 'idle'}
             isExporting={audioPlayer.isExporting}

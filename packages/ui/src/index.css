@@ -402,6 +402,19 @@ button {
   accent-color: #34b5a4;
 }
 
+.export-progress progress::-webkit-progress-value {
+  transition: width 0.35s ease;
+}
+
+.export-progress progress::-moz-progress-bar {
+  transition: width 0.35s ease;
+}
+
+.export-progress p {
+  margin: 0;
+  color: #9da0aa;
+}
+
 .qc-progress {
   margin: 0.2rem 0 0.75rem;
 }
@@ -510,6 +523,24 @@ button {
 .play-mix:disabled,
 .export-mix:disabled,
 .stop-audio:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.cancel-export {
+  min-height: 2rem;
+  border: 1px solid #8a5252;
+  border-radius: 6px;
+  background: #422f32;
+  color: #ffe4e4;
+  cursor: pointer;
+}
+
+.cancel-export:hover:not(:disabled) {
+  background: #603b40;
+}
+
+.cancel-export:disabled {
   cursor: not-allowed;
   opacity: 0.45;
 }

@@ -64,6 +64,25 @@ afterEach(() => {
 });
 
 describe('renderMixOffline', () => {
+  it('reports increasing render progress at suspension points and completes at 100%', async () => {
+    const progress: Array<{ stage: string; percent: number | null }> = [];
+    await renderMixOffline({
+      sources: [wavFile(tone(8, 440))],
+      createContext,
+      onProgress: ({ stage, percent }) => progress.push({ stage, percent }),
+    });
+
+    const renderProgress = progress.filter((update) => update.stage === 'rendering');
+    expect(renderProgress.length).toBeGreaterThan(2);
+    expect(renderProgress[0]?.percent).toBe(0);
+    expect(renderProgress[renderProgress.length - 1]?.percent).toBe(100);
+    expect(renderProgress.slice(1).every((update, index) =>
+      update.percent! >= renderProgress[index]!.percent!
+    )).toBe(true);
+    expect(StubOfflineContext.instances.find((context) => context.length > 1)!.suspendCalls.length)
+      .toBeGreaterThan(1);
+  });
+
   it('(d) an identity schedule leaves the signal unchanged (no accidental gain)', async () => {
     const dry = decodeWavForTest(wavFile(tone(1, 440))).channels[0]!;
     const rendered = await renderMixOffline({ sources: [wavFile(tone(1, 440))], createContext });

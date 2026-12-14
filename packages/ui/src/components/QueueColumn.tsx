@@ -18,7 +18,15 @@ const EXPORT_STAGE_LABELS: Record<ExportStage, string> = {
   rendering: 'Rendering mix...',
   encoding: 'Encoding...',
   saving: 'Saving...',
+  cancelled: 'Export cancelled',
 };
+
+function formatElapsedTime(milliseconds: number): string {
+  const totalSeconds = Math.floor(milliseconds / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
 
 export interface QueueColumnProps {
   readonly queueIds: readonly string[];
@@ -38,7 +46,9 @@ export interface QueueColumnProps {
   /** When provided, a format selector is shown next to Export Mix. */
   readonly onExportFormatChange?: (format: ExportFormatId) => void;
   readonly exportStage?: ExportStage | null;
-  readonly exportProgress?: number;
+  readonly exportProgress?: number | null;
+  readonly exportElapsedMs?: number;
+  readonly onCancelExport?: () => void;
   readonly currentTrackId?: string | null;
   readonly isPlayingMix?: boolean;
   readonly isExporting?: boolean;
@@ -210,7 +220,9 @@ export function QueueColumn({
   exportFormat = 'wav',
   onExportFormatChange,
   exportStage = null,
-  exportProgress = 0,
+  exportProgress = null,
+  exportElapsedMs = 0,
+  onCancelExport,
   currentTrackId,
   isPlayingMix = false,
   isExporting = false,
@@ -371,21 +383,39 @@ export function QueueColumn({
       >
         {isExporting ? 'Exporting…' : 'Export Mix'}
       </button>
-      {isExporting && exportStage && (
+      {(isExporting || exportStage === 'cancelled') && exportStage && (
         <span className="export-stage" role="status">
           {EXPORT_STAGE_LABELS[exportStage]}
         </span>
       )}
+      {isExporting && exportStage === 'rendering' && (
+        <span className="export-elapsed" data-testid="export-elapsed">
+          Elapsed: {formatElapsedTime(exportElapsedMs)}
+        </span>
+      )}
       {isExporting && (
         <div className="export-progress" data-testid="export-progress">
-          <label htmlFor="export-progress-bar">Export Progress: {exportProgress}%</label>
+          <label htmlFor="export-progress-bar">
+            {exportProgress === null ? 'Preparing export progress…' : `Export Progress: ${exportProgress}%`}
+          </label>
           <progress
             id="export-progress-bar"
             aria-label="Export progress"
             max={100}
-            value={exportProgress}
+            value={exportProgress ?? undefined}
           />
+          <p>The file appears empty until the export completes. This is normal.</p>
         </div>
+      )}
+      {isExporting && ['loading', 'rendering', 'encoding'].includes(exportStage ?? '') && (
+        <button
+          className="cancel-export"
+          type="button"
+          onClick={onCancelExport}
+          disabled={!onCancelExport}
+        >
+          Cancel export
+        </button>
       )}
       {isPreviewing && previewDegraded && (
         <span className="preview-degraded" role="status" data-testid="preview-degraded">
